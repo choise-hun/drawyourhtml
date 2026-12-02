@@ -1,0 +1,16 @@
+# 비밀값·임시 산출물 (하네스 H-GIT-03)
+.env
+node_modules/
+dist/
+build/
+.gradle/
+test-results/
+playwright-report/
+# 개인 참고 프로필은 규칙 근거가 아니다
+DESIGN.md
+
+# AI 작업 규칙 · 하네스 문서 (~/config 동기화, 미커밋 유지)
+/AGENTS.md
+/CLAUDE.md
+/GEMINI.md
+/.team_docs/
