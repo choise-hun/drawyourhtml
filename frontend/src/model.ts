@@ -66,6 +66,11 @@ export type Board = {
   warnings: string[];
   background: HTMLCanvasElement;
   original: Leaf[];
+  /**
+   * F4 오버레이 프레임의 투명 원본 래스터(자체 배경막·비편집 부분). 이때 `background`는
+   * base 배경 + base 리프 + 이 층을 합성한 편집기용 파생 값이다. 화면 프레임·일반 HTML에는 키가 없다.
+   */
+  overlayLayer?: HTMLCanvasElement;
 };
 export function color(value: string): string | null {
   if (!value || value === 'transparent') return null;
