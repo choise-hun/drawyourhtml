@@ -82,7 +82,8 @@ export async function blurBackdrop(board, node) {
   const { bbox, style } = node;
   const g = style.glass;
   const bg = board.background;
-  const ratio = bg.width / board.artboard.width; // 배경 px / CSS px
+  const rx = bg.width / board.artboard.width; // 가로 배경 px / CSS px
+  const ry = bg.height / board.artboard.height; // 세로 배경 px / CSS px
   const scale = Math.min(1, Math.sqrt(GLASS_MAX_PIXELS / Math.max(1, bbox.w * bbox.h)));
   const w = Math.max(1, Math.round(bbox.w * scale)),
     h = Math.max(1, Math.round(bbox.h * scale));
@@ -93,16 +94,20 @@ export async function blurBackdrop(board, node) {
   wide.height = h + 2 * pad;
   const wctx = wide.getContext('2d');
   if (!wctx) throw Error('캔버스를 만들지 못했어요');
-  const filter = `blur(${g.blur * scale}px)`;
-  wctx.filter = filter;
-  if (g.blur > 0 && wctx.filter !== filter) throw Error('흐림 필터를 쓸 수 없어요');
-  const k = ratio / scale; // 결과 px → 배경 px
+  if (g.blur > 0) {
+    if (!('filter' in wctx)) throw Error('흐림 필터를 쓸 수 없어요');
+    const filter = `blur(${g.blur * scale}px)`;
+    wctx.filter = filter;
+    if (wctx.filter !== filter) throw Error('흐림 필터를 쓸 수 없어요');
+  }
+  const kx = rx / scale, // 가로 결과 px → 배경 px
+    ky = ry / scale; // 세로 결과 px → 배경 px
   wctx.drawImage(
     bg,
-    (bbox.x - pad / scale) * ratio,
-    (bbox.y - pad / scale) * ratio,
-    wide.width * k,
-    wide.height * k,
+    (bbox.x - pad / scale) * rx,
+    (bbox.y - pad / scale) * ry,
+    wide.width * kx,
+    wide.height * ky,
     0,
     0,
     wide.width,

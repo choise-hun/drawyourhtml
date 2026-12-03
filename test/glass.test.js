@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {
   GLASS_KINDS,
   GLASS_PRESETS,
+  blurBackdrop,
   glassFor,
   glassKey,
   presetOf,
@@ -130,4 +131,69 @@ test('원본에 있던 선택 필드가 사라져도 변경으로 잡는다(파�
     fields: ['style.glass.blur'],
     before: { style: { glass: { blur: 12 } } },
   });
+});
+
+test('blurBackdrop: 가로·세로 배경 비율이 다를 때 각각 rx·ry로 샘플링한다', async () => {
+  const prevDoc = globalThis.document;
+  const calls = [];
+  globalThis.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        filter: 'none',
+        drawImage: (...args) => calls.push(args),
+        beginPath() {},
+        roundRect() {},
+        clip() {},
+      }),
+    }),
+  };
+  try {
+    // 390×100,000 아트보드가 63×16,384 배경으로 축소된 경우(가로·세로 비율 불일치)
+    const board = {
+      artboard: { width: 390, height: 100_000 },
+      background: { width: 63, height: 16_384 },
+    };
+    const node = {
+      ...box,
+      bbox: { x: 20, y: 90_000, w: 100, h: 50, rotation: 0 },
+      style: { ...style, glass: { blur: 10, tint: '#FFFFFF', tintOpacity: 0.3, highlight: 0.45 } },
+    };
+    await blurBackdrop(board, node);
+    const [, sx, sy, sw, sh] = calls[0];
+    const rx = 63 / 390;
+    const ry = 16_384 / 100_000;
+    assert.ok(Math.abs(sx - (20 - 20) * rx) < 1e-9);
+    assert.ok(Math.abs(sy - (90_000 - 20) * ry) < 1e-6);
+    assert.ok(Math.abs(sw - 140 * rx) < 1e-9);
+    assert.ok(Math.abs(sh - 90 * ry) < 1e-9);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test('blurBackdrop: 2D 컨텍스트에 filter 속성이 없으면 대입 전에 실패한다', async () => {
+  const prevDoc = globalThis.document;
+  const ctxNoFilter = {
+    drawImage() {},
+    beginPath() {},
+    roundRect() {},
+    clip() {},
+  };
+  globalThis.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ctxNoFilter,
+    }),
+  };
+  try {
+    const board = { artboard: { width: 390, height: 300 }, background: { width: 390, height: 300 } };
+    const node = { ...box, style: { ...style, glass: { blur: 12, tint: '#FFFFFF', tintOpacity: 0.3, highlight: 0.45 } } };
+    await assert.rejects(blurBackdrop(board, node), /흐림 필터를 쓸 수 없어요/);
+    assert.equal('filter' in ctxNoFilter, false);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });
