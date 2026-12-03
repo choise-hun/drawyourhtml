@@ -38,6 +38,22 @@ async function setup(page) {
 const ready = (page, text = '가') =>
   expect.poll(async () => (await state(page, text)).state).toBe('ready');
 
+// 실제 필터 설정 중 지정한 요청 한 건만 실패시킨다. 각 테스트는 별도 페이지를 쓴다.
+async function failFilterAssignment(page, attempt) {
+  await page.evaluate((attempt) => {
+    const proto = CanvasRenderingContext2D.prototype;
+    const filter = Object.getOwnPropertyDescriptor(proto, 'filter');
+    let assignments = 0;
+    Object.defineProperty(proto, 'filter', {
+      ...filter,
+      set(value) {
+        if (!value.startsWith('blur(') || ++assignments !== attempt)
+          filter.set.call(this, value);
+      },
+    });
+  }, attempt);
+}
+
 test('재질 전환·프리셋·막대 = 각 실행 취소 1단계, 일반으로 되돌리면 원본 unchanged, 새로고침 복구', async ({ page }) => {
   await setup(page);
   const fill = (await node(page, '가')).style.fill;
@@ -158,6 +174,42 @@ test('늦은 흐림 결과 버림: 옮김(새 요청이 먼저 끝남)·삭제·
   await hook(page, 'projectsIdle');
   await ready(page, '나');
   await ready(page, '가');
+});
+
+test('같은 키로 되돌린 뒤에도 오래된 글래스 실패 폐기 (DEF-017)', async ({ page }) => {
+  await setup(page);
+  await failFilterAssignment(page, 3);
+  await hook(page, 'holdGlass');
+  await material(page).getByRole('button', { name: '글래스' }).click();
+  await expect.poll(() => hook(page, 'heldGlass')).toBe(1);
+  const initial = (await state(page, '가')).want;
+  await presets(page).getByRole('button', { name: '맑게' }).click();
+  await expect.poll(() => hook(page, 'heldGlass')).toBe(2);
+  await presets(page).getByRole('button', { name: '밝게' }).click();
+  await expect.poll(() => hook(page, 'heldGlass')).toBe(3);
+  expect((await state(page, '가')).want).toBe(initial);
+
+  // 먼저 최신 밝게, 그다음 맑게, 마지막으로 실패할 첫 밝게를 완료한다.
+  const before = await hook(page, 'glassSettled');
+  expect(await hook(page, 'releaseGlass', true)).toBe(3);
+  await expect.poll(() => hook(page, 'glassSettled')).toBe(before + 3);
+  expect(await state(page, '가')).toEqual({ state: 'ready', want: initial, applied: initial });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('일반 재질로 돌아온 뒤 오래된 글래스 실패 알림 폐기 (DEF-017)', async ({ page }) => {
+  await setup(page);
+  await failFilterAssignment(page, 1);
+  await hook(page, 'holdGlass');
+  await material(page).getByRole('button', { name: '글래스' }).click();
+  await expect.poll(() => hook(page, 'heldGlass')).toBe(1);
+  await material(page).getByRole('button', { name: '일반' }).click();
+
+  const before = await hook(page, 'glassSettled');
+  expect(await hook(page, 'releaseGlass')).toBe(1);
+  await expect.poll(() => hook(page, 'glassSettled')).toBe(before + 1);
+  expect(await state(page, '가')).toEqual({ state: 'none', want: null, applied: null });
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('흐림 생성 실패 → 반투명 채움 + 알림 1줄, 값은 JSON에 그대로, 흐림을 바꾸면 다시 시도', async ({ page }) => {
