@@ -9,7 +9,8 @@ import {
   FixedLayout,
   LayoutManager,
 } from 'fabric';
-import type { Leaf } from '../model';
+import type { Bounds, Leaf } from '../model';
+import { GLASS_KINDS, rgba } from './glass.mjs';
 declare module 'fabric' {
   interface FabricObject {
     dyh?: {
@@ -22,8 +23,32 @@ declare module 'fabric' {
   }
 }
 FabricObject.customProperties = ['dyh'];
-export function objectFor(node: Leaf) {
+/** 글래스 리프의 흐림 그림 자리(묶음 안 맨 아래 이미지). 그림이 늦게 도착하면 이 자리만 바꾼다. */
+const backdrops = new WeakMap<FabricObject, FabricImage>();
+/** 아직 흐림 그림이 없을 때 자리만 잡는 빈 캔버스 */
+function blank() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1;
+  return c;
+}
+/**
+ * 글래스 리프의 흐림 그림을 바꾼다. 선택·끌기 중인 객체를 다시 만들지 않도록 제자리에서 갈아 끼운다.
+ * 글래스 객체가 아니면 false.
+ */
+export function setBackdrop(obj: FabricObject, el: HTMLCanvasElement, b: Bounds) {
+  const img = backdrops.get(obj);
+  if (!img) return false;
+  img.setElement(el);
+  img.set({ scaleX: b.w / el.width, scaleY: b.h / el.height, visible: true });
+  obj.set('dirty', true);
+  return true;
+}
+/**
+ * `backdrop`: 글래스 리프의 흐림 그림(F3-3). 없으면(만드는 중·실패) 반투명 채움과 테두리 빛만 그린다.
+ */
+export function objectFor(node: Leaf, backdrop?: HTMLCanvasElement | null) {
   const { bbox: b, style: s, text: t } = node;
+  const glass = s.glass && GLASS_KINDS.includes(node.kind) ? s.glass : null;
   const base = {
     left: b.x,
     top: b.y,
@@ -47,6 +72,42 @@ export function objectFor(node: Leaf) {
     shadow: s.shadow ? new Shadow(s.shadow) : null,
   });
   let obj: FabricObject = rect;
+  // 글래스: 흐림 그림 위에 유리 색을 채움 비율로 덧칠하고, 테두리 빛은 흰 1px 선(원래 외곽선 대신).
+  let back: FabricObject[] = [rect];
+  if (glass) {
+    const lw = glass.highlight > 0 ? Math.min(1, b.w, b.h) : 0;
+    rect.set({
+      left: 0,
+      top: 0,
+      opacity: 1,
+      width: Math.max(0, b.w - lw),
+      height: Math.max(0, b.h - lw),
+      fill: rgba(glass.tint, glass.tintOpacity),
+      stroke: lw ? rgba('#FFFFFF', glass.highlight) : null,
+      strokeWidth: lw,
+    });
+    const el = backdrop || blank();
+    const img = new FabricImage(el, {
+      left: 0,
+      top: 0,
+      originX: 'left',
+      originY: 'top',
+      scaleX: b.w / el.width,
+      scaleY: b.h / el.height,
+      visible: !!backdrop,
+    });
+    back = [img, rect];
+    // 글자가 있으면 아래에서 글자와 한 묶음으로 만든다(조각은 한 묶음에만 들어간다).
+    if (!t) {
+      obj = new Group(back, {
+        ...base,
+        width: b.w,
+        height: b.h,
+        layoutManager: new LayoutManager(new FixedLayout()),
+      });
+      backdrops.set(obj, img);
+    }
+  }
   if (node.image) {
     obj = new FabricImage(node.image, {
       ...base,
@@ -106,12 +167,13 @@ export function objectFor(node: Leaf) {
             scaleY: bbox.h / image.naturalHeight,
           })
       );
-      obj = new Group([rect, ...icons, text], {
+      obj = new Group([...back, ...icons, text], {
         ...base,
         width: b.w,
         height: b.h,
         layoutManager: new LayoutManager(new FixedLayout()),
       });
+      if (glass) backdrops.set(obj, back[0] as FabricImage);
     }
   }
   obj.dyh = {

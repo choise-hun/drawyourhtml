@@ -2,7 +2,11 @@ export const pixelRatio = (width, height) =>
   Math.min(2, 16384 / Math.max(width, height));
 
 function differences(current, original, prefix = '', fields = [], before = {}) {
-  for (const [key, value] of Object.entries(current)) {
+  // 선택 필드(F3 `style.glass`)는 한쪽에만 있을 수 있다: 원본에만 있던 키도 비교한다.
+  const keys = new Set(Object.keys(current));
+  for (const key of Object.keys(original ?? {})) if (original[key] !== undefined) keys.add(key);
+  for (const key of keys) {
+    const value = current[key];
     const old = original?.[key],
       path = prefix + key;
     if (value && old && typeof value === 'object' && typeof old === 'object') {
@@ -22,7 +26,8 @@ function differences(current, original, prefix = '', fields = [], before = {}) {
           : value !== old
       ) {
         fields.push(path);
-        before[key] = old;
+        // 원본에 없던 선택 필드는 JSON에서 사라지지 않게 null로 적는다.
+        before[key] = old === undefined ? null : old;
       }
     }
   }

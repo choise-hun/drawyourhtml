@@ -8,6 +8,7 @@ import { EMPTY_PART, makePart, partName, place } from './store/parts';
 import { restoreLeaves } from './store/serialize';
 import { PartsPanel, PART_MIME } from './PartsPanel';
 import { layerRows } from './canvas/groups.mjs';
+import { glassGate } from './canvas/glass.mjs';
 import type { Leaf } from './model';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
@@ -87,6 +88,7 @@ export function App() {
     });
     session.current = s;
     e.onChange = () => s.changed();
+    e.onGlassError = setError;
     void s.boot();
     // 자동 저장이 따라잡지 못한 변경이 있을 때만 떠나기를 확인한다.
     const leave = (event: BeforeUnloadEvent) => {
@@ -102,6 +104,7 @@ export function App() {
     };
     window.addEventListener('beforeunload', leave);
     document.addEventListener('visibilitychange', hide);
+    const glassHeld: (() => void)[] = [];
     if (import.meta.env.MODE === 'test')
       Object.assign(window, {
         __DYH_TEST__: {
@@ -118,6 +121,20 @@ export function App() {
           partsSettled: () => partsSettled.current,
           // Finished part drops onto the canvas, including discarded ones.
           dropsSettled: () => dropsSettled.current,
+          // F3-3 글래스 흐림: 끝난 요청 수(버린 것·실패 포함)·리프별 상태, 생성 완료를 붙잡았다 순서대로 풀기
+          glassSettled: () => e.glassSettled,
+          glassStatus: (id: string) => e.glassStatus(id),
+          holdGlass: () => {
+            glassGate.wait = () =>
+              new Promise<void>((r) => glassHeld.push(r));
+          },
+          releaseGlass: (newestFirst = false) => {
+            glassGate.wait = null;
+            const all = glassHeld.splice(0);
+            for (const r of newestFirst ? all.reverse() : all) r();
+            return all.length;
+          },
+          heldGlass: () => glassHeld.length,
           getParts: () =>
             s.parts.map((p) => ({
               id: p.id,

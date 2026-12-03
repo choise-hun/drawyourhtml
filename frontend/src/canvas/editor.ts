@@ -8,7 +8,8 @@ import {
   type FabricObject,
 } from 'fabric';
 import { AligningGuidelines } from './aligning.mjs';
-import { objectFor } from './objects';
+import { objectFor, setBackdrop } from './objects';
+import { blurBackdrop, glassKey } from './glass.mjs';
 import { alignBoxes, type AlignMode } from './align.mjs';
 import {
   expandSelection,
@@ -41,6 +42,18 @@ export class Editor {
   private names = new Map<string, string>();
   /** 더블클릭(또는 레이어 행)으로 그룹 안에서 하나만 고른 리프 id (FR-GRP-02). */
   private solo?: string;
+  /**
+   * 글래스 흐림 그림(F3-3): 리프 id → 만든 요청 키와 그림(실패면 null). `Leaf`가 아니라 렌더 캐시라
+   * 자동 저장·실행 취소 기록에 섞이지 않는다.
+   */
+  private backdrops = new Map<string, { key: string; image: HTMLCanvasElement | null }>();
+  /** 리프별 마지막 흐림 요청(요청 순번 가드, 불변식 2). 더 새 요청이 있으면 이전 결과는 버린다. */
+  private glassWant = new Map<string, { seq: number; key: string }>();
+  private glassSeq = 0;
+  /** 끝난 흐림 요청 수(버린 것·실패 포함). E2E 대기용. */
+  glassSettled = 0;
+  /** 흐림 그림을 만들지 못했을 때 알림 1줄(S-16). 버린(늦은) 요청의 실패는 알리지 않는다. */
+  onGlassError?: (message: string) => void;
   onGroupText?: (n: Leaf, x: number, y: number, zoom: number) => void;
   /** 보드나 리프 목록이 바뀔 때(가져오기·편집·실행 취소·복구·비우기) 부른다. 자동 저장 신호. */
   onChange?: () => void;
@@ -263,6 +276,8 @@ export class Editor {
     this.nodes = nodes;
     this.names = new Map(groups.map((g) => [g.id, g.name]));
     this.nameGroups(nodes);
+    this.backdrops.clear();
+    this.glassWant.clear();
     this.canvas.backgroundImage = new FabricImage(board.background, {
       scaleX: board.artboard.width / board.background.width,
       scaleY: board.artboard.height / board.background.height,
@@ -285,6 +300,8 @@ export class Editor {
     this.future = [];
     this.nodes = [];
     this.names = new Map();
+    this.backdrops.clear();
+    this.glassWant.clear();
     this.canvas.backgroundImage = undefined;
     this.setTool('select');
     this.draw([]);
@@ -359,19 +376,70 @@ export class Editor {
       if (!live.has(id)) {
         c.remove(entry.object);
         this.rendered.delete(id);
+        this.backdrops.delete(id);
       }
     }
     this.nodes.forEach((node, index) => {
       let entry = this.rendered.get(node.id);
       if (entry?.node !== node) {
         if (entry) c.remove(entry.object);
-        entry = { node, object: objectFor(node) };
+        entry = { node, object: objectFor(node, this.backdropFor(node)) };
         this.rendered.set(node.id, entry);
         c.add(entry.object);
       }
       if (c.item(index) !== entry.object) c.moveObjectTo(entry.object, index);
     });
     this.select(ids);
+  }
+  /**
+   * 글래스 리프의 흐림 그림. 지금 키로 만든 것이 있으면 그것(실패면 null),
+   * 없으면 undefined를 돌려주고 새로 만들기를 요청한다(그동안은 반투명 채움만 보인다).
+   */
+  private backdropFor(node: Leaf) {
+    const key = glassKey(node);
+    if (!key || !this.board) return undefined;
+    const hit = this.backdrops.get(node.id);
+    if (hit?.key === key) return hit.image;
+    if (this.glassWant.get(node.id)?.key !== key) void this.requestBackdrop(node, key);
+    return undefined;
+  }
+  private async requestBackdrop(node: Leaf, key: string) {
+    const board = this.board!,
+      id = node.id,
+      seq = ++this.glassSeq;
+    this.glassWant.set(id, { seq, key });
+    let image: HTMLCanvasElement | null = null;
+    try {
+      image = await blurBackdrop(board, node);
+    } catch {
+      image = null;
+    }
+    this.glassSettled++;
+    // 늦게 도착한 결과 버리기: 다른 보드·프로젝트로 바뀌었거나, 더 새 요청이 있거나,
+    // 그 사이 상자가 지워지거나 옮겨지거나 흐림·곡률이 바뀌었으면 쓰지 않는다.
+    if (this.board !== board || this.glassWant.get(id)?.seq !== seq) return;
+    this.glassWant.delete(id);
+    const current = this.nodes.find((n) => n.id === id);
+    if (!current || glassKey(current) !== key) return;
+    this.backdrops.set(id, { key, image });
+    const entry = this.rendered.get(id);
+    if (image && entry && setBackdrop(entry.object, image, current.bbox))
+      this.canvas.requestRenderAll();
+    if (!image) this.onGlassError?.('배경 흐림을 만들지 못해 반투명 채움만 보여요');
+  }
+  /** 테스트·진단용: 지금 키(`want`)와 적용된 흐림 그림의 키(`applied`) */
+  glassStatus(id: string) {
+    const n = this.nodes.find((n) => n.id === id);
+    const want = n ? glassKey(n) : null,
+      hit = this.backdrops.get(id);
+    const state = !want
+      ? 'none'
+      : hit?.key !== want
+        ? 'pending'
+        : hit.image
+          ? 'ready'
+          : 'failed';
+    return { state, want, applied: hit?.key ?? null };
   }
   private commit(next: Leaf[], ids = this.ids) {
     this.past.push(this.nodes);

@@ -363,6 +363,38 @@ nav svg {
   stroke-width: 1.5;
   stroke-linecap: round;
 }
+/* F3-3 재질 구역: 세그먼트(일반 | 글래스)·프리셋 3·막대 3 */
+.seg {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 4px;
+}
+.seg button {
+  min-height: 28px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.fields label.slider {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+.slider span {
+  display: flex;
+  justify-content: space-between;
+}
+.slider .value {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.fields .slider input {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--accent);
+}
 .fields .hint {
   margin: 0;
   font-size: 12px;
