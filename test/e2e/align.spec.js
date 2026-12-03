@@ -79,6 +79,33 @@ test('아트보드 가운데에도 붙는다', async ({ page }) => {
   expect((await box(page, 1)).x + b.w / 2).toBeCloseTo(195, 5);
 });
 
+test('옆면 크기 조절에 맞춤선 표시, 방향키로는 붙지 않음 (DEF-016)', async ({
+  page,
+}, info) => {
+  const point = await setup(page);
+  const a = await box(page, 0);
+  const b = await box(page, 1);
+  await page.locator('.layer').filter({ hasText: '가' }).click();
+  const right = a.x + a.w;
+  const handle = point(right, a.y + a.h / 2);
+  await drag(page, handle, (b.x - right - 1.5) * 2, 0, async () => {
+    // 두 물체는 세로로 멀리 떨어져 있다. 작은 X만 있으면 이 픽셀 수를 넘지 못한다.
+    await expect.poll(() => guidePixels(page)).toBeGreaterThan(60);
+    if (process.env.LAYOUT_SHOTS)
+      await page.screenshot({ path: info.outputPath('snap-resize.png') });
+  });
+  const resized = await box(page, 0);
+  expect(resized.x + resized.w).toBeCloseTo(b.x, 5);
+  await expect.poll(() => guidePixels(page)).toBe(0);
+  await page.keyboard.press('ArrowRight');
+  expect(await box(page, 0)).toEqual({ ...resized, x: resized.x + 1 });
+  expect(await guidePixels(page)).toBe(0);
+  await page.keyboard.press('Control+z');
+  expect(await box(page, 0)).toEqual(resized);
+  await page.keyboard.press('Control+z');
+  expect(await box(page, 0)).toEqual(a);
+});
+
 test('다중 선택 정렬 줄: 정렬·분산·같은 결과 미기록·실행 취소 1단계', async ({
   page,
 }) => {
