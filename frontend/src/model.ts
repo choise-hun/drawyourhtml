@@ -21,7 +21,7 @@ export type Leaf = {
   id: string;
   kind: 'text' | 'box' | 'button' | 'input' | 'image' | 'mask' | 'group';
   name: string;
-  origin: 'imported' | 'drawn';
+  origin: 'imported' | 'drawn' | 'library';
   source: {
     tag: string;
     selector: string;

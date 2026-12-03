@@ -4,6 +4,7 @@ import {
   FabricImage,
   Textbox,
   ActiveSelection,
+  util,
   type FabricObject,
 } from 'fabric';
 import { objectFor } from './objects';
@@ -272,6 +273,22 @@ export class Editor {
     this.nodes = next;
     this.draw(ids);
     this.onChange?.();
+  }
+  /** 화면(client) 좌표를 아트보드 기준 씬 좌표로 바꾼다(확대·이동 반영). */
+  scenePoint(clientX: number, clientY: number) {
+    const r = this.canvas.upperCanvasEl.getBoundingClientRect();
+    return new Point(clientX - r.left, clientY - r.top).transform(
+      util.invertTransform(this.canvas.viewportTransform)
+    );
+  }
+  /** 새 리프를 맨 위에 추가하고 선택한다. 실행 취소 한 단계로 묶인다. */
+  insert(leaves: Leaf[]) {
+    if (!this.board || !leaves.length) return;
+    this.setTool('select');
+    this.commit(
+      [...this.nodes, ...leaves],
+      leaves.map((n) => n.id)
+    );
   }
   update(id: string, patch: Partial<Leaf>) {
     this.commit(

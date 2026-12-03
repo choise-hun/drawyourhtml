@@ -77,6 +77,29 @@ export function makePart(
   };
 }
 
+/**
+ * 파츠 리프를 캔버스에 놓을 새 리프로 바꾼다(F2-3, 진행_F2.md §2.3).
+ * 묶음 가운데가 `at`(씬 좌표)에 오도록 정수 좌표로 옮기고, 놓을 때마다 새 id를 붙인다.
+ * 파츠에서 온 리프는 원본 문서가 없으므로 `origin: 'library'`, `source: null`이고
+ * `original`이 없어 scene/v1에서 `change.status: 'added'`가 된다.
+ */
+export function place(
+  nodes: Leaf[],
+  width: number,
+  height: number,
+  at: { x: number; y: number }
+): Leaf[] {
+  const dx = Math.round(at.x - width / 2),
+    dy = Math.round(at.y - height / 2);
+  return nodes.map(({ original: _original, ...n }) => ({
+    ...n,
+    id: crypto.randomUUID(),
+    origin: 'library',
+    source: null,
+    bbox: { ...n.bbox, x: n.bbox.x + dx, y: n.bbox.y + dy },
+  }));
+}
+
 /** 파일 이름에서 확장자를 뺀 파츠 기본 이름 */
 export function partName(fileName: string) {
   return fileName.replace(/\.html?$/i, '').slice(0, PART_NAME_MAX);
