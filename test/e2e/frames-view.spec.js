@@ -74,6 +74,8 @@ async function openSpec(page, html = specDoc()) {
 async function preview(page) {
   await views(page).getByRole('button', { name: '미리보기' }).click();
   await expect.poll(async () => (await hook(page, 'viewState')).mode).toBe('preview');
+  // 패널이 접힌 뒤 캔버스 재맞춤까지 기다린다(동작 영역 좌표가 확정된 뒤 측정)
+  await expect.poll(async () => (await hook(page, 'viewState')).centered).toBe(true);
 }
 /** 편집 기록의 흔적: 프레임 내용·실행 취소·끝난 저장 수·리비전 */
 async function trace(page) {

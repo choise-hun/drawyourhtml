@@ -175,6 +175,7 @@ for (const width of [390, 768, 1150, 1280]) {
     // 미리보기: 패널·편집 도구가 없고 캔버스가 작업 영역 전체, 아트보드는 가운데
     await views(page).getByRole('button', { name: '미리보기' }).click();
     await expect(page.locator('.properties')).toHaveCount(0);
+    await expect.poll(async () => (await hook(page, 'viewState')).centered).toBe(true);
     const stage = await page.locator('.stage').boundingBox();
     const bar = await page.locator('.frames').boundingBox();
     expect(stage.x).toBe(0);

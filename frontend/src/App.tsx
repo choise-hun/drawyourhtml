@@ -274,6 +274,14 @@ export function App() {
             mode: e.readonly ? 'preview' : 'edit',
             zoom: e.canvas.getZoom(),
             undo: e.canUndo,
+            // 미리보기 맞춤 완료: 캔버스가 무대 크기로 바뀐 뒤 아트보드가 가운데(패널 접힘 → ResizeObserver 재맞춤 이후)
+            centered:
+              !!e.board &&
+              e.canvas.width === stage.current?.clientWidth &&
+              Math.abs(
+                e.canvas.viewportTransform[4] -
+                  (e.canvas.width - e.board.artboard.width * e.canvas.getZoom()) / 2
+              ) < 0.5,
           }),
           frameMeta: () => s.frameMeta,
           compareSettled: () => compareSettled.current,
