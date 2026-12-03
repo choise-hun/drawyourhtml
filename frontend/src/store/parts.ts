@@ -1,0 +1,83 @@
+// 파츠 만들기 (진행_F2.md §2.3 `parts` 스토어).
+// HTML 파일·캔버스 선택 요소 모두 같은 길을 탄다: 리프 정규화 → 썸네일 렌더 → 직렬화.
+// 모두 동기라서 IndexedDB 트랜잭션 전에 끝난다(트랜잭션 안에 렌더를 넣지 않는다).
+import { StaticCanvas } from 'fabric';
+import { objectFor } from '../canvas/objects';
+import type { Leaf } from '../model';
+import type { Part } from './db';
+import { serializeLeaf } from './serialize';
+
+export const THUMB_W = 240;
+export const THUMB_H = 180;
+export const PART_NAME_MAX = 40;
+export const EMPTY_PART = '등록할 수 있는 요소가 없어요.';
+
+/**
+ * 리프들을 묶음 왼쪽 위가 (0, 0)이 되게 옮긴다. 파츠는 어디에나 놓는 틀이라
+ * 원본 문서와의 연결(`source`, `original`)은 떼어 낸다(배치 때 `origin`은 F2-3이 정한다).
+ */
+export function normalize(nodes: Leaf[]) {
+  const minX = Math.min(...nodes.map((n) => n.bbox.x)),
+    minY = Math.min(...nodes.map((n) => n.bbox.y));
+  const maxX = Math.max(...nodes.map((n) => n.bbox.x + n.bbox.w)),
+    maxY = Math.max(...nodes.map((n) => n.bbox.y + n.bbox.h));
+  const out = nodes.map(({ original: _original, ...n }): Leaf => ({
+    ...n,
+    source: null,
+    bbox: { ...n.bbox, x: n.bbox.x - minX, y: n.bbox.y - minY },
+  }));
+  return {
+    nodes: out,
+    width: Math.max(1, Math.ceil(maxX - minX)),
+    height: Math.max(1, Math.ceil(maxY - minY)),
+  };
+}
+
+/** 정규화한 리프를 편집기와 같은 Fabric 객체로 그려 240×180 안의 PNG로 만든다. */
+export function thumbnail(nodes: Leaf[], width: number, height: number) {
+  const scale = Math.min(THUMB_W / width, THUMB_H / height, 2);
+  const el = document.createElement('canvas');
+  const c = new StaticCanvas(el, {
+    width: Math.max(1, Math.min(THUMB_W, Math.round(width * scale))),
+    height: Math.max(1, Math.min(THUMB_H, Math.round(height * scale))),
+    enableRetinaScaling: false,
+    renderOnAddRemove: false,
+  });
+  try {
+    for (const n of nodes) c.add(objectFor(n));
+    c.setViewportTransform([scale, 0, 0, scale, 0, 0]);
+    c.renderAll();
+    return c.toDataURL({ format: 'png', multiplier: 1 });
+  } finally {
+    void c.dispose();
+  }
+}
+
+/** 리프로 저장할 파츠 레코드를 만든다. 리프가 없으면 `EMPTY_PART`로 실패한다. */
+export function makePart(
+  projectId: string,
+  name: string,
+  sourceKind: Part['sourceKind'],
+  leaves: Leaf[],
+  now = Date.now()
+): Part {
+  if (!leaves.length) throw Error(EMPTY_PART);
+  const { nodes, width, height } = normalize(leaves);
+  return {
+    id: crypto.randomUUID(),
+    projectId,
+    name: name.trim().slice(0, PART_NAME_MAX) || '이름 없는 파츠',
+    sourceKind,
+    thumbnailDataUrl: thumbnail(nodes, width, height),
+    width,
+    height,
+    nodes: nodes.map(serializeLeaf),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** 파일 이름에서 확장자를 뺀 파츠 기본 이름 */
+export function partName(fileName: string) {
+  return fileName.replace(/\.html?$/i, '').slice(0, PART_NAME_MAX);
+}

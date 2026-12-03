@@ -106,6 +106,111 @@ aside {
   color: var(--muted);
   margin-bottom: 16px;
 }
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--seam);
+}
+.tabs [role='tab'] {
+  flex: 1;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tabs [role='tab'][aria-selected='true'] {
+  color: var(--strong);
+  border-bottom-color: var(--strong);
+}
+.parts {
+  display: grid;
+  gap: 8px;
+}
+.hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.part-busy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.part-search {
+  width: 100%;
+  min-width: 0;
+}
+.part-empty {
+  text-align: center;
+  padding: 16px 8px;
+  border: 1px dashed var(--seam);
+  border-radius: var(--radius-block);
+}
+.part-empty p {
+  margin: 0 0 4px;
+}
+.part-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.part {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+  cursor: grab;
+}
+.part-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  background: var(--cream);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-block);
+  overflow: hidden;
+}
+.part-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.part-name {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.part-delete {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+  border-radius: var(--radius-pill);
+}
+.part .part-delete {
+  opacity: 0;
+}
+.part:hover .part-delete:not(:disabled),
+.part .part-delete:focus-visible {
+  opacity: 1;
+}
 .layer {
   border: 0;
   background: transparent;
