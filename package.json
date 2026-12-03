@@ -6,7 +6,7 @@
     "test": "node --test test/*.test.js",
     "dev": "vite frontend",
     "build": "tsc --noEmit && vite build frontend",
-    "test:e2e": "vite build frontend --mode test && playwright test"
+    "test:e2e": "playwright test"
   },
   "repository": {
     "type": "git",
@@ -14,14 +14,15 @@
   },
   "type": "commonjs",
   "dependencies": {
+    "css-tree": "^3.2.1",
     "fabric": "^7.4.0",
-    "html-to-image": "^1.11.13",
     "parse5": "^8.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "1.65.2",
+    "@types/css-tree": "^3.2.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "typescript": "^7.0.2",
