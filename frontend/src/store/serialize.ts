@@ -1,0 +1,111 @@
+// Board·Leaf ↔ IndexedDB에 넣을 수 있는 순수 JSON 구조 (진행_F2.md §2.3).
+// 직렬화는 동기다: 저장 순서가 호출 순서와 같도록 트랜잭션을 바로 만들 수 있다.
+import type { Board, Bounds, Leaf } from '../model';
+
+export type SerializedLeaf = Omit<Leaf, 'image' | 'icons'> & {
+  imageDataUrl?: string;
+  icons?: { dataUrl: string; bbox: Bounds }[];
+};
+export type SerializedBoard = Omit<Board, 'background' | 'original'> & {
+  backgroundDataUrl: string;
+  original: SerializedLeaf[];
+};
+
+// Leaf·Board는 바뀌면 새 객체가 되는 불변 값이라 객체 단위로 결과를 재사용한다.
+const leafCache = new WeakMap<Leaf, SerializedLeaf>();
+const boardCache = new WeakMap<Board, SerializedBoard>();
+
+function imageUrl(img: HTMLImageElement) {
+  if (img.src.startsWith('data:')) return img.src;
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  c.getContext('2d')!.drawImage(img, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+export function serializeLeaf(leaf: Leaf): SerializedLeaf {
+  const hit = leafCache.get(leaf);
+  if (hit) return hit;
+  const { image, icons, ...rest } = leaf;
+  const out: SerializedLeaf = structuredClone(rest);
+  if (image) out.imageDataUrl = imageUrl(image);
+  if (icons)
+    out.icons = icons.map((i) => ({
+      dataUrl: imageUrl(i.image),
+      bbox: { ...i.bbox },
+    }));
+  leafCache.set(leaf, out);
+  return out;
+}
+
+export function serializeBoard(board: Board): SerializedBoard {
+  const hit = boardCache.get(board);
+  if (hit) return hit;
+  const { background, original, ...rest } = board;
+  const out: SerializedBoard = {
+    ...structuredClone(rest),
+    backgroundDataUrl: background.toDataURL('image/png'),
+    original: original.map(serializeLeaf),
+  };
+  boardCache.set(board, out);
+  return out;
+}
+
+async function decode(url: string) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  return img;
+}
+
+/** 저장된 작업 공간을 편집기 값으로 되돌린다. 같은 데이터 URL 이미지는 한 번만 해석한다. */
+export async function restore(
+  board: SerializedBoard,
+  nodes: SerializedLeaf[],
+  signal?: AbortSignal
+): Promise<{ board: Board; nodes: Leaf[] }> {
+  const images = new Map<string, Promise<HTMLImageElement>>();
+  const load = (url: string) => {
+    let p = images.get(url);
+    if (!p) images.set(url, (p = decode(url)));
+    return p;
+  };
+  const leaf = async (s: SerializedLeaf): Promise<Leaf> => {
+    const { imageDataUrl, icons, ...rest } = s;
+    const out: Leaf = structuredClone(rest);
+    if (imageDataUrl) out.image = await load(imageDataUrl);
+    if (icons)
+      out.icons = await Promise.all(
+        icons.map(async (i) => ({ image: await load(i.dataUrl), bbox: i.bbox }))
+      );
+    leafCache.set(out, s);
+    return out;
+  };
+  const { backgroundDataUrl, original, ...rest } = board;
+  const raster = await load(backgroundDataUrl);
+  signal?.throwIfAborted();
+  const background = document.createElement('canvas');
+  background.width = raster.naturalWidth;
+  background.height = raster.naturalHeight;
+  background.getContext('2d')!.drawImage(raster, 0, 0);
+  const originals = await Promise.all(original.map(leaf));
+  // 편집하지 않은 리프는 원본과 같은 객체를 써야 편집기의 "바뀜" 판정(참조 비교)이 유지된다.
+  const byId = new Map(original.map((s, i) => [s.id, i]));
+  const same = (a: SerializedLeaf, b: SerializedLeaf) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const live = await Promise.all(
+    nodes.map((s) => {
+      const i = byId.get(s.id);
+      return i !== undefined && same(s, original[i])
+        ? originals[i]
+        : leaf(s);
+    })
+  );
+  signal?.throwIfAborted();
+  const out: Board = { ...structuredClone(rest), background, original: originals };
+  boardCache.set(out, board);
+  const unchanged =
+    live.length === originals.length && live.every((n, i) => n === originals[i]);
+  return { board: out, nodes: unchanged ? originals : live };
+}
