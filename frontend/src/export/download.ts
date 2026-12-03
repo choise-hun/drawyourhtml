@@ -73,6 +73,19 @@ export async function renderStatic<T>(
     await canvas.dispose();
   }
 }
+
+/** 오버레이 합성(F4-1 R6·F4-2 §2.5): base 배경 + `nodes`(base 리프)의 정적 렌더 + 오버레이 투명 층. */
+export async function composeOverlay(base: Board, nodes: Leaf[], layer: HTMLCanvasElement) {
+  const out = document.createElement('canvas');
+  out.width = layer.width;
+  out.height = layer.height;
+  await renderStatic(base, nodes, layer.width / base.artboard.width, (el) => {
+    const ctx = out.getContext('2d')!;
+    ctx.drawImage(el, 0, 0, out.width, out.height);
+    ctx.drawImage(layer, 0, 0);
+  });
+  return out;
+}
 export async function download(
   board: Board,
   nodes: Leaf[],

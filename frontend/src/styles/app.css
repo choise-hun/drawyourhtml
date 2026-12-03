@@ -415,6 +415,81 @@ nav svg {
   border: 1px solid var(--seam);
   border-radius: var(--radius-card);
 }
+/* F4-2 시안 전환 줄(B+C): 헤더 아래 한 줄 44px. 왼쪽 후보 탭·상태, 오른쪽 보기 도구 */
+.frames {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding: 0 12px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--seam);
+}
+.candidates,
+.views {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.candidates [role='tab'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 200px;
+  min-width: 0;
+}
+.candidates [role='tab'][aria-selected='true'] {
+  background: var(--strong);
+  color: var(--cream);
+}
+.candidates [aria-disabled='true'],
+.frame-state select[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+.candidate-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.badge {
+  flex: none;
+  font-size: 12px;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+}
+.frame-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.frame-state select {
+  max-width: 180px;
+  text-overflow: ellipsis;
+}
+.frame-status,
+.frame-error {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.frame-status {
+  color: var(--muted);
+}
+.frame-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.has-frames .workspace {
+  height: calc(100dvh - 42px - 44px);
+}
+.has-frames .notice {
+  top: 90px;
+}
 @media (max-width: 1149px) {
   .desktop {
     display: none;

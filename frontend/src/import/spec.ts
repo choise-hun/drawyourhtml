@@ -3,7 +3,7 @@ import {
   serialize,
   type DefaultTreeAdapterTypes as AST,
 } from 'parse5';
-import { renderStatic } from '../export/download';
+import { composeOverlay } from '../export/download';
 import type { Board } from '../model';
 
 // dyh-spec v1 (개발산출물/표준_시안_규격.md §2) 판정과 프레임별 문서 만들기. 실행 없이 정제된 AST만 본다.
@@ -290,18 +290,10 @@ export function actionFor(
 
 /**
  * 오버레이 합성: base의 (합성된) 배경 + base 리프(내보내기와 같은 정적 렌더) + 오버레이 투명 층.
- * F4-1은 원본 리프로, F4-2부터는 수정된 base 리프로 다시 부른다.
+ * F4-1 가져오기는 원본 리프로 부른다. F4-2 복원은 수정된 base 리프로 `composeOverlay`를 부른다.
  */
-export async function compose(base: Board, layer: HTMLCanvasElement) {
-  const out = document.createElement('canvas');
-  out.width = layer.width;
-  out.height = layer.height;
-  await renderStatic(base, base.original, layer.width / base.artboard.width, (el) => {
-    const ctx = out.getContext('2d')!;
-    ctx.drawImage(el, 0, 0, out.width, out.height);
-    ctx.drawImage(layer, 0, 0);
-  });
-  return out;
+export function compose(base: Board, layer: HTMLCanvasElement) {
+  return composeOverlay(base, base.original, layer);
 }
 
 /** 테스트 모드 요약(App `__DYH_TEST__.importDocument`). 캔버스는 크기·픽셀 수만 남긴다. */
