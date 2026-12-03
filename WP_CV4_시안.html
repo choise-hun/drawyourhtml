@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WP·CV-4 웹 마무리 — HTML 시안 (크게 보기 · RECENT ▶ · 운영 화면 후속 · 담기 Top 5)</title>
+  <style>
+    /* tokens.css 값 사본 (신규 토큰 없음) */
+    :root {
+      --bg: #ECEEF0; --surface: #F1F4F7; --paper: #F1F4F7; --cream: #EDF0F3;
+      --surface2: #DCE0E5; --surface3: #C7CCD3; --ink: #1D1D1F; --ink-strong: #1D1D1F;
+      --muted: #61656C; --line: #C7CCD3; --seam-hairline: #CBCDCF;
+      --accent: #1D1D1F; --accent-ink: #F1F4F7;
+      --fill1: #E64D01; --fill2: #7F93A8; --fill3: #8BA1A8;
+      --good: #2F6B3A; --bad: #B3261E; --media-bg: #1D1D1F;
+      --shadow-ambient: rgba(24, 28, 36, 0.11);
+      --card-shadow: 0 6px 18px var(--shadow-ambient);
+      --radius-pill: 9999px; --radius-block: 3px; --radius-card: 0px;
+      --font-body: "Noto Sans KR", system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+      --font-display: "Archivo", "Noto Sans KR", system-ui, sans-serif;
+    }
+    :root[data-theme="dark"] {
+      --bg: #171716; --surface: #20201E; --paper: #242422; --cream: #20201E;
+      --surface2: #2B2A27; --surface3: #3A3935; --ink: #ECECE4; --ink-strong: #ECECE4;
+      --muted: #9C9A92; --line: #3A3935; --seam-hairline: #30302E;
+      --accent: #ECECE4; --accent-ink: #171716;
+      --fill1: #FF6B2B; --fill2: #ECECE4; --fill3: #6C7D72;
+      --good: #6FBF7E; --bad: #F2867C; --media-bg: #000000;
+      --shadow-ambient: rgba(0, 0, 0, 0.35);
+      color-scheme: dark;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px 72px; background: var(--bg); color: var(--ink);
+      font-family: var(--font-body); font-size: 14px; line-height: 1.55; }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    h1 { font-family: var(--font-display); font-weight: 300; font-size: 32px; margin: 0 0 4px; }
+    .lead { color: var(--muted); margin: 0 0 16px; }
+    .themeBtn { float: right; }
+    .meta { font-family: var(--font-mono); font-size: 12px; font-weight: 500; letter-spacing: .08em;
+      text-transform: uppercase; color: var(--muted); }
+
+    .sec { background: var(--surface); border: 1px solid var(--seam-hairline); border-radius: var(--radius-block);
+      border-left: 12px solid var(--fill2); box-shadow: var(--card-shadow); padding: 20px 20px 24px; margin: 24px 0; }
+    .sec.s1 { border-left-color: var(--fill1); }
+    .sec.s3 { border-left-color: var(--fill3); }
+    .secTitle { font-size: 24px; font-weight: 300; margin: 0 0 4px; }
+    .note { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
+    .optGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .optGrid.one { grid-template-columns: 1fr; }
+    @media (max-width: 860px) { .optGrid { grid-template-columns: 1fr; } }
+    .optionBox { border: 1px solid var(--line); border-radius: var(--radius-block); background: var(--cream); padding: 14px; min-width: 0; }
+    .optionLabel { font-weight: 700; font-size: 15px; margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+    .recBadge { font-family: var(--font-mono); font-size: 12px; font-weight: 500; letter-spacing: .08em;
+      border: 1px solid var(--ink); border-radius: var(--radius-block); padding: 0 6px; }
+    ul.spec { margin: 10px 0 0; padding-left: 18px; font-size: 13px; }
+    ul.spec li { margin: 2px 0; }
+    .ghostBtn { font: inherit; font-size: 13px; height: 36px; padding: 0 12px; border: 1px solid var(--seam-hairline);
+      background: var(--paper); color: var(--ink); border-radius: var(--radius-block); cursor: pointer; white-space: nowrap; }
+    .ghostBtn:hover { border-color: var(--ink); }
+    .ghostBtn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+    .textBtn { background: none; border: 0; font: inherit; font-weight: 700; color: var(--ink); cursor: pointer; padding: 4px 2px; }
+    .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-block); overflow: hidden; }
+    .seg button { font: inherit; font-size: 13px; border: 0; background: var(--paper); color: var(--ink); padding: 6px 12px; cursor: pointer; }
+    .seg button + button { border-left: 1px solid var(--line); }
+    .seg button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+
+    /* ---------- §1 플레이어 ---------- */
+    .pp { border: 1px solid var(--seam-hairline); background: var(--bg); padding: 10px; border-radius: var(--radius-block); }
+    .ppHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .ppHead b { font-size: 15px; }
+    .ppHeadActions { display: flex; gap: 6px; }
+    .ppMain { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 8px; align-items: start; }
+    .ppMain.wide { grid-template-columns: minmax(0, 1fr); }
+    .stage { position: relative; background: var(--media-bg); aspect-ratio: 16/9; border-radius: var(--radius-block);
+      display: grid; place-items: center; color: var(--surface3); font-family: var(--font-mono); font-size: 12px; }
+    .ovBtn { position: absolute; right: 8px; bottom: 8px; width: 36px; height: 36px; border-radius: 50%;
+      border: 1px solid color-mix(in srgb, var(--accent-ink) 40%, transparent);
+      background: color-mix(in srgb, var(--media-bg) 55%, transparent); color: var(--surface); font-size: 16px; cursor: pointer; }
+    .bar { height: 28px; background: var(--surface); border: 1px solid var(--seam-hairline); border-radius: var(--radius-block);
+      margin-top: 6px; font-size: 12px; color: var(--muted); display: flex; align-items: center; padding: 0 8px; }
+    .side { display: flex; flex-direction: column; gap: 6px; }
+    .ppMain.wide .side { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .sideBox { background: var(--surface); border: 1px solid var(--seam-hairline); border-left: 6px solid var(--fill2);
+      border-radius: var(--radius-block); padding: 6px 8px; font-size: 12px; min-height: 64px; }
+
+    /* ---------- §2 홈 RECENT ---------- */
+    .widget { background: var(--surface); border: 1px solid var(--seam-hairline); border-left: 12px solid var(--fill2);
+      border-radius: var(--radius-block); padding: 12px 14px; max-width: 420px; }
+    .wHead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+    .wHead h3 { margin: 0; font-family: var(--font-mono); font-size: 12px; font-weight: 500; letter-spacing: .08em; color: var(--muted); }
+    .recentBody { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+    .thumb { width: 96px; aspect-ratio: 16/9; background: linear-gradient(135deg, var(--fill2), var(--fill3)); border-radius: var(--radius-block); }
+    .rTitle { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .rSeg { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+    .rMemo { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .playCircle { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--ink); background: var(--paper);
+      color: var(--ink); font-size: 14px; cursor: pointer; display: grid; place-items: center; }
+    .playCircle:disabled { opacity: .4; cursor: default; }
+    .playCol { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .playTime { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+    .rProg { height: 2px; background: var(--surface3); margin-top: 6px; position: relative; }
+    .rProg i { position: absolute; inset: 0 60% 0 0; background: var(--ink); }
+
+    /* ---------- §3 운영 ---------- */
+    .panel { background: var(--surface); border: 1px solid var(--seam-hairline); border-radius: var(--radius-block); padding: 12px; margin-top: 10px; }
+    .panel h4 { margin: 0 0 8px; font-size: 15px; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+    .inp { font: inherit; font-size: 13px; height: 36px; padding: 0 8px; border: 1px solid var(--line); background: var(--paper);
+      color: var(--ink); border-radius: var(--radius-block); min-width: 0; }
+    .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .tbl th, .tbl td { text-align: left; border-bottom: 1px solid var(--seam-hairline); padding: 6px 4px; vertical-align: top; }
+    .tbl th { font-family: var(--font-mono); font-size: 12px; font-weight: 500; letter-spacing: .08em; color: var(--muted); }
+    .tag { font-family: var(--font-mono); font-size: 12px; border: 1px solid var(--line); border-radius: var(--radius-block); padding: 0 5px; }
+    .tag.bad { color: var(--bad); border-color: var(--bad); }
+    .mini { height: 30px; font-size: 12px; padding: 0 8px; }
+    .itemRow { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 6px; align-items: center;
+      border-bottom: 1px solid var(--seam-hairline); padding: 4px 0; font-size: 13px; }
+    .arrows { display: flex; gap: 4px; }
+    .arrows button { width: 30px; height: 30px; }
+
+    /* ---------- §4 커뮤니티 이달의 곡 / Top 5 ---------- */
+    .shelf { background: var(--surface); border: 1px solid var(--seam-hairline); border-left: 12px solid var(--fill2);
+      border-radius: var(--radius-block); padding: 14px 14px 16px; }
+    .shelfHead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--seam-hairline); }
+    .tabs button { background: none; border: 0; font: inherit; font-size: 18px; font-weight: 300; color: var(--muted);
+      padding: 4px 0 6px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+    .tabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--ink); }
+    .shelfSub { color: var(--muted); font-size: 13px; margin: 6px 0 10px; }
+    .railWrap { position: relative; }
+    .rail { display: flex; gap: 12px; overflow-x: auto; scrollbar-width: none; align-items: flex-start; scroll-behavior: smooth; }
+    .rail::-webkit-scrollbar { display: none; }
+    .card { flex: 0 0 148px; display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; }
+    .cover { position: relative; width: 148px; aspect-ratio: 1/1; border-radius: var(--radius-block);
+      background: linear-gradient(160deg, var(--fill3), var(--fill2)); }
+    .rank { position: absolute; left: 6px; top: 2px; font-family: var(--font-display); font-size: 32px; font-weight: 700;
+      color: var(--surface); text-shadow: 0 1px 4px var(--shadow-ambient); line-height: 1.1; }
+    .addBtn { position: absolute; right: 6px; bottom: 6px; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--seam-hairline);
+      background: color-mix(in srgb, var(--paper) 80%, transparent); color: var(--ink); font-size: 18px; cursor: pointer; }
+    .cTitle { font-weight: 700; font-size: 14px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .cArtist { font-size: 13px; color: var(--muted); }
+    .cCount { font-family: var(--font-mono); font-size: 12px; font-weight: 500; letter-spacing: .08em; color: var(--muted); }
+    .navBtn { position: absolute; top: 58px; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; font-size: 16px;
+      border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+      background: color-mix(in srgb, var(--paper) 62%, transparent); color: var(--ink);
+      backdrop-filter: blur(10px) saturate(1.3); -webkit-backdrop-filter: blur(10px) saturate(1.3); box-shadow: var(--card-shadow); }
+    .navBtn.l { left: 4px; } .navBtn.r { right: 4px; }
+    .navBtn[hidden] { display: none; }
+    .empty { color: var(--muted); font-size: 13px; padding: 24px 0; }
+    .frameLab { margin: 14px 0 6px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <button class="ghostBtn themeBtn" type="button" id="themeToggle">다크 전환</button>
+  <h1>WP · CV-4 HTML 시안</h1>
+  <p class="lead">웹 완성 3단계: 플레이어 크게 보기 · 홈 RECENT 녹음 ▶ · 운영 화면 후속(M2-4c) · 커뮤니티 ‘담기 Top 5’. 각 절의 ‘확정’ 배지가 2026-12-02 사용자 선택안입니다. 확정한 결정은 <code>WP_구현명세.md</code> · <code>CV-4_구현명세.md</code> §1에 기록합니다.</p>
+  <p class="meta">기존 tokens.css 값만 사용 · 신규 토큰 없음 · 2026-12-02</p>
+
+  <!-- ================= §1 ================= -->
+  <section class="sec s1" id="s1">
+    <h2 class="secTitle">§1 플레이어 ‘크게 보기’ (WP-1)</h2>
+    <p class="note">적용 대상: <b>가로 배치만</b> 바뀝니다. 961px 이상(2열)에서만 버튼을 보입니다. 960px 이하는 이미 1열이라 버튼을 숨깁니다. 영상 비율은 16:9 그대로이고 영상 폭은 틀 전체(최대 1760px 상한 안)로 넓어집니다. 글자 크기는 바뀌지 않습니다. 상태는 기기에 저장합니다(<code>localStorage ulp:playerWide</code>).</p>
+    <div class="optGrid">
+      <div class="optionBox">
+        <p class="optionLabel">A. 헤더 오른쪽 사각 버튼 <span class="recBadge">확정 2026-12-02</span></p>
+        <div class="pp">
+          <div class="ppHead"><b>곡 제목 — 아티스트</b>
+            <div class="ppHeadActions"><button class="ghostBtn" aria-pressed="false" data-wide-toggle="a1">⤢ 크게 보기</button><button class="ghostBtn">분류</button><button class="ghostBtn">곡 목록</button></div>
+          </div>
+          <div class="ppMain" id="a1">
+            <div><div class="stage">VIDEO 16:9</div><div class="bar">재생 | 녹음 줄</div></div>
+            <div class="side"><div class="sideBox">구간 설정</div><div class="sideBox">곡 목록</div></div>
+          </div>
+        </div>
+        <ul class="spec">
+          <li><b>사용자 수정 확정:</b> 순서는 <code>[⤢ 크게 보기] [분류 #songCatBtn] [곡 목록 #libBtn]</code>입니다. 곡 목록은 맨 오른쪽에 두고 크게 보기는 맨 왼쪽에 둡니다. 같은 <code>.ghostBtn</code>(3px)을 씁니다. 켜지면 <code>aria-pressed="true"</code> 먹색 채움으로 바뀌고 문구는 <b>⤡ 기본 보기</b>가 됩니다.</li>
+          <li>크게 보기에서는 오른쪽 열이 영상·재생 줄 <b>아래</b>로 내려가고, 구간 설정과 곡 목록이 <b>2열로 나란히</b> 놓입니다.</li>
+          <li>버튼을 눌러 보세요(시안에서도 토글됩니다).</li>
+        </ul>
+      </div>
+      <div class="optionBox">
+        <p class="optionLabel">B. 영상 우하단 오버레이 원형 아이콘</p>
+        <div class="pp">
+          <div class="ppHead"><b>곡 제목 — 아티스트</b><div class="ppHeadActions"><button class="ghostBtn">분류</button><button class="ghostBtn">곡 목록</button></div></div>
+          <div class="ppMain" id="b1">
+            <div><div class="stage">VIDEO 16:9<button class="ovBtn" data-wide-toggle="b1" aria-pressed="false" aria-label="크게 보기">⤢</button></div><div class="bar">재생 | 녹음 줄</div></div>
+            <div class="side"><div class="sideBox">구간 설정</div><div class="sideBox">곡 목록</div></div>
+          </div>
+        </div>
+        <ul class="spec">
+          <li>영상 안에 겹치므로 YouTube 자체 컨트롤(전체 화면 버튼)과 위치가 겹칠 위험이 있습니다. iOS iframe 경계 밖에 둬야 해서 구현 위험이 큽니다.</li>
+          <li>아래 배치는 A와 같습니다.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= §2 ================= -->
+  <section class="sec" id="s2">
+    <h2 class="secTitle">§2 홈 RECENT 카드 녹음 ▶ (WP-2)</h2>
+    <p class="note">대상: RECENT 카드에 보이는 곡의 <b>가장 최근 녹음 1개</b>(<code>recordedAt</code> 최신). 서버 계약은 바꾸지 않고 기존 <code>GET /api/v1/songs/{songId}</code>의 <code>takes</code>를 씁니다. Drive 녹음은 기존과 같이 Drive 인증 팝업이 뜰 수 있습니다. 비로그인(기기 곡)과 TAB 곡도 녹음이 없으면 같은 규칙을 따릅니다.</p>
+    <div class="optGrid">
+      <div class="optionBox">
+        <p class="optionLabel">A. 녹음이 있을 때만 원형 ▶ 표시 <span class="recBadge">확정 2026-12-02</span></p>
+        <div class="widget">
+          <div class="wHead"><h3>RECENT</h3><button class="textBtn">이어서 연습 →</button></div>
+          <div class="recentBody">
+            <div class="thumb"></div>
+            <div style="min-width:0"><div class="rTitle">Autumn Leaves (Live at Blue Note)</div><div class="rSeg">A 0:42 – B 1:10 · ×0.75</div><div class="rMemo">2절 브릿지 리듬 다시</div>
+              <div class="rProg" id="rProg" hidden><i></i></div></div>
+            <div class="playCol"><button class="playCircle" id="rPlay" aria-label="최근 녹음 재생">▶</button><span class="playTime" id="rTime">0:45</span></div>
+          </div>
+        </div>
+        <div class="widget" style="margin-top:10px">
+          <div class="wHead"><h3>RECENT</h3><button class="textBtn">이어서 연습 →</button></div>
+          <div class="recentBody" style="grid-template-columns:96px minmax(0,1fr)">
+            <div class="thumb"></div>
+            <div style="min-width:0"><div class="rTitle">녹음 없는 곡</div><div class="rSeg">A 0:10 – B 0:32 · ×1.00</div></div>
+          </div>
+        </div>
+        <ul class="spec">
+          <li>원형 40px(<code>50%</code>)이며 채움 없는 테두리입니다. 대표 주 행동 채움(<code>--fill1</code>)은 쓰지 않습니다. 아래에 녹음 길이를 mono 12px로 표시합니다.</li>
+          <li>누르면 ❚❚로 바뀌고 메모 아래에 2px 진행선이 나타납니다. 다시 누르면 일시정지합니다. 다른 화면으로 이동하면 정지하고 blob URL을 해제합니다.</li>
+          <li>녹음이 없거나 조회에 실패하면 버튼을 그리지 않습니다(카드 높이는 그대로).</li>
+          <li>재생 실패(Drive 인증 거부 등)는 카드 안 한 줄 <code>msg err</code>로 알립니다.</li>
+        </ul>
+      </div>
+      <div class="optionBox">
+        <p class="optionLabel">B. 항상 ▶ 표시, 녹음 없으면 비활성</p>
+        <div class="widget">
+          <div class="wHead"><h3>RECENT</h3><button class="textBtn">이어서 연습 →</button></div>
+          <div class="recentBody">
+            <div class="thumb"></div>
+            <div style="min-width:0"><div class="rTitle">녹음 없는 곡</div><div class="rSeg">A 0:10 – B 0:32 · ×1.00</div></div>
+            <div class="playCol"><button class="playCircle" disabled aria-label="녹음 없음">▶</button><span class="playTime">녹음 없음</span></div>
+          </div>
+        </div>
+        <ul class="spec">
+          <li>자리가 고정돼 배치가 흔들리지 않습니다. 대신 녹음을 쓰지 않는 사용자에게는 늘 죽은 버튼이 보입니다.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= §3 ================= -->
+  <section class="sec s3" id="s3">
+    <h2 class="secTitle">§3 운영 화면 후속 M2-4c (WP-3)</h2>
+    <p class="note">설정 › 운영(owner 전용, 한국어 고정 문구 유지)입니다. 서버 API는 모두 있으며 프론트 연결만 합니다. 모든 쓰기는 사유(1~200자)를 입력해야 버튼이 켜집니다.</p>
+    <div class="optGrid">
+      <div class="optionBox">
+        <p class="optionLabel">A. 기존 세로 패널을 확장 <span class="recBadge">확정 2026-12-02</span></p>
+        <div class="panel"><h4>사용자 관리 <span class="meta">(기존 ‘크리에이터 지정’ 확장)</span></h4>
+          <div class="row"><input class="inp" placeholder="이메일" value="user@example.com" style="flex:1" /><button class="ghostBtn">찾기</button></div>
+          <p class="meta">user@example.com · tier PRO (billing FREE · override PRO ~2027-01-01) · 크레딧 구매 3 / 월 10</p>
+          <div class="row"><span>크리에이터</span><input type="checkbox" checked /> <input class="inp" placeholder="배지" style="width:90px" /></div>
+          <div class="row"><span>티어 override</span><select class="inp"><option>해제</option><option>free</option><option selected>pro</option><option>pro_plus</option></select><input class="inp" type="date" value="2027-01-01" /></div>
+          <div class="row"><span>크레딧</span><input class="inp" type="number" value="5" style="width:70px" /><select class="inp"><option>purchased</option><option>monthly</option></select></div>
+          <div class="row"><button class="ghostBtn mini">공개 이름 초기화</button></div>
+          <div class="row"><input class="inp" placeholder="사유 (필수)" style="flex:1" /></div>
+          <p class="note">항목별 [저장] 버튼은 한 줄 끝에 붙습니다. 사유 한 칸을 같이 씁니다.</p>
+        </div>
+        <div class="panel"><h4>신고 처리</h4>
+          <div class="seg" role="tablist"><button aria-selected="true">대기 3</button><button>처리됨</button><button>기각</button></div>
+          <table class="tbl" style="margin-top:8px"><thead><tr><th>폴더</th><th>사유</th><th>처리</th></tr></thead>
+            <tbody><tr><td>재즈 기초 50 <span class="tag bad">숨김</span><br /><span class="meta">by 닉네임 · 12-01</span></td><td>spam<br /><span class="note">광고 링크 반복</span></td>
+              <td><div class="row"><button class="ghostBtn mini">숨김 해제</button><button class="ghostBtn mini">처리</button><button class="ghostBtn mini">기각</button></div></td></tr></tbody></table>
+        </div>
+        <div class="panel"><h4>감사 기록</h4>
+          <table class="tbl"><thead><tr><th>시각</th><th>행동</th><th>대상</th><th>사유</th></tr></thead>
+            <tbody><tr><td class="meta">12-02 10:31</td><td>tier_override</td><td>user@…</td><td>베타 보상</td></tr>
+              <tr><td class="meta">12-02 10:12</td><td>report_resolve</td><td>폴더 …</td><td>스팸</td></tr></tbody></table>
+          <div class="row"><button class="textBtn">더 보기 (최대 200) →</button><span class="note">사용자를 찾은 상태면 ‘이 사용자만’ 필터</span></div>
+        </div>
+        <div class="panel"><h4>운영 폴더 — 곡 편집 (기존)</h4>
+          <div class="itemRow"><span class="meta">1</span><span>Autumn Leaves</span><span class="arrows"><button class="ghostBtn mini" disabled>▲</button><button class="ghostBtn mini">▼</button></span></div>
+          <div class="itemRow"><span class="meta">2</span><span>Blue Bossa</span><span class="arrows"><button class="ghostBtn mini">▲</button><button class="ghostBtn mini">▼</button></span></div>
+          <p class="note">▲▼로 행 위치만 바꾸고, 기존 [곡 저장](PUT items)으로 한 번에 반영합니다.</p>
+        </div>
+      </div>
+      <div class="optionBox">
+        <p class="optionLabel">B. 운영 패널 상단 탭으로 나눠 하나씩 보기</p>
+        <div class="seg" role="tablist"><button aria-selected="true">사용자</button><button>신고 3</button><button>폴더</button><button>채널</button><button>감사</button></div>
+        <div class="panel"><h4>사용자</h4><p class="note">A의 사용자 관리와 같은 내용만 보입니다.</p></div>
+        <ul class="spec">
+          <li>화면이 짧아지지만 기존 <code>#opsCreator</code>·검증 채널·운영 폴더 E2E가 탭 전환을 전제하지 않아 기존 셀렉터 회귀 범위가 커집니다.</li>
+          <li>탭 상태·열림 시 지연 조회(<code>open</code> prop) 계약을 다시 짜야 합니다.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= §4 ================= -->
+  <section class="sec" id="s4">
+    <h2 class="secTitle">§4 커뮤니티 ‘담기 Top 5’ (CV-4)</h2>
+    <p class="note">확정: <b>이달의 곡 선반 안 탭</b> · <b>최근 30일 롤링</b> · <b>순위 숫자 + 정사각 표지</b>. 커뮤니티 페이지에만 적용하고 홈 ‘발견’ 섹션은 바꾸지 않습니다. 카드 크기는 기존 이달의 곡 카드와 같고, 레일은 스크롤바를 숨기고 글래스 <code>&lt;</code> <code>&gt;</code>를 씁니다.</p>
+    <div class="shelf">
+      <div class="shelfHead">
+        <div class="tabs" role="tablist" aria-label="이달의 곡">
+          <button role="tab" aria-selected="false" data-tab="monthly">이달의 곡</button>
+          <button role="tab" aria-selected="true" data-tab="top">담기 Top 5</button>
+        </div>
+      </div>
+      <p class="shelfSub" id="tabSub">최근 30일 동안 가장 많이 담긴 곡</p>
+      <div class="railWrap">
+        <button class="navBtn l" id="navL" hidden aria-label="이전">&lt;</button>
+        <div class="rail" id="rail"></div>
+        <button class="navBtn r" id="navR" aria-label="다음">&gt;</button>
+      </div>
+    </div>
+    <p class="meta frameLab">세부 선택지</p>
+    <div class="optGrid">
+      <div class="optionBox">
+        <p class="optionLabel">C1. Top 5가 0곡이면 탭 자체를 숨김 <span class="recBadge">확정 2026-12-02</span></p>
+        <ul class="spec">
+          <li>이달의 곡만 있으면 지금과 똑같은 제목 한 줄 선반입니다(탭 없음).</li>
+          <li>이달의 곡이 없고 Top 5만 있으면 ‘담기 Top 5’ 제목 하나만 보입니다.</li>
+          <li>기본 선택 탭은 <b>이달의 곡</b>이며 선택은 기억하지 않습니다.</li>
+        </ul>
+      </div>
+      <div class="optionBox">
+        <p class="optionLabel">C2. 탭은 항상 보이고 0곡이면 안내 문구</p>
+        <div class="empty">최근 30일 동안 담긴 곡이 아직 없어요.</div>
+        <ul class="spec"><li>출시 초기에는 빈 탭이 오래 보일 수 있습니다.</li></ul>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  document.getElementById('themeToggle').addEventListener('click', (e) => {
+    const r = document.documentElement; const dark = r.dataset.theme === 'dark';
+    r.dataset.theme = dark ? '' : 'dark'; e.currentTarget.textContent = dark ? '다크 전환' : '라이트 전환';
+  });
+  document.querySelectorAll('[data-wide-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+    const main = document.getElementById(btn.dataset.wideToggle); const on = !main.classList.contains('wide');
+    main.classList.toggle('wide', on); btn.setAttribute('aria-pressed', String(on));
+    if (!btn.classList.contains('ovBtn')) btn.textContent = on ? '⤡ 기본 보기' : '⤢ 크게 보기'; else btn.textContent = on ? '⤡' : '⤢';
+  }));
+  // RECENT ▶ 토글
+  const rPlay = document.getElementById('rPlay');
+  rPlay.addEventListener('click', () => {
+    const playing = rPlay.textContent === '▶'; rPlay.textContent = playing ? '❚❚' : '▶';
+    rPlay.setAttribute('aria-label', playing ? '일시정지' : '최근 녹음 재생');
+    document.getElementById('rProg').hidden = !playing; document.getElementById('rTime').textContent = playing ? '0:18 / 0:45' : '0:45';
+  });
+  // Top 5 레일
+  const data = {
+    top: [['Autumn Leaves','Bill Evans',12],['Blue Bossa','Joe Henderson',9],['So What','Miles Davis',7],['Misty','Erroll Garner',5],['Take Five','Dave Brubeck Quartet',4]],
+    monthly: [['Fly Me to the Moon','Frank Sinatra'],['All the Things You Are','Jerome Kern'],['Satin Doll','Duke Ellington'],['Footprints','Wayne Shorter'],['Solar','Miles Davis']]
+  };
+  const rail = document.getElementById('rail'), navL = document.getElementById('navL'), navR = document.getElementById('navR');
+  function render(tab) {
+    rail.innerHTML = '';
+    data[tab].forEach((d, i) => {
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = '<div class="cover">' + (tab === 'top' ? '<span class="rank">' + (i + 1) + '</span>' : '') +
+        '<button class="addBtn" aria-label="담기">+</button></div><div class="cTitle"></div><div class="cArtist"></div>' +
+        (tab === 'top' ? '<div class="cCount">' + d[2] + '명 담음</div>' : '');
+      c.querySelector('.cTitle').textContent = d[0]; c.querySelector('.cArtist').textContent = d[1];
+      rail.appendChild(c);
+    });
+    document.getElementById('tabSub').textContent = tab === 'top' ? '최근 30일 동안 가장 많이 담긴 곡' : '운영자가 고른 이번 달 곡';
+    rail.scrollLeft = 0; sync();
+  }
+  function sync() {
+    navL.hidden = rail.scrollLeft <= 1; navR.hidden = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 1;
+  }
+  rail.addEventListener('scroll', sync); window.addEventListener('resize', sync);
+  navL.addEventListener('click', () => rail.scrollBy({ left: -rail.clientWidth * 0.8 }));
+  navR.addEventListener('click', () => rail.scrollBy({ left: rail.clientWidth * 0.8 }));
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b))); render(b.dataset.tab);
+  }));
+  render('top');
+</script>
+</body>
+</html>

@@ -1,0 +1,163 @@
+name: CI
+
+# 템플릿 출처: ULevelP(.github/workflows/ci.yml). 규칙: docs/rules/testing-security.md, 하네스 H-ENV-03
+# ruleset 필수 체크는 맨 아래 `CI ok` 하나만 건다.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # TODO(프로젝트): package.json의 @playwright/test 버전과 같게 올린다(다르면 브라우저 실행 파일 불일치)
+  PLAYWRIGHT_VERSION: "1.51.1"
+
+jobs:
+  # PR이 문서(*.md, docs/, 개발산출물/, 계획/)만 바꿨으면 테스트를 건너뛴다.
+  # 워크플로 paths-ignore를 쓰면 필수 체크가 '대기'로 남아 머지가 막히므로 작업 단위로 거른다.
+  # 이미 코드가 들어간 PR에 문서만 추가 push하면 새 커밋만 보고, 직전 커밋의 'CI ok'가 성공이었을 때만 건너뛴다.
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      backend: ${{ steps.diff.outputs.backend }}
+      node: ${{ steps.stack.outputs.node }}
+      gradle: ${{ steps.stack.outputs.gradle }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: stack
+        run: |
+          if [ -f package.json ]; then echo "node=true" >> "$GITHUB_OUTPUT"; else echo "node=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f gradlew ]; then echo "gradle=true" >> "$GITHUB_OUTPUT"; else echo "gradle=false" >> "$GITHUB_OUTPUT"; fi
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          ACTION: ${{ github.event.action }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; echo "backend=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          docs_only() { [ -z "$(echo "$1" | grep -vE '(\.md$|^docs/|^개발산출물/|^계획/)' | grep -v '^$' || true)" ]; }
+
+          files=$(git -c core.quotePath=false diff --name-only "$BASE"...HEAD)
+          echo "== PR 전체 변경"; echo "$files"
+          # 백엔드 테스트는 서버·빌드 설정을 건드린 PR에서만 돈다. main push는 항상 실행
+          if echo "$files" | grep -qE '^(src/|gradle/|gradlew|build\.gradle|settings\.gradle|Dockerfile)'; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend=false" >> "$GITHUB_OUTPUT"
+          fi
+          if docs_only "$files"; then echo "code=false" >> "$GITHUB_OUTPUT"; echo "문서만 변경 — 테스트 건너뜀"; exit 0; fi
+
+          if [ "$ACTION" = "synchronize" ] && [ -n "$BEFORE" ] && git merge-base --is-ancestor "$BEFORE" "$HEAD_SHA" 2>/dev/null; then
+            new=$(git -c core.quotePath=false diff --name-only "$BEFORE" "$HEAD_SHA")
+            echo "== 이번 push로 바뀐 것 ($BEFORE..$HEAD_SHA)"; echo "$new"
+            if docs_only "$new"; then
+              ok=$(gh api "repos/$REPO/commits/$BEFORE/check-runs?check_name=CI%20ok&per_page=20" \
+                --jq '[.check_runs[] | select(.conclusion == "success")] | length' || echo 0)
+              if [ "${ok:-0}" -gt 0 ]; then
+                echo "code=false" >> "$GITHUB_OUTPUT"; echo "이번 push는 문서만 + 직전 커밋 CI 통과 — 테스트 건너뜀"; exit 0
+              fi
+              echo "직전 커밋의 CI ok 성공 기록 없음 — 전부 실행"
+            fi
+          fi
+          echo "code=true" >> "$GITHUB_OUTPUT"
+
+  # 단위·가드레일(test/guardrail_checklist.test.js)·디자인 규칙(test/design_rules.test.js)
+  test:
+    name: Test (Node ${{ matrix.node }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.node == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 분(minute) 절약: PR은 22만, main push에서 24까지 확인한다
+        node: ${{ github.event_name == 'pull_request' && fromJSON('[22]') || fromJSON('[22, 24]') }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build --if-present
+      - run: npm test
+
+  # E2E와 레이아웃 spec(test/e2e/layout/). 러너 apt 장애를 피하려고 브라우저가 든 공식 이미지에서 16샤드 병렬로 돌린다
+  # (GitHub 무료 계정 동시 실행 상한 20개 이내: 16 + test 1~2 + kotlin 1 <= 19)
+  e2e:
+    name: E2E (Playwright)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.node == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    container:
+      # TODO(프로젝트): 위 PLAYWRIGHT_VERSION과 같은 태그로 올린다(env는 container.image에 못 쓴다)
+      image: mcr.microsoft.com/playwright:v1.51.1-noble
+      options: --user 1001
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Playwright 버전과 컨테이너 이미지 일치 확인 (H-ENV-03)
+        run: |
+          want="$(node -p "require('./package.json').devDependencies['@playwright/test']")"
+          have="$(npx playwright --version | awk '{print $2}')"
+          echo "package.json=$want installed=$have image=v$PLAYWRIGHT_VERSION"
+          test "$want" = "$PLAYWRIGHT_VERSION" && test "$have" = "$PLAYWRIGHT_VERSION"
+      - run: npm run build --if-present
+      - name: E2E 실행 (shard=${{ matrix.shard }}/16)
+        run: npx playwright test --shard=${{ matrix.shard }}/16
+
+  # Kotlin 서버(아키텍처 가드레일 ArchitectureGuardrailTest 포함)
+  kotlin:
+    name: Kotlin test (JDK 21)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.backend == 'true' && needs.changes.outputs.gradle == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+      - run: |
+          chmod +x gradlew
+          ./gradlew test --no-daemon
+
+  # TODO(프로젝트): 배포 이미지가 있으면 Docker build & smoke(health check) 작업을 여기 더하고 ci-ok needs에 넣는다
+
+  # 필수 체크는 이 작업 하나. 건너뛴 작업은 통과, 하나라도 실패·취소면 실패
+  ci-ok:
+    name: CI ok
+    runs-on: ubuntu-latest
+    needs: [changes, test, e2e, kotlin]
+    if: always()
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          case " $RESULTS " in *" failure "*|*" cancelled "*) exit 1 ;; esac

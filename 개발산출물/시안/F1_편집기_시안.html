@@ -1,0 +1,1186 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="명세" content="개발산출물/요구사항.md#4.1">
+<title>drawyourhtml · F1 편집기 시안</title>
+<!--
+  F1 편집기 화면 배치 시안 (Q5 결정용, Figma UI/UX 레퍼런스 + DESIGN.md modern 룩).
+  외부 CDN·네트워크 연결 없이 단일 정적 HTML 파일로 동작한다.
+  DESIGN.md 규칙 준수: 순백(#fff) 미사용, 굵기 400/500만 사용, 곡률 위계 3/6/9999px(modern), SVG 1.5px 선 아이콘.
+-->
+<style>
+  :root {
+    /* DESIGN.md modern 룩 토큰 + 파생 색 */
+    --bg: #CDCDCB;
+    --surface2: #BDBDBA;
+    --surface3: #A8A8A5;
+    --fill1: #FB5102;
+    --fill2: #F2F2EF;
+    --fill3: #9AA0B4;
+    --cream: #E9E9E6;
+    --paper: #E6E6E4;
+    --ink-strong: #1C1E2A;
+    --text: #1D1D1F;
+    --sub: #5E5E5C;
+    --divider: #B2B2B0;
+    --panel-frosted: #DCDBD9;
+    --panel-lit: #E7E7E4;
+    --seam-hairline: #B4B5B5;
+    --relief-bottom-mid: #A5A5A4;
+    --sel-tint: rgba(251, 81, 2, 0.10);
+    --sel-line: #FB5102;
+    --danger-bg: rgba(251, 81, 2, 0.12);
+    --artboard-bg: #EFEFED;
+
+    /* modern 룩 곡률 위계 */
+    --r-block: 3px;
+    --r-card: 6px;
+    --r-pill: 9999px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: "Noto Sans KR", system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.5;
+  }
+  b, strong, th { font-weight: 500; }
+  h1 { font-size: 24px; font-weight: 400; color: var(--text); margin: 0 0 8px; letter-spacing: -0.2px; }
+  h2 { font-size: 20px; font-weight: 400; color: var(--text); margin: 0 0 8px; }
+  h3 { font-size: 15px; font-weight: 500; color: var(--text); margin: 0 0 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  header.page, main { max-width: 1440px; margin: 0 auto; padding: 0 20px 56px; }
+  header.page { padding-top: 24px; padding-bottom: 0; }
+  .eyebrow {
+    font-size: 11px; font-weight: 500; letter-spacing: 2.2px; text-transform: uppercase;
+    color: var(--sub); margin-bottom: 4px;
+  }
+  .how, .flow {
+    background: var(--panel-frosted);
+    border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-card);
+    padding: 12px 16px;
+    margin-top: 12px;
+    font-size: 13.5px;
+  }
+  section.element { margin-top: 32px; }
+  .status {
+    display: inline-block; font-size: 11px; font-weight: 500; letter-spacing: 0.8px;
+    padding: 2px 10px; border-radius: var(--r-pill);
+    background: var(--surface2); color: var(--ink-strong);
+    vertical-align: middle; margin-left: 8px;
+  }
+  .pick-bar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 12px; margin-top: 12px; font-size: 13px; color: var(--sub);
+  }
+  .pick-bar select {
+    font: inherit; font-weight: 500; padding: 5px 10px;
+    border-radius: var(--r-card); border: 1px solid var(--seam-hairline);
+    background: var(--paper); color: var(--text); margin-left: 6px;
+  }
+
+  /* ---- 후보 그리드 ---- */
+  .cands {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 14px;
+    align-items: start;
+  }
+  .cands.expanded-mode { grid-template-columns: 1fr; }
+  .cands.expanded-mode .cand:not(.is-expanded) { display: none; }
+  @media (max-width: 1140px) {
+    .cands { grid-template-columns: 1fr; }
+  }
+
+  .cand {
+    background: var(--panel-frosted);
+    border: 1px solid var(--seam-hairline);
+    border-bottom: 2px solid var(--relief-bottom-mid);
+    border-radius: var(--r-card);
+    padding: 16px;
+    transition: border-color 0.15s;
+  }
+  .cand.recommended { border-color: var(--fill1); border-width: 2px; }
+  .cand.chosen { border-color: var(--ink-strong); border-width: 2px; }
+  .cand-head {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px;
+  }
+  .cand-head h3 { margin: 0; }
+  .badge {
+    display: inline-block; font-size: 11px; font-weight: 500; letter-spacing: 0.6px;
+    padding: 2px 9px; border-radius: var(--r-pill);
+    background: var(--fill1); color: var(--fill2);
+  }
+  .badge.adopted { background: var(--ink-strong); color: var(--paper); }
+  .ref-tag {
+    font-size: 11px; font-weight: 500; letter-spacing: 0.5px; color: var(--sub);
+    margin: 0 0 10px; display: block;
+  }
+  .expand-btn {
+    border: 1px solid var(--seam-hairline); background: var(--paper); color: var(--ink-strong);
+    font: inherit; font-size: 11px; font-weight: 500; padding: 3px 10px;
+    border-radius: var(--r-pill); cursor: pointer; white-space: nowrap; flex: none;
+  }
+  .expand-btn:hover { background: var(--cream); }
+
+  .cand p, .cand li { font-size: 13px; margin: 5px 0; color: var(--text); }
+  .cand ul { padding-left: 18px; margin: 4px 0 8px; }
+  .lbl {
+    font-size: 11px; font-weight: 500; letter-spacing: 1px; text-transform: uppercase;
+    color: var(--sub); margin-top: 12px; display: block;
+  }
+  .rec-reason {
+    margin-top: 10px; padding: 8px 10px; background: var(--paper);
+    border-left: 2px solid var(--fill1); border-radius: var(--r-block);
+    font-size: 12.5px;
+  }
+
+  /* ---- 데스크톱 편집기 프레임 (.desk) ---- */
+  .desk {
+    width: 100%;
+    height: 310px;
+    background: var(--bg);
+    border: 1px solid var(--ink-strong);
+    border-radius: var(--r-block);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    font-size: 11px;
+    user-select: none;
+  }
+  .cand.is-expanded .desk { height: 470px; font-size: 12px; }
+
+  /* 공통 상단 띠 */
+  .ed-topbar {
+    height: 34px;
+    flex: none;
+    background: var(--panel-frosted);
+    border-bottom: 1px solid var(--seam-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .cand.is-expanded .ed-topbar { height: 42px; padding: 0 12px; }
+  .ed-group { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  .ed-file {
+    font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    max-width: 110px;
+  }
+  .cand.is-expanded .ed-file { max-width: 220px; }
+  .ed-meter {
+    font-size: 10px; font-weight: 500; letter-spacing: 0.8px; color: var(--sub);
+    padding: 2px 6px; border-radius: var(--r-block); background: var(--paper);
+    border: 1px solid var(--seam-hairline); white-space: nowrap;
+  }
+  .ed-icon-btn {
+    border: 1px solid transparent; background: transparent; color: var(--ink-strong);
+    border-radius: var(--r-block); padding: 3px 5px; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+    font: inherit; font-size: 10px; font-weight: 500; white-space: nowrap;
+  }
+  .ed-icon-btn:hover { background: var(--paper); border-color: var(--seam-hairline); }
+  .ed-icon-btn.on { background: var(--ink-strong); color: var(--paper); }
+  .ed-icon-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .cand.is-expanded .ed-icon-btn svg { width: 15px; height: 15px; }
+
+  /* 무광 판 주 버튼 (DESIGN.md 레시피: 화면에 하나) */
+  .ed-primary-btn {
+    border: 1px solid var(--seam-hairline);
+    border-bottom: 2px solid var(--relief-bottom-mid);
+    background: var(--panel-lit);
+    color: var(--ink-strong);
+    border-radius: var(--r-pill);
+    padding: 3px 10px;
+    font: inherit; font-size: 10.5px; font-weight: 500;
+    cursor: pointer; white-space: nowrap;
+  }
+  .cand.is-expanded .ed-primary-btn { padding: 5px 14px; font-size: 12px; }
+  .ed-primary-btn:active { border-bottom-width: 1px; transform: translateY(1px); }
+  .ed-primary-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .ed-warn-btn {
+    border: 1px solid var(--seam-hairline); background: var(--paper); color: var(--fill1);
+    border-radius: var(--r-pill); padding: 2px 7px; font: inherit; font-size: 10px; font-weight: 500;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
+  }
+
+  /* 메인 작업 영역 */
+  .ed-body { flex: 1; display: flex; min-height: 0; position: relative; }
+
+  /* 좌측 세로 도구 레일 (후보 C) */
+  .ed-rail {
+    width: 34px; flex: none; background: var(--panel-frosted);
+    border-right: 1px solid var(--seam-hairline);
+    display: flex; flex-direction: column; align-items: center; padding: 6px 0; gap: 4px;
+  }
+  .cand.is-expanded .ed-rail { width: 44px; padding: 8px 0; gap: 6px; }
+  .rail-sep { width: 18px; height: 1px; background: var(--seam-hairline); margin: 2px 0; }
+
+  /* 좌측 레이어 패널 (후보 A 접이식 / 후보 C 고정) */
+  .ed-left {
+    width: 108px; flex: none; background: var(--panel-frosted);
+    border-right: 1px solid var(--seam-hairline);
+    display: flex; flex-direction: column; overflow: hidden;
+    transition: width 0.15s;
+  }
+  .cand.is-expanded .ed-left { width: 204px; }
+  .ed-left.collapsed { width: 0 !important; border-right: 0; }
+  .ed-panel-hd {
+    padding: 6px 8px; border-bottom: 1px solid var(--seam-hairline);
+    font-size: 10px; font-weight: 500; letter-spacing: 1px; text-transform: uppercase;
+    color: var(--sub); display: flex; align-items: center; justify-content: space-between;
+  }
+  .layer-list { padding: 4px; overflow-y: auto; flex: 1; }
+  .layer-item {
+    padding: 4px 6px; border-radius: var(--r-block); cursor: pointer;
+    display: flex; align-items: center; gap: 5px; font-size: 10.5px;
+    color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .cand.is-expanded .layer-item { padding: 6px 8px; font-size: 12px; }
+  .layer-item:hover { background: var(--paper); }
+  .layer-item.sel { background: var(--sel-tint); color: var(--ink-strong); font-weight: 500; }
+  .layer-item.locked { color: var(--sub); cursor: default; }
+  .layer-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--surface3); flex: none;
+  }
+  .layer-item.sel .layer-dot { background: var(--fill1); }
+
+  /* 중앙 캔버스 영역 */
+  .ed-canvas {
+    flex: 1; min-width: 0; background: var(--surface2);
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    padding: 18px 12px 44px;
+  }
+  .ed-canvas.no-dock { padding-bottom: 18px; }
+  .artboard-wrap {
+    position: relative; width: 88%; max-width: 240px;
+  }
+  .cand.is-expanded .artboard-wrap { max-width: 520px; }
+  .artboard-label {
+    font-size: 9.5px; font-weight: 500; letter-spacing: 0.6px; color: var(--sub);
+    margin-bottom: 3px; display: flex; justify-content: space-between;
+  }
+  .artboard {
+    background: var(--artboard-bg);
+    border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-block);
+    padding: 12px;
+    min-height: 158px;
+    position: relative;
+  }
+  .cand.is-expanded .artboard { padding: 24px; min-height: 290px; }
+  .ab-eyebrow { font-size: 9px; color: var(--sub); letter-spacing: 0.8px; margin-bottom: 4px; }
+  .ab-node {
+    position: relative; cursor: pointer; border: 1.5px solid transparent;
+    border-radius: var(--r-block); transition: border-color 0.1s;
+  }
+  .ab-node:hover { border-color: var(--surface3); }
+  .ab-node.sel { border-color: var(--sel-line); }
+  .ab-title {
+    font-size: 13px; font-weight: 400; color: var(--ink-strong); padding: 3px 4px; margin-bottom: 8px;
+  }
+  .cand.is-expanded .ab-title { font-size: 20px; margin-bottom: 14px; }
+  .ab-card {
+    background: var(--panel-frosted); border-radius: var(--r-card);
+    padding: 8px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .cand.is-expanded .ab-card { padding: 14px; margin-bottom: 14px; }
+  .ab-thumb {
+    width: 44px; height: 30px; border-radius: var(--r-block); background: var(--surface3); flex: none;
+  }
+  .cand.is-expanded .ab-thumb { width: 88px; height: 56px; }
+  .ab-cta {
+    display: inline-block; padding: 4px 10px; border-radius: var(--r-pill);
+    background: var(--ink-strong); color: var(--paper); font-size: 10px; font-weight: 500;
+  }
+  .cand.is-expanded .ab-cta { padding: 7px 16px; font-size: 12px; }
+  .ab-mask {
+    display: inline-block; padding: 3px 8px; font-size: 9.5px; color: var(--sub);
+    background: var(--artboard-bg); border: 1px dashed var(--surface3);
+    margin-top: 2px;
+  }
+  .ab-dim {
+    position: absolute; left: 50%; bottom: -17px; transform: translateX(-50%);
+    background: var(--fill1); color: var(--fill2);
+    font-size: 9px; font-weight: 500; padding: 1px 5px; border-radius: var(--r-block);
+    white-space: nowrap; display: none; pointer-events: none;
+  }
+  .ab-node.sel .ab-dim { display: block; }
+  .ab-handle {
+    position: absolute; width: 5px; height: 5px; background: var(--paper);
+    border: 1.5px solid var(--sel-line); display: none;
+  }
+  .ab-node.sel .ab-handle { display: block; }
+  .ab-handle.tl { top: -3px; left: -3px; }
+  .ab-handle.tr { top: -3px; right: -3px; }
+  .ab-handle.bl { bottom: -3px; left: -3px; }
+  .ab-handle.br { bottom: -3px; right: -3px; }
+
+  /* Figma UI3 하단 플로팅 도구 독 (후보 A) */
+  .ed-dock {
+    position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+    background: var(--panel-lit);
+    border: 1px solid var(--seam-hairline);
+    border-bottom: 2px solid var(--relief-bottom-mid);
+    border-radius: var(--r-card);
+    padding: 3px 5px;
+    display: flex; align-items: center; gap: 3px;
+    z-index: 3;
+  }
+  .cand.is-expanded .ed-dock { bottom: 14px; padding: 5px 8px; gap: 5px; }
+  .dock-sep { width: 1px; height: 14px; background: var(--seam-hairline); margin: 0 2px; }
+
+  /* 모드 배지 (캔버스 좌측 상단) */
+  .mode-pill {
+    position: absolute; left: 8px; top: 8px;
+    background: var(--panel-frosted); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-pill); padding: 2px 8px;
+    font-size: 9.5px; font-weight: 500; color: var(--sub);
+  }
+  /* 줌 배지 (후보 C 우측 하단) */
+  .zoom-pill {
+    position: absolute; right: 8px; bottom: 8px;
+    background: var(--panel-lit); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-pill); padding: 2px 8px;
+    font-size: 9.5px; font-weight: 500; color: var(--ink-strong);
+  }
+
+  /* 우측 속성 패널 (Figma Inspector) */
+  .ed-right {
+    width: 124px; flex: none; background: var(--panel-frosted);
+    border-left: 1px solid var(--seam-hairline);
+    display: flex; flex-direction: column; overflow-y: auto;
+  }
+  .cand.is-expanded .ed-right { width: 256px; }
+  .prop-sec {
+    padding: 6px 8px; border-bottom: 1px solid var(--seam-hairline);
+  }
+  .cand.is-expanded .prop-sec { padding: 9px 12px; }
+  .prop-title {
+    font-size: 9.5px; font-weight: 500; letter-spacing: 0.8px; text-transform: uppercase;
+    color: var(--sub); margin-bottom: 4px; display: flex; justify-content: space-between;
+  }
+  .prop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .prop-box {
+    background: var(--paper); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-block); padding: 2px 5px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10px; color: var(--text);
+  }
+  .cand.is-expanded .prop-box { padding: 4px 7px; font-size: 11.5px; }
+  .prop-box span { color: var(--sub); font-size: 9px; margin-right: 3px; }
+  .prop-row {
+    background: var(--paper); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-block); padding: 3px 6px;
+    display: flex; align-items: center; gap: 5px; font-size: 10px;
+  }
+  .swatch {
+    width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--seam-hairline); flex: none;
+  }
+
+  /* 경고 팝오버 */
+  .warn-pop {
+    position: absolute; right: 8px; top: 38px; width: 220px;
+    background: var(--panel-lit); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-card); padding: 10px; z-index: 6; display: none;
+    font-size: 11px;
+  }
+  .warn-pop.on { display: block; }
+  .warn-pop-hd {
+    font-weight: 500; color: var(--ink-strong); margin-bottom: 6px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .warn-pop ul { margin: 0; padding-left: 16px; }
+  .warn-pop li { margin: 3px 0; font-size: 11px; color: var(--text); }
+
+  /* ---- 예외 상태 섹션 (#except) ---- */
+  #except, #fullflow, #spec { margin-top: 36px; }
+  .state-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+  .state-tabs button {
+    font: inherit; font-size: 13px; font-weight: 500;
+    border: 1px solid var(--seam-hairline); border-radius: var(--r-pill);
+    padding: 5px 14px; background: var(--panel-frosted); color: var(--text);
+    cursor: pointer;
+  }
+  .state-tabs button[aria-pressed="true"] {
+    background: var(--ink-strong); color: var(--paper); border-color: var(--ink-strong);
+  }
+  .ex-stage {
+    background: var(--panel-frosted);
+    border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-card);
+    padding: 16px;
+  }
+  .ex-panel { display: none; }
+  .ex-panel.on { display: block; }
+  .ex-desk {
+    height: 300px; background: var(--surface2); border: 1px solid var(--ink-strong);
+    border-radius: var(--r-block); overflow: hidden; display: flex; flex-direction: column;
+    position: relative;
+  }
+  .ex-center {
+    flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px;
+  }
+  .ex-card {
+    background: var(--panel-lit); border: 1px solid var(--seam-hairline);
+    border-bottom: 2px solid var(--relief-bottom-mid);
+    border-radius: var(--r-card); padding: 20px 24px; text-align: center; max-width: 380px; width: 100%;
+  }
+  .ex-card h4 { margin: 0 0 6px; font-size: 16px; font-weight: 400; color: var(--ink-strong); }
+  .ex-card p { margin: 0 0 12px; font-size: 13px; color: var(--sub); }
+  .prog-track {
+    height: 6px; background: var(--surface2); border-radius: var(--r-pill); overflow: hidden; margin: 10px 0 12px;
+  }
+  .prog-fill { width: 62%; height: 100%; background: var(--fill1); border-radius: var(--r-pill); }
+  .err-banner {
+    background: var(--panel-lit); border: 1px solid var(--fill1); border-left: 3px solid var(--fill1);
+    border-radius: var(--r-card); padding: 10px 14px; font-size: 12.5px; color: var(--text);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    max-width: 520px; width: 100%;
+  }
+  .narrow-wrap { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  .narrow-frame {
+    width: 280px; height: 260px; background: var(--panel-frosted);
+    border: 1px solid var(--ink-strong); border-radius: var(--r-card);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 20px; text-align: center;
+  }
+  .narrow-frame.tablet { width: 420px; }
+  .ex-note { margin-top: 10px; font-size: 13px; color: var(--sub); }
+
+  /* ---- 유저 플로우 & 명세 표 ---- */
+  .flow-list {
+    background: var(--panel-frosted); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-card); padding: 14px 18px 14px 34px; margin: 10px 0 0;
+  }
+  .flow-list li { margin: 6px 0; font-size: 13.5px; }
+  .wide { overflow-x: auto; margin-top: 10px; }
+  table {
+    border-collapse: collapse; width: 100%; font-size: 13px;
+    background: var(--panel-frosted); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-card); overflow: hidden;
+  }
+  th, td { text-align: left; vertical-align: top; padding: 9px 11px; border-bottom: 1px solid var(--seam-hairline); }
+  th { background: var(--surface2); font-size: 12px; letter-spacing: 0.4px; }
+  .st {
+    font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: var(--r-pill);
+    background: var(--surface2); color: var(--ink-strong); white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<header class="page">
+  <div class="eyebrow">DRAWYOURHTML · F1 EDITOR LAYOUT</div>
+  <h1>F1 편집기 화면 배치 시안 (Q5 결정)</h1>
+  <div class="how">
+    <b>보는 법.</b> Figma UI/UX를 기준으로 편집기 배치 후보 3개를 나란히 비교할 수 있습니다.
+    각 프레임 안의 <b>레이어·캔버스 객체·도구 버튼·사이드바 접기·경고 배지</b>를 직접 눌러 보고,
+    <b>크게 보기</b>로 1150px+ 실제 데스크톱 비율을 확인해 주세요. 주황색 테두리가 <b>추천</b>입니다.
+  </div>
+</header>
+
+<main>
+<!-- ===== 정할 것 1: Q5 편집기 화면 배치 ===== -->
+<section class="element" id="el-layout" data-chosen="A">
+  <h2>정할 것 1. 편집기 화면 배치 — 좌측 패널 유무 · 도구 막대 위치 · 속성 패널 <span class="status">확인</span></h2>
+  <div class="flow">
+    <b>확정된 전제.</b> 데스크톱 전용(폭 1150px 이상), Fabric.js 캔버스(Q1), 실행 취소 50단계 포함(Q2), 외부 리소스 차단(Q3),
+    화면 틀은 <code>DESIGN.md</code> <code>modern</code> 룩(대표색 <code>#FB5102</code>, 순백 미사용, 굵기 400/500, 곡률 3/6/9999px)을 따릅니다.
+  </div>
+  <div class="pick-bar">
+    <div>
+      다시 보기:
+      <select data-for="el-layout">
+        <option value="A">후보 A — Figma UI3 플로팅 독형 (추천)</option>
+        <option value="B">후보 B — 미니멀 2분할형</option>
+        <option value="C">후보 C — Figma 클래식 3분할 + 좌측 레일형</option>
+      </select>
+    </div>
+    <div>프레임 안 객체(버튼·제목·마스킹)를 클릭하면 우측 속성 패널 값이 연동됩니다.</div>
+  </div>
+
+  <div class="cands" id="candsGrid">
+    <!-- ===== 후보 A (추천) ===== -->
+    <article class="cand recommended" data-id="A">
+      <div class="cand-head">
+        <h3>후보 A — Figma UI3 플로팅 독형 <span class="badge">추천</span></h3>
+        <button class="expand-btn" data-expand="A">크게 보기</button>
+      </div>
+      <span class="ref-tag">참조: Figma UI3 데스크톱 편집기 (접이식 좌측 레이어 + 하단 플로팅 도구 독 + 우측 속성 패널)</span>
+
+      <div class="desk" data-editor="A">
+        <!-- 상단 얇은 파일·내보내기 띠 -->
+        <div class="ed-topbar">
+          <div class="ed-group">
+            <button class="ed-icon-btn on" data-toggle-left="A" title="좌측 객체 패널 접기/펼치기">
+              <svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+            </button>
+            <span class="ed-file">WP_시안.html</span>
+            <span class="ed-meter">1440px</span>
+          </div>
+          <div class="ed-group">
+            <button class="ed-warn-btn" data-warn="warnA">경고 2</button>
+            <span class="ed-meter">100%</span>
+            <button class="ed-primary-btn">내보내기</button>
+          </div>
+        </div>
+
+        <div class="warn-pop" id="warnA">
+          <div class="warn-pop-hd"><span>가져오기 경고 (2)</span><button class="ed-icon-btn" data-warn="warnA">닫기</button></div>
+          <ul>
+            <li>스크립트 1개는 실행하지 않았어요</li>
+            <li>외부 이미지 2건 차단됨 (회색 자리표시)</li>
+          </ul>
+        </div>
+
+        <div class="ed-body">
+          <!-- 접이식 좌측 객체 패널 -->
+          <div class="ed-left" data-left="A">
+            <div class="ed-panel-hd"><span>LAYERS</span><span>4</span></div>
+            <div class="layer-list">
+              <div class="layer-item sel" data-pick="btn"><span class="layer-dot"></span>button · 담기</div>
+              <div class="layer-item" data-pick="title"><span class="layer-dot"></span>h1 · 메인 제목</div>
+              <div class="layer-item" data-pick="mask"><span class="layer-dot"></span>mask · #1</div>
+              <div class="layer-item locked"><span class="layer-dot"></span>배경 이미지 (잠금)</div>
+            </div>
+          </div>
+
+          <!-- 중앙 캔버스 + 하단 플로팅 독 -->
+          <div class="ed-canvas">
+            <div class="mode-pill" data-mode="A">선택 도구 (V)</div>
+            <div class="artboard-wrap">
+              <div class="artboard-label"><span>WP_시안.html</span><span>1440 × 5230</span></div>
+              <div class="artboard">
+                <div class="ab-eyebrow">PREVIEW ARTBOARD</div>
+                <div class="ab-node ab-title" data-pick="title">
+                  시안을 자유롭게 배치하세요
+                  <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                  <span class="ab-dim">420 × 36</span>
+                </div>
+                <div class="ab-card">
+                  <div class="ab-thumb"></div>
+                  <div class="ab-node ab-cta sel" data-pick="btn">
+                    담기
+                    <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                    <span class="ab-dim">120 × 40</span>
+                  </div>
+                </div>
+                <div class="ab-node ab-mask" data-pick="mask">
+                  마스킹 박스 (#EFEFED)
+                  <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                  <span class="ab-dim">180 × 28</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Figma UI3 하단 플로팅 도구 막대 -->
+            <div class="ed-dock" data-tools="A">
+              <button class="ed-icon-btn on" data-tool="선택 도구 (V)" title="선택 (V)">
+                <svg viewBox="0 0 16 16"><path d="M3.5 2.5l8.5 5.2-3.7 1.1-1.6 3.7z"/></svg><span>V</span>
+              </button>
+              <button class="ed-icon-btn" data-tool="마스킹 박스 (M)" title="마스킹 박스 (M)">
+                <svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="9" rx="1"/></svg><span>M</span>
+              </button>
+              <button class="ed-icon-btn" data-tool="캔버스 이동 (Space)" title="이동 (Space)">
+                <svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12M8 2l-2 2M8 2l2 2M8 14l-2-2M8 14l2-2"/></svg>
+              </button>
+              <span class="dock-sep"></span>
+              <button class="ed-icon-btn" data-tool="실행 취소 (Ctrl+Z)" title="실행 취소">
+                <svg viewBox="0 0 16 16"><path d="M5 6H2.5V3.5M2.5 6a5.5 5.5 0 1 1 1.5 5"/></svg>
+              </button>
+              <button class="ed-icon-btn" data-tool="맨 앞으로 (Ctrl+Shift+])" title="Z 순서">
+                <svg viewBox="0 0 16 16"><rect x="2.5" y="5.5" width="7" height="7" rx="1"/><rect x="6.5" y="2.5" width="7" height="7" rx="1"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- 우측 속성 패널 -->
+          <div class="ed-right" data-inspector="A">
+            <div class="ed-panel-hd"><span data-prop="kind">BUTTON</span><span data-prop="z">Z 7</span></div>
+            <div class="prop-sec">
+              <div class="prop-title">위치 · 크기</div>
+              <div class="prop-grid">
+                <div class="prop-box"><span>X</span><b data-prop="x">140</b></div>
+                <div class="prop-box"><span>Y</span><b data-prop="y">640</b></div>
+                <div class="prop-box"><span>W</span><b data-prop="w">120</b></div>
+                <div class="prop-box"><span>H</span><b data-prop="h">40</b></div>
+              </div>
+            </div>
+            <div class="prop-sec">
+              <div class="prop-title">외형 · 채우기</div>
+              <div class="prop-row"><span class="swatch" data-prop-swatch style="background:#1C1E2A"></span><span data-prop="fill">#1C1E2A</span></div>
+              <div class="prop-grid" style="margin-top:4px">
+                <div class="prop-box"><span>R</span><b data-prop="rad">9999</b></div>
+                <div class="prop-box"><span>OP</span><b>100%</b></div>
+              </div>
+            </div>
+            <div class="prop-sec">
+              <div class="prop-title">글자</div>
+              <div class="prop-row"><span data-prop="text">담기</span></div>
+              <div class="prop-grid" style="margin-top:4px">
+                <div class="prop-box"><span>SZ</span><b data-prop="fs">15</b></div>
+                <div class="prop-box"><span>WT</span><b>500</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p>첨부하신 Figma UI3처럼 <b>하단 중앙 플로팅 도구 독</b>과 <b>우측 속성 패널</b>을 두고, 좌측 객체 목록은 버튼 하나로 접고 펼 수 있는 구조입니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>HTML 드롭 → 좌측 패널·캔버스에 객체 표시 → 하단 독에서 선택(V)·마스킹(M) 전환 → 우측 패널에서 위치·색·글자 즉시 수정 → 우측 상단 <b>내보내기</b> 클릭.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>상단 얇은 파일 띠(34~42px) + 접이식 좌측 레이어(204px/0px) + 하단 플로팅 독 + 우측 속성(256px)</li>
+        <li>좌측 상단 사이드바 아이콘 클릭 시 좌측 패널이 접히며 캔버스 가로 폭이 즉시 넓어짐</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>Figma UI3와 가장 익숙한 동선·F2 파츠 라이브러리 확장 자리 확보·겹친 객체 선택 용이 / 플로팅 독이 캔버스 맨 아래 44px 영역과 일부 겹침(스크롤·이동으로 회피).</p>
+      <div class="rec-reason"><b>추천 이유:</b> 첨부하신 Figma UI3 경험과 학습 비용이 가장 낮고, 1150px 폭에서는 좌측 패널을 접어 캔버스를 넓게 쓰다가 필요할 때만 펼쳐 겹친 객체나 F2 파츠를 다룰 수 있습니다.</div>
+    </article>
+
+    <!-- ===== 후보 B ===== -->
+    <article class="cand" data-id="B">
+      <div class="cand-head">
+        <h3>후보 B — 미니멀 2분할형</h3>
+        <button class="expand-btn" data-expand="B">크게 보기</button>
+      </div>
+      <span class="ref-tag">참조: Figma 클래식 상단 툴바 + Apple Keynote 2분할 편집기 UI 기반</span>
+
+      <div class="desk" data-editor="B">
+        <!-- 상단 통합 도구 막대 -->
+        <div class="ed-topbar">
+          <div class="ed-group">
+            <span class="ed-file">WP_시안.html</span>
+            <span class="ed-meter">1440</span>
+          </div>
+          <div class="ed-group" data-tools="B">
+            <button class="ed-icon-btn on" data-tool="선택 도구 (V)" title="선택 (V)">
+              <svg viewBox="0 0 16 16"><path d="M3.5 2.5l8.5 5.2-3.7 1.1-1.6 3.7z"/></svg>
+            </button>
+            <button class="ed-icon-btn" data-tool="마스킹 박스 (M)" title="마스킹 (M)">
+              <svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="9" rx="1"/></svg>
+            </button>
+            <button class="ed-icon-btn" data-tool="캔버스 이동 (Space)" title="이동">
+              <svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12"/></svg>
+            </button>
+            <button class="ed-icon-btn" data-tool="실행 취소 (Ctrl+Z)" title="실행 취소">
+              <svg viewBox="0 0 16 16"><path d="M5 6H2.5V3.5M2.5 6a5.5 5.5 0 1 1 1.5 5"/></svg>
+            </button>
+          </div>
+          <div class="ed-group">
+            <button class="ed-warn-btn" data-warn="warnB">경고 2</button>
+            <button class="ed-primary-btn">내보내기</button>
+          </div>
+        </div>
+
+        <div class="warn-pop" id="warnB">
+          <div class="warn-pop-hd"><span>가져오기 경고 (2)</span><button class="ed-icon-btn" data-warn="warnB">닫기</button></div>
+          <ul>
+            <li>스크립트 1개는 실행하지 않았어요</li>
+            <li>외부 이미지 2건 차단됨 (회색 자리표시)</li>
+          </ul>
+        </div>
+
+        <div class="ed-body">
+          <!-- 좌측 패널 없음: 캔버스 100% 확장 -->
+          <div class="ed-canvas no-dock">
+            <div class="mode-pill" data-mode="B">선택 도구 (V)</div>
+            <div class="artboard-wrap">
+              <div class="artboard-label"><span>WP_시안.html</span><span>1440 × 5230 · 100%</span></div>
+              <div class="artboard">
+                <div class="ab-eyebrow">WIDE CANVAS (NO LEFT PANEL)</div>
+                <div class="ab-node ab-title" data-pick="title">
+                  시안을 자유롭게 배치하세요
+                  <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                  <span class="ab-dim">420 × 36</span>
+                </div>
+                <div class="ab-card">
+                  <div class="ab-thumb"></div>
+                  <div class="ab-node ab-cta sel" data-pick="btn">
+                    담기
+                    <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                    <span class="ab-dim">120 × 40</span>
+                  </div>
+                </div>
+                <div class="ab-node ab-mask" data-pick="mask">
+                  마스킹 박스 (#EFEFED)
+                  <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                  <span class="ab-dim">180 × 28</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 우측 속성 패널 -->
+          <div class="ed-right" data-inspector="B">
+            <div class="ed-panel-hd"><span data-prop="kind">BUTTON</span><span data-prop="z">Z 7</span></div>
+            <div class="prop-sec">
+              <div class="prop-title">위치 · 크기</div>
+              <div class="prop-grid">
+                <div class="prop-box"><span>X</span><b data-prop="x">140</b></div>
+                <div class="prop-box"><span>Y</span><b data-prop="y">640</b></div>
+                <div class="prop-box"><span>W</span><b data-prop="w">120</b></div>
+                <div class="prop-box"><span>H</span><b data-prop="h">40</b></div>
+              </div>
+            </div>
+            <div class="prop-sec">
+              <div class="prop-title">외형 · 채우기</div>
+              <div class="prop-row"><span class="swatch" data-prop-swatch style="background:#1C1E2A"></span><span data-prop="fill">#1C1E2A</span></div>
+              <div class="prop-grid" style="margin-top:4px">
+                <div class="prop-box"><span>R</span><b data-prop="rad">9999</b></div>
+                <div class="prop-box"><span>OP</span><b>100%</b></div>
+              </div>
+            </div>
+            <div class="prop-sec">
+              <div class="prop-title">글자</div>
+              <div class="prop-row"><span data-prop="text">담기</span></div>
+              <div class="prop-grid" style="margin-top:4px">
+                <div class="prop-box"><span>SZ</span><b data-prop="fs">15</b></div>
+                <div class="prop-box"><span>WT</span><b>500</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p>좌측 패널을 완전히 없애고 <b>상단 통합 도구 막대 + 넓은 캔버스 + 우측 속성 패널</b> 2분할로 단순화한 구조입니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>상단 툴바에서 도구 선택 → 캔버스에서 객체 직접 클릭·드래그 → 우측 속성 패널 수정 → 상단 우측 <b>내보내기</b> 클릭.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>상단 48px 통합 바(파일·도구·경고·내보내기 한 줄) + 캔버스(좌측 여백 최대) + 우측 속성(256px)</li>
+        <li>플로팅 요소가 없어 캔버스 하단까지 가려지는 부분이 전혀 없음</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>1150px 폭에서 가장 넓은 캔버스·가장 단순한 F1-1 구현 / 마스킹 박스 아래에 가려진 객체를 목록으로 고를 수 없고, F2 파츠 도입 시 좌측 패널을 새로 설계해야 함.</p>
+    </article>
+
+    <!-- ===== 후보 C ===== -->
+    <article class="cand" data-id="C">
+      <div class="cand-head">
+        <h3>후보 C — Figma 클래식 3분할 + 좌측 레일형</h3>
+        <button class="expand-btn" data-expand="C">크게 보기</button>
+      </div>
+      <span class="ref-tag">참조: Figma 좌측 아이콘 레일 + 클래식 3패널(레이어·캔버스·속성) UI 기반</span>
+
+      <div class="desk" data-editor="C">
+        <div class="ed-body">
+          <!-- 최좌측 세로 도구 레일 -->
+          <div class="ed-rail" data-tools="C">
+            <button class="ed-icon-btn on" data-tool="선택 도구 (V)" title="선택 (V)">
+              <svg viewBox="0 0 16 16"><path d="M3.5 2.5l8.5 5.2-3.7 1.1-1.6 3.7z"/></svg>
+            </button>
+            <button class="ed-icon-btn" data-tool="마스킹 박스 (M)" title="마스킹 (M)">
+              <svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="9" rx="1"/></svg>
+            </button>
+            <button class="ed-icon-btn" data-tool="캔버스 이동 (Space)" title="이동">
+              <svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12"/></svg>
+            </button>
+            <span class="rail-sep"></span>
+            <button class="ed-icon-btn" data-tool="실행 취소 (Ctrl+Z)" title="실행 취소">
+              <svg viewBox="0 0 16 16"><path d="M5 6H2.5V3.5M2.5 6a5.5 5.5 0 1 1 1.5 5"/></svg>
+            </button>
+            <button class="ed-icon-btn" data-tool="파츠 라이브러리 (F2 예정)" title="파츠 (F2)">
+              <svg viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/></svg>
+            </button>
+          </div>
+
+          <!-- 고정 좌측 파일+레이어 패널 -->
+          <div class="ed-left" style="width:98px">
+            <div class="ed-panel-hd" style="flex-direction:column; align-items:flex-start; gap:2px">
+              <span style="color:var(--text); text-transform:none; letter-spacing:0">WP_시안.html</span>
+              <span>1440px · LAYERS</span>
+            </div>
+            <div class="layer-list">
+              <div class="layer-item sel" data-pick="btn"><span class="layer-dot"></span>button · 담기</div>
+              <div class="layer-item" data-pick="title"><span class="layer-dot"></span>h1 · 메인 제목</div>
+              <div class="layer-item" data-pick="mask"><span class="layer-dot"></span>mask · #1</div>
+              <div class="layer-item locked"><span class="layer-dot"></span>배경 (잠금)</div>
+            </div>
+          </div>
+
+          <!-- 중앙 캔버스 (상·하단 툴바 없음) -->
+          <div class="ed-canvas no-dock">
+            <div class="mode-pill" data-mode="C">선택 도구 (V)</div>
+            <div class="artboard-wrap">
+              <div class="artboard-label"><span>WP_시안.html</span><span>1440</span></div>
+              <div class="artboard">
+                <div class="ab-eyebrow">FULL HEIGHT CANVAS</div>
+                <div class="ab-node ab-title" data-pick="title">
+                  시안을 자유롭게 배치하세요
+                  <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                  <span class="ab-dim">420 × 36</span>
+                </div>
+                <div class="ab-card">
+                  <div class="ab-thumb"></div>
+                  <div class="ab-node ab-cta sel" data-pick="btn">
+                    담기
+                    <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                    <span class="ab-dim">120 × 40</span>
+                  </div>
+                </div>
+                <div class="ab-node ab-mask" data-pick="mask">
+                  마스킹 박스 (#EFEFED)
+                  <span class="ab-handle tl"></span><span class="ab-handle tr"></span><span class="ab-handle bl"></span><span class="ab-handle br"></span>
+                  <span class="ab-dim">180 × 28</span>
+                </div>
+              </div>
+            </div>
+            <div class="zoom-pill">100% · 폭 맞춤</div>
+          </div>
+
+          <!-- 우측 속성 패널 (상단에 내보내기 포함 — 첨부 Figma 공유하기 위치) -->
+          <div class="ed-right" data-inspector="C">
+            <div class="ed-panel-hd" style="padding:5px 6px">
+              <button class="ed-warn-btn" data-warn="warnC">경고 2</button>
+              <button class="ed-primary-btn">내보내기</button>
+            </div>
+            <div class="prop-sec">
+              <div class="prop-title"><span data-prop="kind">BUTTON</span><span data-prop="z">Z 7</span></div>
+              <div class="prop-grid">
+                <div class="prop-box"><span>X</span><b data-prop="x">140</b></div>
+                <div class="prop-box"><span>Y</span><b data-prop="y">640</b></div>
+                <div class="prop-box"><span>W</span><b data-prop="w">120</b></div>
+                <div class="prop-box"><span>H</span><b data-prop="h">40</b></div>
+              </div>
+            </div>
+            <div class="prop-sec">
+              <div class="prop-title">외형 · 채우기</div>
+              <div class="prop-row"><span class="swatch" data-prop-swatch style="background:#1C1E2A"></span><span data-prop="fill">#1C1E2A</span></div>
+              <div class="prop-grid" style="margin-top:4px">
+                <div class="prop-box"><span>R</span><b data-prop="rad">9999</b></div>
+                <div class="prop-box"><span>OP</span><b>100%</b></div>
+              </div>
+            </div>
+            <div class="prop-sec">
+              <div class="prop-title">글자</div>
+              <div class="prop-row"><span data-prop="text">담기</span></div>
+              <div class="prop-grid" style="margin-top:4px">
+                <div class="prop-box"><span>SZ</span><b data-prop="fs">15</b></div>
+                <div class="prop-box"><span>WT</span><b>500</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="warn-pop" id="warnC" style="top:34px">
+          <div class="warn-pop-hd"><span>가져오기 경고 (2)</span><button class="ed-icon-btn" data-warn="warnC">닫기</button></div>
+          <ul>
+            <li>스크립트 1개는 실행하지 않았어요</li>
+            <li>외부 이미지 2건 차단됨 (회색 자리표시)</li>
+          </ul>
+        </div>
+      </div>
+
+      <p>상단 툴바를 없애고 <b>최좌측 세로 도구 레일 + 상시 고정 좌측 레이어 + 우측 상단 내보내기/속성</b>으로 3분할을 고정한 구조입니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>최좌측 레일에서 도구 선택 → 좌측 레이어 또는 캔버스에서 객체 선택 → 우측 패널에서 수정 → 우측 패널 맨 위 <b>내보내기</b> 클릭.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>최좌측 세로 레일(44px) + 고정 레이어(200px) + 세로 100% 캔버스 + 우측 속성·내보내기(256px)</li>
+        <li>첨부 Figma 스크린샷의 좌측 아이콘 띠 + 우측 상단 주요 버튼 배치를 그대로 반영</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>세로 공간(상·하단)을 100% 캔버스에 쓰고 모든 패널이 항상 보임 / 1150px 최소 창 폭에서는 좌·우 패널이 500px를 차지해 캔버스 가로 폭이 약 650px로 좁아짐.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===== 잘 안 될 때 / 예외 상태 탭 (#except) ===== -->
+<section id="except">
+  <h2>예외·전환 상태 화면 (4종)</h2>
+  <div class="state-tabs" id="exTabs">
+    <button aria-pressed="true" data-ex="0">1. 빈 상태 (첫 진입)</button>
+    <button aria-pressed="false" data-ex="1">2. 가져오는 중 (로딩·취소)</button>
+    <button aria-pressed="false" data-ex="2">3. 실패·경고 (파일 거절 / 차단)</button>
+    <button aria-pressed="false" data-ex="3">4. 데스크톱 안내 (폭 1150px 미만)</button>
+  </div>
+
+  <div class="ex-stage">
+    <!-- 예외 0: 빈 상태 -->
+    <div class="ex-panel on" data-expanel="0">
+      <div class="ex-desk">
+        <div class="ed-topbar">
+          <div class="ed-group"><span class="ed-file">drawyourhtml</span><span class="ed-meter">기본 폭 1440px</span></div>
+          <div class="ed-group"><button class="ed-primary-btn" disabled>내보내기</button></div>
+        </div>
+        <div class="ex-center">
+          <div class="ex-card">
+            <h4>HTML 파일을 끌어 놓거나 선택하세요</h4>
+            <p>AI가 만든 HTML 시안(.html, .htm · 최대 5MB)을 불러와<br>절대 좌표로 수정하고 PNG + JSON으로 내보냅니다.</p>
+            <div style="display:flex; justify-content:center; gap:8px; align-items:center; flex-wrap:wrap">
+              <button class="ed-primary-btn" type="button">HTML 파일 선택</button>
+              <span class="ed-meter">렌더 폭 1440px ▾</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="ex-note"><b>수용 기준 (FR-SHL-04, FR-EXP-05):</b> 첫 진입 시 캔버스 자리에 드래그 앤 드롭 안내와 파일 선택 버튼을 보여 주고, 상단 <code>내보내기</code> 버튼은 비활성(<code>disabled</code>) 상태를 유지합니다.</p>
+    </div>
+
+    <!-- 예외 1: 가져오는 중 -->
+    <div class="ex-panel" data-expanel="1">
+      <div class="ex-desk">
+        <div class="ed-topbar">
+          <div class="ed-group"><span class="ed-file">WP_시안.html</span><span class="ed-meter">1440px</span></div>
+          <div class="ed-group"><button class="ed-primary-btn" disabled>내보내기</button></div>
+        </div>
+        <div class="ex-center">
+          <div class="ex-card">
+            <h4>HTML 시안을 가져오는 중이에요</h4>
+            <p>격리된 화면에서 배경을 촬영하고 조작 가능한 객체를 분리하고 있습니다.</p>
+            <div class="prog-track"><div class="prog-fill"></div></div>
+            <button class="expand-btn" type="button">가져오기 취소</button>
+          </div>
+        </div>
+      </div>
+      <p class="ex-note"><b>수용 기준 (FR-IMP-10, FR-EXP-05):</b> 가져오는 동안 <code>내보내기</code>는 비활성화되며, 진행 중 다른 파일을 드롭하면 이전 작업은 즉시 취소(<code>AbortController</code>)되어 늦은 결과가 최신 캔버스를 덮지 않습니다.</p>
+    </div>
+
+    <!-- 예외 2: 실패·경고 -->
+    <div class="ex-panel" data-expanel="2">
+      <div class="ex-desk">
+        <div class="ed-topbar">
+          <div class="ed-group"><span class="ed-file">WP_시안.html</span><span class="ed-meter">1440px</span></div>
+          <div class="ed-group"><span class="ed-warn-btn">경고 3</span><button class="ed-primary-btn">내보내기</button></div>
+        </div>
+        <div class="ex-center" style="flex-direction:column; gap:12px">
+          <div class="err-banner">
+            <span><b>가져올 수 없는 파일이에요:</b> 파일 크기가 5MB를 초과했거나 .html/.htm 형식이 아닙니다. (기존 캔버스 유지)</span>
+            <button class="expand-btn" type="button">닫기</button>
+          </div>
+          <div class="ex-card" style="text-align:left; max-width:520px">
+            <h4 style="font-size:14px; margin-bottom:8px">부분 경고 팝오버 예시 (파일은 정상 로드됨)</h4>
+            <ul style="margin:0; padding-left:18px; font-size:12.5px">
+              <li>스크립트 1개는 실행하지 않았어요 (스크립트로 그리는 부분은 보이지 않을 수 있어요)</li>
+              <li>외부 리소스 2건(이미지/폰트)을 차단해 회색 자리표시로 대체했어요</li>
+              <li>부분 서식 3곳을 문단 기본 서식으로 합쳤어요</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <p class="ex-note"><b>수용 기준 (FR-IMP-01·03·04·08):</b> 5MB 초과·잘못된 확장자는 오류 배너만 띄우고 기존 캔버스를 건드리지 않습니다. 스크립트·외부 리소스 차단·부분 서식 병합은 경고 배지로 집계합니다.</p>
+    </div>
+
+    <!-- 예외 3: 데스크톱 안내 -->
+    <div class="ex-panel" data-expanel="3">
+      <div class="narrow-wrap">
+        <div class="narrow-frame">
+          <div class="eyebrow">390PX VIEWPORT</div>
+          <h4 style="margin:6px 0; font-size:16px; font-weight:400">데스크톱에서 열어 주세요</h4>
+          <p style="margin:0; font-size:12.5px; color:var(--sub)">이 편집기는 화면 폭 <b>1150px 이상</b>의<br>데스크톱 환경 전용입니다.</p>
+        </div>
+        <div class="narrow-frame tablet">
+          <div class="eyebrow">768PX VIEWPORT</div>
+          <h4 style="margin:6px 0; font-size:18px; font-weight:400">데스크톱(폭 1150px 이상)에서 열어 주세요</h4>
+          <p style="margin:0; font-size:13px; color:var(--sub)">브라우저 창을 넓히거나 PC 환경에서 접속하면<br>HTML 시안 편집기를 바로 사용할 수 있습니다.</p>
+        </div>
+      </div>
+      <p class="ex-note"><b>수용 기준 (FR-SHL-02):</b> 390px·768px 폭에서는 편집기 대신 이 안내 화면을 표시하고, 1150px·1280px 폭에서는 편집기를 표시합니다(4개 폭 레이아웃 검사 G0~G8 통과).</p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 전체 유저 플로우 (#fullflow) ===== -->
+<section id="fullflow">
+  <h2>처음부터 끝까지 이렇게 써요 (MVP J1 → J4)</h2>
+  <ol class="flow-list">
+    <li><b>J1 가져오기:</b> 빈 화면에 HTML 파일(<code>WP_시안.html</code> 등)을 끌어 놓거나 선택한다 → 격리 iframe에서 배경 이미지 + 조작 객체로 변환되어 아트보드에 표시된다.</li>
+    <li><b>J2 지우기·마스킹:</b> 불필요한 객체를 <code>Delete</code>로 지우거나, 마스킹 도구(<code>M</code>)로 드래그해 시작점 배경색 사각형으로 가린다.</li>
+    <li><b>J3 이동·속성 수정:</b> 객체를 드래그·리사이즈하고 우측 속성 패널에서 X·Y·W·H, 색, 곡률, 글자를 즉시 수정한다(실수는 <code>Ctrl+Z</code>로 최대 50단계 복구).</li>
+    <li><b>J4 내보내기:</b> 우측 상단 주 버튼 <b>내보내기</b>를 한 번 누르면 아트보드 전체 PNG(기본 2x, 긴 변 16,384px 초과 시 자동 하향)와 <code>drawyourhtml.scene/v1</code> JSON 두 파일이 내려받기된다.</li>
+  </ol>
+</section>
+
+<!-- ===== 명세 패널 (#spec) ===== -->
+<section id="spec">
+  <h2>명세</h2>
+  <div class="wide">
+    <table>
+      <tr>
+        <th>요소</th>
+        <th>채택안(기본 선택)</th>
+        <th>차선</th>
+        <th>탈락안</th>
+        <th>이유</th>
+        <th>값 (폭·곡률·색)</th>
+        <th>유저 플로우</th>
+        <th>상태</th>
+      </tr>
+      <tr data-el="el-layout">
+        <td>1. 편집기 화면 배치 (Q5)</td>
+        <td>후보 A — Figma UI3 플로팅 독형</td>
+        <td>차선 없음</td>
+        <td>후보 B (미니멀 2분할형), 후보 C (클래식 3분할+좌측 레일형)</td>
+        <td>사용자 결정</td>
+        <td>상단 42px · 좌측 204px(접이식) · 하단 플로팅 독 · 우측 256px · modern 룩(#CDCDCB/#E6E6E4/#FB5102, 3/6/9999px)</td>
+        <td>드롭 → 좌측 레이어·하단 독 선택 → 우측 속성 편집 → 우측 상단 내보내기</td>
+        <td><span class="st">확인</span></td>
+      </tr>
+      <tr>
+        <td>2. 예외·전환 상태 4종</td>
+        <td>빈·가져오는 중·실패/경고·데스크톱 안내(1150px 미만)</td>
+        <td>—</td>
+        <td>—</td>
+        <td>요구사항 §4.1·§4.2 기준</td>
+        <td>1150px 분기, 5MB 상한, 내보내기 disabled 연동</td>
+        <td>오류 시 기존 캔버스 유지 / 로딩 중 재드롭 시 이전 취소</td>
+        <td><span class="st">기본값(AI)</span></td>
+      </tr>
+      <tr>
+        <td>3. 세부 문구·아이콘·간격</td>
+        <td>DESIGN.md modern 룩 기본값</td>
+        <td>—</td>
+        <td>—</td>
+        <td>묻지 않음</td>
+        <td>굵기 400/500, 여백 4·8·12·16·24, 1.5px 선 SVG</td>
+        <td>—</td>
+        <td><span class="st">기본값(AI)</span></td>
+      </tr>
+    </table>
+  </div>
+</section>
+</main>
+
+<script>
+  var NODE_DATA = {
+    btn:   { kind: 'BUTTON', z: 'Z 7', x: '140', y: '640', w: '120', h: '40', fill: '#1C1E2A', rad: '9999', text: '담기', fs: '15' },
+    title: { kind: 'TEXT',   z: 'Z 5', x: '48',  y: '120', w: '420', h: '36', fill: '없음',    rad: '0',    text: '시안을 자유롭게 배치하세요', fs: '24' },
+    mask:  { kind: 'MASK',   z: 'Z 9', x: '48',  y: '310', w: '180', h: '28', fill: '#EFEFED', rad: '0',    text: '(글자 없음)', fs: '—' }
+  };
+
+  function selectNodeInEditor(desk, key) {
+    var d = NODE_DATA[key];
+    if (!d) return;
+    desk.querySelectorAll('[data-pick]').forEach(function (el) {
+      el.classList.toggle('sel', el.dataset.pick === key);
+    });
+    var ins = desk.querySelector('[data-inspector]');
+    if (!ins) return;
+    Object.keys(d).forEach(function (k) {
+      var target = ins.querySelector('[data-prop="' + k + '"]');
+      if (target) target.textContent = d[k];
+    });
+    var sw = ins.querySelector('[data-prop-swatch]');
+    if (sw) sw.style.background = d.fill.charAt(0) === '#' ? d.fill : 'transparent';
+  }
+
+  function mark(el, id) {
+    el.querySelectorAll('.cand').forEach(function (c) {
+      c.classList.toggle('chosen', c.dataset.id === id);
+      var old = c.querySelector('.badge.adopted');
+      if (old) old.remove();
+      if (id && c.dataset.id === el.dataset.chosen) {
+        var s = document.createElement('span');
+        s.className = 'badge adopted';
+        s.textContent = '채택';
+        c.querySelector('h3').appendChild(s);
+      }
+    });
+    var sel = el.querySelector('select[data-for]');
+    if (sel && id) sel.value = id;
+  }
+
+  document.querySelectorAll('section.element').forEach(function (el) {
+    mark(el, el.dataset.chosen || '');
+    var sel = el.querySelector('select[data-for]');
+    if (sel) {
+      if (!el.dataset.chosen) {
+        sel.insertAdjacentHTML('afterbegin', '<option value="" selected>(아직 고르지 않음)</option>');
+      }
+      sel.addEventListener('change', function () {
+        mark(el, sel.value || el.dataset.chosen);
+      });
+    }
+  });
+
+  document.addEventListener('click', function (e) {
+    // 1. 크게 보기 / 나란히 보기
+    var expBtn = e.target.closest('[data-expand]');
+    if (expBtn) {
+      var grid = document.getElementById('candsGrid');
+      var card = expBtn.closest('.cand');
+      var willExpand = !card.classList.contains('is-expanded');
+      grid.querySelectorAll('.cand').forEach(function (c) {
+        c.classList.remove('is-expanded');
+        var b = c.querySelector('[data-expand]');
+        if (b) b.textContent = '크게 보기';
+      });
+      grid.classList.toggle('expanded-mode', willExpand);
+      if (willExpand) {
+        card.classList.add('is-expanded');
+        expBtn.textContent = '나란히 보기';
+      }
+      return;
+    }
+
+    // 2. 좌측 패널 접기/펼치기 (후보 A)
+    var tog = e.target.closest('[data-toggle-left]');
+    if (tog) {
+      var id = tog.dataset.toggleLeft;
+      var left = document.querySelector('[data-left="' + id + '"]');
+      if (left) {
+        var collapsed = left.classList.toggle('collapsed');
+        tog.classList.toggle('on', !collapsed);
+      }
+      return;
+    }
+
+    // 3. 경고 팝오버 토글
+    var wBtn = e.target.closest('[data-warn]');
+    if (wBtn) {
+      var pop = document.getElementById(wBtn.dataset.warn);
+      if (pop) pop.classList.toggle('on');
+      return;
+    }
+
+    // 4. 도구 버튼 전환
+    var toolBtn = e.target.closest('[data-tool]');
+    if (toolBtn) {
+      var group = toolBtn.closest('[data-tools]');
+      var desk = toolBtn.closest('.desk');
+      if (group) {
+        group.querySelectorAll('[data-tool]').forEach(function (b) { b.classList.toggle('on', b === toolBtn); });
+      }
+      if (desk) {
+        var mp = desk.querySelector('[data-mode]');
+        if (mp) mp.textContent = toolBtn.dataset.tool;
+      }
+      return;
+    }
+
+    // 5. 캔버스 객체 / 레이어 선택 연동
+    var pick = e.target.closest('[data-pick]');
+    if (pick) {
+      var deskEl = pick.closest('.desk');
+      if (deskEl) selectNodeInEditor(deskEl, pick.dataset.pick);
+      return;
+    }
+  });
+
+  // 예외 상태 4탭 전환
+  document.querySelectorAll('#exTabs button').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var idx = btn.dataset.ex;
+      document.querySelectorAll('#exTabs button').forEach(function (b) {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+      document.querySelectorAll('.ex-panel').forEach(function (p) {
+        p.classList.toggle('on', p.dataset.expanel === idx);
+      });
+    });
+  });
+</script>
+</body>
+</html>
