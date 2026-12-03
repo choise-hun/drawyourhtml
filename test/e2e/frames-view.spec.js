@@ -268,7 +268,12 @@ test('V2 미리보기는 읽기 전용: 키·캔버스 끌기·파츠 드롭·�
   // 완전히 덮인 버튼은 없다(키보드로도 실행 불가), 반쯤 덮인 버튼은 덮인 부분을 누르면 무동작
   await expect(action(page, '덮인 버튼')).toHaveCount(0);
   const half = await action(page, '반쯤 덮임').boundingBox();
-  await page.mouse.click(half.x + half.width - 4, half.y + half.height / 2);
+  const coveredAt = { x: half.x + half.width - 4, y: half.y + half.height / 2 };
+  // 덮인 지점의 맨 위 요소는 차단 상자(버튼이 아님)
+  expect(
+    await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, coveredAt)
+  ).toBe('action-block');
+  await page.mouse.click(coveredAt.x, coveredAt.y);
   await expect(toast(page)).toBeHidden();
   await page.mouse.click(half.x + 4, half.y + half.height / 2);
   await expect(toast(page)).toHaveText('반쯤');
