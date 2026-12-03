@@ -498,3 +498,135 @@ nav svg {
     display: block;
   }
 }
+/* F4-3 미리보기: 동작 영역은 캔버스 위에 같은 변환으로 겹친다(투명). 포커스만 보인다. */
+.preview-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.preview-frame:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.action,
+.action-block {
+  position: absolute;
+  pointer-events: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  max-width: min(420px, calc(100% - 32px));
+  padding: 8px 12px;
+  background: var(--strong);
+  color: var(--cream);
+  border-radius: var(--radius-card);
+}
+.toast:empty {
+  display: none;
+}
+/* F4-3 후보 비교 모달: 3열 같은 폭, 화면을 넘기 전에 내부 세로 스크롤 */
+.compare {
+  width: min(850px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  color: inherit;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+  background: var(--paper);
+  overflow: auto;
+}
+.compare::backdrop {
+  background: color-mix(in srgb, var(--strong) 50%, transparent);
+}
+.compare-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 16px 12px;
+}
+.compare-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+.compare-detail {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+  padding: 0 16px 16px;
+}
+.compare-grid figure {
+  margin: 0;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+}
+.compare-grid figure[aria-current='true'] {
+  border-color: var(--strong);
+}
+.compare-grid figcaption {
+  display: flex;
+  min-width: 0;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.compare-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.compare-current {
+  flex: none;
+  white-space: pre;
+}
+/* 카드 그림 칸 높이를 한 값으로 두고 그림은 그 안에 종횡비를 지켜 맞춘다(잘라내지 않음) */
+.compare-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: min(52dvh, 460px);
+  overflow: hidden;
+}
+.compare-art img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(52dvh, 460px);
+}
+.compare-note {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  padding: 8px;
+  color: var(--muted);
+}
+.compare-note.unavailable {
+  border: 1px dashed var(--seam);
+  border-radius: var(--radius-card);
+}

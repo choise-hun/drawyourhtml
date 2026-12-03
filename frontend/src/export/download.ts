@@ -3,11 +3,19 @@ import { objectFor } from '../canvas/objects';
 import { blurBackdrop, glassKey } from '../canvas/glass.mjs';
 import type { Board, GroupInfo, Leaf } from '../model';
 import { toScene, pixelRatio } from './scene.mjs';
+/** 표준 문서 프레임 메타(F4-3 §3, R13). 일반 HTML·v1 이관 작업이면 넘기지 않는다. */
+export type ExportFrame = {
+  variantId: 'A' | 'B' | 'C';
+  stateId: string;
+  kind: 'screen' | 'overlay';
+  baseStateId: string | null;
+};
 export function sceneFor(
   board: Board,
   nodes: Leaf[],
   groups: GroupInfo[] = [],
-  now = new Date()
+  now = new Date(),
+  frame?: ExportFrame
 ) {
   const two = (n: number) => String(n).padStart(2, '0');
   const stamp =
@@ -17,13 +25,18 @@ export function sceneFor(
     '-' +
     two(now.getHours()) +
     two(now.getMinutes());
+  // R14: 표준 문서만 `_<variantId>-<stateId>` 접미(같은 분에 A·B를 내보내도 이름이 겹치지 않게).
   const base =
-    board.source.fileName.replace(/\.html?$/i, '') + '_edit_' + stamp;
+    board.source.fileName.replace(/\.html?$/i, '') +
+    '_edit_' +
+    stamp +
+    (frame ? '_' + frame.variantId + '-' + frame.stateId : '');
   return toScene(nodes, {
     ...board,
     groups,
     fileName: base + '.png',
     exportedAt: now.toISOString(),
+    frame,
   });
 }
 function save(blob: Blob, name: string) {
@@ -86,10 +99,12 @@ export async function composeOverlay(base: Board, nodes: Leaf[], layer: HTMLCanv
   });
   return out;
 }
+/** 한 스냅샷(보드·리프·그룹·프레임)으로 PNG와 JSON 한 쌍을 만든다. 호출자가 진입 시점 값을 캡처해 넘긴다. */
 export async function download(
   board: Board,
   nodes: Leaf[],
-  groups: GroupInfo[] = []
+  groups: GroupInfo[] = [],
+  frame?: ExportFrame
 ) {
   const png = await renderStatic(
     board,
@@ -100,7 +115,7 @@ export async function download(
         el.toBlob((b) => (b ? resolve(b) : reject(Error('PNG 생성 실패'))))
       )
   );
-  const scene = sceneFor(board, nodes, groups),
+  const scene = sceneFor(board, nodes, groups, new Date(), frame),
     name = scene.image.fileName;
   save(png, name);
   save(
