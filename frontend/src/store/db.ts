@@ -1,6 +1,7 @@
 // IndexedDB 저장소 `drawyourhtml_v1` (진행_F2.md §2.3 계약).
 // 트랜잭션 안에서는 이미 직렬화된 값만 쓴다: 이미지 해석·iframe 렌더 같은 비동기 I/O를 넣지 않는다.
 import type { SerializedBoard, SerializedLeaf } from './serialize';
+import type { GroupInfo } from '../model';
 
 export const DB_NAME = 'drawyourhtml_v1';
 export const DB_VERSION = 1;
@@ -27,6 +28,8 @@ export type Workspace = {
   projectId: string;
   board: SerializedBoard | null;
   nodes: SerializedLeaf[];
+  /** 그룹 이름표(F3-2). F3 이전 저장본에는 없다. */
+  groups?: GroupInfo[];
   updatedAt: number;
 };
 

@@ -1,8 +1,13 @@
 import { StaticCanvas, FabricImage } from 'fabric';
 import { objectFor } from '../canvas/objects';
-import type { Board, Leaf } from '../model';
+import type { Board, GroupInfo, Leaf } from '../model';
 import { toScene, pixelRatio } from './scene.mjs';
-export function sceneFor(board: Board, nodes: Leaf[], now = new Date()) {
+export function sceneFor(
+  board: Board,
+  nodes: Leaf[],
+  groups: GroupInfo[] = [],
+  now = new Date()
+) {
   const two = (n: number) => String(n).padStart(2, '0');
   const stamp =
     now.getFullYear() +
@@ -15,6 +20,7 @@ export function sceneFor(board: Board, nodes: Leaf[], now = new Date()) {
     board.source.fileName.replace(/\.html?$/i, '') + '_edit_' + stamp;
   return toScene(nodes, {
     ...board,
+    groups,
     fileName: base + '.png',
     exportedAt: now.toISOString(),
   });
@@ -26,7 +32,11 @@ function save(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-export async function download(board: Board, nodes: Leaf[]) {
+export async function download(
+  board: Board,
+  nodes: Leaf[],
+  groups: GroupInfo[] = []
+) {
   const { width, height } = board.artboard,
     ratio = pixelRatio(width, height);
   const canvas = new StaticCanvas(undefined, {
@@ -52,7 +62,7 @@ export async function download(board: Board, nodes: Leaf[]) {
         b ? resolve(b) : reject(Error('PNG 생성 실패'))
       )
     );
-    const scene = sceneFor(board, nodes),
+    const scene = sceneFor(board, nodes, groups),
       name = scene.image.fileName;
     save(png, name);
     save(

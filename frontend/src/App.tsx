@@ -7,6 +7,8 @@ import { StorageError, type Part } from './store/db';
 import { EMPTY_PART, makePart, partName, place } from './store/parts';
 import { restoreLeaves } from './store/serialize';
 import { PartsPanel, PART_MIME } from './PartsPanel';
+import { layerRows } from './canvas/groups.mjs';
+import type { Leaf } from './model';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -38,6 +40,8 @@ export function App() {
   } | null>(null);
   const [layers, setLayers] = useState(true),
     [width, setWidth] = useState(1440);
+  /** 접힌 그룹 행 id (기본은 펼침) */
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const [tab, setTab] = useState<Tab>('layers'),
     [registering, setRegistering] = useState(false);
   const [busy, setBusy] = useState(false),
@@ -101,7 +105,8 @@ export function App() {
     if (import.meta.env.MODE === 'test')
       Object.assign(window, {
         __DYH_TEST__: {
-          getScene: () => (e.board ? sceneFor(e.board, e.nodes) : null),
+          getScene: () =>
+            e.board ? sceneFor(e.board, e.nodes, e.groupList()) : null,
           getCanvasJSON: () => e.canvas.toObject(),
           // Finished imports, including cancelled ones: lets E2E wait for a late result.
           importsSettled: () => settled.current,
@@ -283,13 +288,34 @@ export function App() {
     )
       void s.remove();
   }
+  function toggleGroup(id: string) {
+    setFolded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+  function layerButton(ed: Editor, n: Leaf, pressed: boolean, child = false) {
+    return (
+      <button
+        key={n.id}
+        className={child ? 'layer in' : 'layer'}
+        title={n.name}
+        data-layout-ignore="G3: 레이어 행 높이 고정을 위한 한 줄 말줄임(전체 이름은 title)"
+        aria-pressed={pressed}
+        onClick={() => ed.select([n.id])}
+      >
+        {n.name}
+      </button>
+    );
+  }
   async function save() {
     if (!board || !e || busy || exportLock.current) return;
     exportLock.current = true;
     setSaving(true);
     setError('');
     try {
-      await download(board, e.nodes);
+      await download(board, e.nodes, e.groupList());
     } catch (err) {
       setError('내보내기에 실패했어요: ' + String(err));
     } finally {
@@ -474,21 +500,50 @@ export function App() {
               </div>
               {tab === 'layers' ? (
                 <div role="tabpanel" id="panel-layers" aria-labelledby="tab-layers">
-                  {e?.nodes
-                    .slice()
-                    .reverse()
-                    .map((n) => (
-                      <button
-                        key={n.id}
-                        className="layer"
-                        title={n.name}
-                        data-layout-ignore="G3: 레이어 행 높이 고정을 위한 한 줄 말줄임(전체 이름은 title)"
-                        aria-pressed={e.ids.includes(n.id)}
-                        onClick={() => e.select([n.id])}
-                      >
-                        {n.name}
-                      </button>
-                    ))}
+                  {e &&
+                    layerRows(e.nodes).map((row) => {
+                      if (row.type === 'leaf')
+                        return layerButton(e, row.node, e.ids.includes(row.node.id));
+                      // 한 단계 그룹 행(FR-GRP-02): 이름 = 묶음 선택, ▾/▸ = 자식 접기·펴기(S-26 펼침 버튼).
+                      const name = e.groupName(row.id),
+                        open = !folded.has(row.id),
+                        members = row.children.map((n) => n.id),
+                        whole = members.every((id) => e.ids.includes(id));
+                      return (
+                        <div key={row.id} className="layer-group">
+                          <div className="group-row">
+                            <button
+                              className="caret"
+                              aria-label={name + ' 하위 요소'}
+                              aria-expanded={open}
+                              aria-controls={'kids-' + row.id}
+                              onClick={() => toggleGroup(row.id)}
+                            >
+                              {open ? '▾' : '▸'}
+                            </button>
+                            <button
+                              className="group-name"
+                              title={name}
+                              data-layout-ignore="G3: 레이어 행 높이 고정을 위한 한 줄 말줄임(전체 이름은 title)"
+                              aria-pressed={whole}
+                              onClick={() => e.select(members)}
+                            >
+                              {name}
+                            </button>
+                          </div>
+                          <div
+                            id={'kids-' + row.id}
+                            role="group"
+                            aria-label={name}
+                            hidden={!open}
+                          >
+                            {row.children.map((n) =>
+                              layerButton(e, n, !whole && e.ids.includes(n.id), true)
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   {board && <p className="locked">배경 · 잠김</p>}
                 </div>
               ) : (

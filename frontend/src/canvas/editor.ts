@@ -10,7 +10,14 @@ import {
 import { AligningGuidelines } from './aligning.mjs';
 import { objectFor } from './objects';
 import { alignBoxes, type AlignMode } from './align.mjs';
-import { plain, type Leaf, type Board } from '../model';
+import {
+  expandSelection,
+  groupNodes,
+  nextGroupName,
+  tidy,
+  ungroupNodes,
+} from './groups.mjs';
+import { plain, type Leaf, type Board, type GroupInfo } from '../model';
 /** 맞춤선이 붙는 거리. `AligningGuidelines`가 `margin / zoom`으로 바꿔 쓰므로 화면 px다(FR-SNP-01). */
 export const SNAP_MARGIN = 4;
 export class Editor {
@@ -27,6 +34,13 @@ export class Editor {
   private observer: ResizeObserver;
   private events = new AbortController();
   private guides: AligningGuidelines;
+  /**
+   * 그룹 이름표(id → `그룹 N`). 늘기만 한다: 풀었던 그룹도 실행 취소로 돌아올 수 있어 이름을 지우지 않는다.
+   * 저장할 때는 지금 리프가 쓰는 그룹만 내보낸다(`groupList`).
+   */
+  private names = new Map<string, string>();
+  /** 더블클릭(또는 레이어 행)으로 그룹 안에서 하나만 고른 리프 id (FR-GRP-02). */
+  private solo?: string;
   onGroupText?: (n: Leaf, x: number, y: number, zoom: number) => void;
   /** 보드나 리프 목록이 바뀔 때(가져오기·편집·실행 취소·복구·비우기) 부른다. 자동 저장 신호. */
   onChange?: () => void;
@@ -58,6 +72,18 @@ export class Editor {
       'selection:cleared',
     ] as const)
       c.on(event, notify);
+    c.on('selection:cleared', () => (this.solo = undefined));
+    // Shift+클릭·끌어 고르기로 그룹 일부만 잡혔으면 그룹 전체로 넓힌다(FR-GRP-02).
+    // 선택 이벤트 안에서 선택을 다시 만들면 Fabric이 진행 중인 처리와 엉키므로 뒤로 미룬다.
+    for (const event of ['selection:created', 'selection:updated'] as const)
+      c.on(event, () => queueMicrotask(() => this.widen()));
+    // 클릭 = 묶음 전체(FR-GRP-02). Fabric은 mouse:down:before보다 먼저 대상을 캐시하고
+    // 그 대상을 선택·끌기 시작하므로, 캡처 단계에서 묶음을 먼저 선택해 두면
+    // Fabric이 그 묶음(ActiveSelection)을 대상으로 잡아 첫 클릭부터 함께 끌린다.
+    c.wrapperEl.addEventListener('pointerdown', (e) => this.pressGroup(e), {
+      capture: true,
+      signal: this.events.signal,
+    });
     // Fabric finalizes the current transform after firing object:modified.
     // Rebuilding the selection inside that event would recursively finalize it.
     c.on('object:modified', () => queueMicrotask(() => this.capture()));
@@ -70,7 +96,13 @@ export class Editor {
       )
         this.update(n.id, { text: { ...n.text, content: target.text } });
     });
-    c.on('mouse:dblclick', ({ target }) => {
+    c.on('mouse:dblclick', ({ e, target }) => {
+      // 묶음 안 요소 더블클릭 = 그 요소만 선택. 이미 그 요소만 골랐으면 기존 글자 편집으로 넘어간다.
+      const hit = this.leafAt(e);
+      if (hit?.groupId && this.solo !== hit.id) {
+        this.select([hit.id]);
+        return;
+      }
       const n = this.active;
       if (target && !(target instanceof Textbox) && n?.text) {
         const pos = new Point(n.bbox.x, n.bbox.y).transform(
@@ -196,12 +228,41 @@ export class Editor {
   get dirty() {
     return !!this.board && this.nodes !== this.board.original;
   }
-  /** `nodes`를 주면 자동 저장에서 복구한 편집 상태로 연다(실행 취소 기록은 비운다). */
-  load(board: Board, nodes = board.original) {
+  get canGroup() {
+    return this.ids.length >= 2;
+  }
+  get canUngroup() {
+    const ids = this.ids;
+    return this.nodes.some((n) => n.groupId && ids.includes(n.id));
+  }
+  groupName(id: string) {
+    return this.names.get(id) ?? '그룹';
+  }
+  /** 지금 리프가 쓰는 그룹 이름표(아래 → 위 첫 등장 순). 자동 저장·내보내기에 쓴다. */
+  groupList(): GroupInfo[] {
+    const out = new Map<string, GroupInfo>();
+    for (const n of this.nodes)
+      if (n.groupId && !out.has(n.groupId))
+        out.set(n.groupId, { id: n.groupId, name: this.groupName(n.groupId) });
+    return [...out.values()];
+  }
+  /** 이름표가 없는 그룹(파츠에서 놓음·깨진 저장본)에 다음 `그룹 N`을 붙인다. */
+  private nameGroups(nodes: Leaf[]) {
+    for (const n of nodes)
+      if (n.groupId && !this.names.has(n.groupId))
+        this.names.set(n.groupId, nextGroupName(this.names.values()));
+  }
+  /**
+   * `nodes`를 주면 자동 저장에서 복구한 편집 상태로 연다(실행 취소 기록은 비운다).
+   * `groups`는 함께 저장했던 그룹 이름표.
+   */
+  load(board: Board, nodes = board.original, groups: GroupInfo[] = []) {
     this.board = board;
     this.past = [];
     this.future = [];
     this.nodes = nodes;
+    this.names = new Map(groups.map((g) => [g.id, g.name]));
+    this.nameGroups(nodes);
     this.canvas.backgroundImage = new FabricImage(board.background, {
       scaleX: board.artboard.width / board.background.width,
       scaleY: board.artboard.height / board.background.height,
@@ -223,6 +284,7 @@ export class Editor {
     this.past = [];
     this.future = [];
     this.nodes = [];
+    this.names = new Map();
     this.canvas.backgroundImage = undefined;
     this.setTool('select');
     this.draw([]);
@@ -253,8 +315,40 @@ export class Editor {
       selection.setControlsVisibility({ mtr: false });
       c.setActiveObject(selection);
     }
+    // 하나만 고른 상태는 그룹 안 개별 선택이다(묶음 클릭은 늘 2개 이상을 고른다).
+    this.solo = objs.length === 1 ? ids[0] : undefined;
     c.requestRenderAll();
     this.notify();
+  }
+  /** 그룹 구성원 하나만 잡힌 선택을 그룹 전체로 넓힌다. 개별 선택(`solo`)은 그대로 둔다. */
+  private widen() {
+    const ids = this.ids;
+    if (!ids.length || (ids.length === 1 && ids[0] === this.solo)) return;
+    const wide = expandSelection(this.nodes, ids);
+    if (wide.length !== ids.length) this.select(wide);
+  }
+  /** 화면 좌표 아래 맨 위 리프 */
+  private leafAt(e: Event) {
+    const c = this.canvas;
+    const { target } = c.searchPossibleTargets(
+      c.getObjects(),
+      c.getScenePoint(e as PointerEvent)
+    );
+    return target && this.nodes.find((n) => n.id === target.dyh?.id);
+  }
+  private pressGroup(e: PointerEvent) {
+    const c = this.canvas;
+    if (e.button || e.shiftKey || c.skipTargetFind || !this.board) return;
+    // 지금 선택의 크기 조절 손잡이를 잡는 중이면 건드리지 않는다.
+    if (c.getActiveObject()?.findControl(c.getViewportPoint(e))) return;
+    const hit = this.leafAt(e);
+    if (!hit?.groupId || hit.id === this.solo) return;
+    const ids = this.ids;
+    const members = this.nodes
+      .filter((n) => n.groupId === hit.groupId)
+      .map((n) => n.id);
+    if (members.every((id) => ids.includes(id))) return;
+    this.select(members);
   }
   private rendered = new Map<string, { node: Leaf; object: FabricObject }>();
   private draw(ids: string[]) {
@@ -283,7 +377,8 @@ export class Editor {
     this.past.push(this.nodes);
     if (this.past.length > 50) this.past.shift();
     this.future = [];
-    this.nodes = next;
+    // 삭제 등으로 구성원이 1개만 남은 그룹은 없앤다.
+    this.nodes = tidy(next);
     this.draw(ids);
     this.onChange?.();
   }
@@ -298,6 +393,7 @@ export class Editor {
   insert(leaves: Leaf[]) {
     if (!this.board || !leaves.length) return;
     this.setTool('select');
+    this.nameGroups(leaves);
     this.commit(
       [...this.nodes, ...leaves],
       leaves.map((n) => n.id)
@@ -345,6 +441,27 @@ export class Editor {
       return { ...n, bbox: b };
     });
     if (changed) this.commit(nodes, ids);
+  }
+  /**
+   * 고른 리프를 새 그룹 하나로 묶는다(FR-GRP-01, `Ctrl+G`). 실행 취소 1단계.
+   * 이미 그 묶음 하나뿐이면 기록하지 않는다.
+   */
+  group() {
+    const ids = this.ids;
+    const id = crypto.randomUUID();
+    const next = groupNodes(this.nodes, ids, id);
+    if (next === this.nodes) return;
+    this.names.set(id, nextGroupName(this.names.values()));
+    this.commit(next, ids);
+  }
+  /** 고른 리프가 속한 그룹을 푼다(`Ctrl+Shift+G`). 요소들은 선택된 채 남는다. */
+  ungroup() {
+    const ids = this.ids;
+    const next = ungroupNodes(this.nodes, ids);
+    if (next === this.nodes) return;
+    // 하나만 골라 풀어도 풀린 그룹의 모든 요소를 선택해 둔다(ungroupNodes는 같은 순서로 바뀐 것만 새 객체).
+    const freed = this.nodes.filter((n, i) => n !== next[i]).map((n) => n.id);
+    this.commit(next, [...new Set([...ids, ...freed])]);
   }
   private capture() {
     const ids = this.ids;
@@ -458,6 +575,13 @@ export class Editor {
     const ids = this.ids;
     if (!ids.length) return;
     const selected = (n: Leaf) => ids.includes(n.id);
+    if (mod && key === 'g') {
+      // 브라우저 '다음 찾기'(Ctrl+G)를 막는다.
+      e.preventDefault();
+      if (e.shiftKey) this.ungroup();
+      else this.group();
+      return;
+    }
     if (key === 'delete' || key === 'backspace') {
       e.preventDefault();
       this.commit(

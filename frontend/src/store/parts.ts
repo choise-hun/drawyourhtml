@@ -3,6 +3,7 @@
 // 모두 동기라서 IndexedDB 트랜잭션 전에 끝난다(트랜잭션 안에 렌더를 넣지 않는다).
 import { StaticCanvas } from 'fabric';
 import { objectFor } from '../canvas/objects';
+import { regroupIds, tidy } from '../canvas/groups.mjs';
 import type { Leaf } from '../model';
 import type { Part } from './db';
 import { serializeLeaf } from './serialize';
@@ -62,7 +63,8 @@ export function makePart(
   now = Date.now()
 ): Part {
   if (!leaves.length) throw Error(EMPTY_PART);
-  const { nodes, width, height } = normalize(leaves);
+  // 그룹 일부만 골라 저장하면 구성원 1개짜리 그룹은 그룹 표시를 뗀다(F3-2).
+  const { nodes, width, height } = normalize(tidy(leaves));
   return {
     id: crypto.randomUUID(),
     projectId,
@@ -82,6 +84,8 @@ export function makePart(
  * 묶음 가운데가 `at`(씬 좌표)에 오도록 정수 좌표로 옮기고, 놓을 때마다 새 id를 붙인다.
  * 파츠에서 온 리프는 원본 문서가 없으므로 `origin: 'library'`, `source: null`이고
  * `original`이 없어 scene/v1에서 `change.status: 'added'`가 된다.
+ * 파츠 안 그룹도 놓을 때마다 새 그룹 id를 받는다(같은 파츠를 두 번 놓아도 서로 다른 그룹, F3-2).
+ * 이름표(`그룹 N`)는 편집기가 `insert`에서 붙인다.
  */
 export function place(
   nodes: Leaf[],
@@ -91,7 +95,7 @@ export function place(
 ): Leaf[] {
   const dx = Math.round(at.x - width / 2),
     dy = Math.round(at.y - height / 2);
-  return nodes.map(({ original: _original, ...n }) => ({
+  return regroupIds(nodes, () => crypto.randomUUID()).map(({ original: _original, ...n }) => ({
     ...n,
     id: crypto.randomUUID(),
     origin: 'library',
