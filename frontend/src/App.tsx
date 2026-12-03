@@ -4,8 +4,9 @@ import { download, sceneFor } from './export/download';
 import { Inspector } from './Inspector';
 import { ProjectSession, type SaveStatus } from './store/session';
 import { StorageError, type Part } from './store/db';
-import { EMPTY_PART, makePart, partName } from './store/parts';
-import { PartsPanel } from './PartsPanel';
+import { EMPTY_PART, makePart, partName, place } from './store/parts';
+import { restoreLeaves } from './store/serialize';
+import { PartsPanel, PART_MIME } from './PartsPanel';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -52,6 +53,7 @@ export function App() {
     partJob = useRef<AbortController | null>(null),
     partsSettled = useRef(0),
     exportLock = useRef(false),
+    dropsSettled = useRef(0),
     settled = useRef(0);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
@@ -105,6 +107,8 @@ export function App() {
           projectsIdle: () => s.idle().then(() => s.active?.id ?? null),
           // Finished part registrations, including cancelled and failed ones.
           partsSettled: () => partsSettled.current,
+          // Finished part drops onto the canvas, including discarded ones.
+          dropsSettled: () => dropsSettled.current,
           getParts: () =>
             s.parts.map((p) => ({
               id: p.id,
@@ -211,6 +215,31 @@ export function App() {
       makePart(projectId, name, 'selection', leaves)
     );
   }
+  /**
+   * 파츠를 캔버스에 놓는다(F2-3). 이미지 해석이 비동기라 그사이 보드가 바뀌면
+   * (프로젝트 전환·새 가져오기·비우기) 늦게 끝난 결과를 버린다(불변식 2).
+   */
+  async function dropPart(id: string, clientX: number, clientY: number) {
+    try {
+      const part = s?.parts.find((p) => p.id === id);
+      if (!e || !part) return;
+      const target = e.board;
+      if (!target) {
+        setError('파츠를 놓으려면 먼저 HTML 파일을 가져와 주세요.');
+        return;
+      }
+      const at = e.scenePoint(clientX, clientY);
+      const leaves = await restoreLeaves(part.nodes);
+      if (e.board !== target) return;
+      e.insert(place(leaves, part.width, part.height, at));
+    } catch (err) {
+      setError(
+        '파츠를 놓지 못했어요: ' + (err instanceof Error ? err.message : String(err))
+      );
+    } finally {
+      dropsSettled.current++;
+    }
+  }
   function deletePart(part: Part) {
     if (!s || !confirm(`'${part.name}' 파츠를 삭제할까요?`)) return;
     s.removePart(part.id).catch((err) => setError(partError(err)));
@@ -265,10 +294,24 @@ export function App() {
       <div className="mobile">데스크톱(폭 1150px 이상)에서 열어 주세요</div>
       <div
         className="desktop"
-        onDragOver={(ev) => ev.preventDefault()}
+        onDragOver={(ev) => {
+          ev.preventDefault();
+          // 파츠는 캔버스 위에서만 놓을 수 있다(파일은 화면 어디에 놓아도 가져온다).
+          if (ev.dataTransfer.types.includes(PART_MIME))
+            ev.dataTransfer.dropEffect = stage.current?.contains(ev.target as Node)
+              ? 'copy'
+              : 'none';
+        }}
         onDrop={(ev) => {
           ev.preventDefault();
-          void open(ev.dataTransfer.files[0]);
+          if (ev.dataTransfer.types.includes(PART_MIME)) {
+            const id = ev.dataTransfer.getData(PART_MIME);
+            if (id && stage.current?.contains(ev.target as Node))
+              void dropPart(id, ev.clientX, ev.clientY);
+            return;
+          }
+          if (ev.dataTransfer.files.length > 0)
+            void open(ev.dataTransfer.files[0]);
         }}
       >
         <header>

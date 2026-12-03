@@ -59,12 +59,8 @@ async function decode(url: string) {
   return img;
 }
 
-/** 저장된 작업 공간을 편집기 값으로 되돌린다. 같은 데이터 URL 이미지는 한 번만 해석한다. */
-export async function restore(
-  board: SerializedBoard,
-  nodes: SerializedLeaf[],
-  signal?: AbortSignal
-): Promise<{ board: Board; nodes: Leaf[] }> {
+/** 직렬화된 리프를 되살리는 함수를 만든다. 같은 데이터 URL 이미지는 한 번만 해석한다. */
+function reviver() {
   const images = new Map<string, Promise<HTMLImageElement>>();
   const load = (url: string) => {
     let p = images.get(url);
@@ -82,6 +78,24 @@ export async function restore(
     leafCache.set(out, s);
     return out;
   };
+  return { load, leaf };
+}
+
+/** 파츠 리프(직렬화)를 편집기 리프로 되살린다(F2-3 배치). */
+export async function restoreLeaves(nodes: SerializedLeaf[], signal?: AbortSignal) {
+  const { leaf } = reviver();
+  const out = await Promise.all(nodes.map(leaf));
+  signal?.throwIfAborted();
+  return out;
+}
+
+/** 저장된 작업 공간을 편집기 값으로 되돌린다. 같은 데이터 URL 이미지는 한 번만 해석한다. */
+export async function restore(
+  board: SerializedBoard,
+  nodes: SerializedLeaf[],
+  signal?: AbortSignal
+): Promise<{ board: Board; nodes: Leaf[] }> {
+  const { load, leaf } = reviver();
   const { backgroundDataUrl, original, ...rest } = board;
   const raster = await load(backgroundDataUrl);
   signal?.throwIfAborted();

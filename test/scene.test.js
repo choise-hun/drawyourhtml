@@ -109,3 +109,25 @@ test('긴 변에 따라 실제 PNG 배율을 자동 하향한다', () => {
     16384 / 20000
   );
 });
+test('파츠에서 놓은 리프(F2-3): origin library·source null·added, 원본 판정에 끼지 않는다', () => {
+  const part = {
+    ...original,
+    id: 'p1',
+    name: 'button · CTA',
+    origin: 'library',
+    source: null,
+    bbox: { x: 100, y: 50, w: 100, h: 40, rotation: 0 },
+  };
+  const scene = toScene([original, part], meta);
+  assert.deepEqual(
+    scene.nodes.map((n) => [n.id, n.origin, n.source, n.z, n.change]),
+    [
+      ['n1', 'imported', original.source, 0, { status: 'unchanged', fields: [], before: {} }],
+      ['p1', 'library', null, 1, { status: 'added' }],
+    ]
+  );
+  assert.deepEqual(scene.nodes[1].bbox, part.bbox);
+  assert.deepEqual(scene.removed, []);
+  // 파츠를 원본 아래로 보내도 원본의 상대 순서는 그대로다.
+  assert.equal(toScene([part, original], meta).nodes[1].change.status, 'unchanged');
+});
