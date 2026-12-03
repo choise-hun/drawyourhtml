@@ -118,3 +118,29 @@ test('가져오는 중 프로젝트 전환은 가져오기를 취소한다', asy
   await idle(page);
   expect(await scene(page)).toBeNull();
 });
+
+test('저장 공간 부족(QuotaExceededError) 시 저장 실패 표찰과 안내 문구를 보여 준다', async ({ page }) => {
+  await page.addInitScript(() => {
+    const origPut = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'workspaces') {
+        const tx = this.transaction;
+        Object.defineProperty(tx, 'error', {
+          configurable: true,
+          value: new DOMException('Quota exceeded', 'QuotaExceededError'),
+        });
+        tx.abort();
+        return origPut.apply(this, args);
+      }
+      return origPut.apply(this, args);
+    };
+  });
+  await page.goto('/');
+  await idle(page);
+  await upload(page);
+  await expect.poll(() => hook(page, 'saveStatus')).toBe('error');
+  await expect(page.locator('.save-state')).toHaveText('저장 실패');
+  await expect(
+    page.getByText('저장 공간이 부족해요. 쓰지 않는 파츠나 프로젝트를 지운 뒤 다시 시도해 주세요.')
+  ).toBeVisible();
+});
