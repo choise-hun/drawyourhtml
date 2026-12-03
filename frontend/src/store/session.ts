@@ -1,17 +1,50 @@
-// 프로젝트 생성·전환·삭제와 자동 저장(W-01)을 맡는다 (진행_F2.md §2.3 에러·경합 규칙).
+// 프로젝트 생성·전환·삭제, 자동 저장(W-01), 문서 교체와 프레임 전환(F4-2)을 맡는다.
 // - 프로젝트 작업은 줄을 세워 하나씩 돌리고, 세대 번호로 밀려난 작업의 늦은 결과를 버린다.
 // - 자동 저장은 편집 뒤 500ms 디바운스, 전환·페이지 숨김·떠나기 직전에는 즉시 flush.
-import type { Editor } from '../canvas/editor';
+// - 프레임 쓰기는 한 줄(`chain`)로 직렬화한다: 다음 쓰기는 앞 쓰기가 커밋한 리비전을 기대값으로 쓴다.
+// - `token`은 편집기에 열린 프레임이 바뀔 때마다 는다(A→B→A 구별). 늦은 저장 결과는 같은 token일 때만 반영한다.
+import type { Editor, EditorState } from '../canvas/editor';
 import type { Board, Leaf } from '../model';
-import { Store, StorageError, type Part, type Project, type Workspace } from './db';
-import { restore, serializeBoard, serializeLeaf } from './serialize';
+import type { ImportedDocument } from '../import/spec';
+import {
+  CONFLICT_MESSAGE,
+  Store,
+  StorageError,
+  type FrameKey,
+  type FrameRecord,
+  type Part,
+  type Project,
+  type Workspace,
+} from './db';
+import { recompose, restore, serializeBoard, serializeLeaf } from './serialize';
 
 export const ACTIVE_KEY = 'dyh:activeProjectId';
 export const DEFAULT_PROJECT = '기본 프로젝트';
+export const RESTORE_FAILED = '저장된 작업을 불러오지 못했어요';
 const DELAY = 500;
 
-/** `off`: 저장소를 쓸 수 없음 · `pending`: 디바운스 대기 · `saving`: 쓰는 중 · `error`: 마지막 쓰기 실패 */
-export type SaveStatus = 'off' | 'saved' | 'pending' | 'saving' | 'error';
+/**
+ * `off`: 저장소를 쓸 수 없음 · `pending`: 디바운스 대기 · `saving`: 쓰는 중 · `error`: 마지막 쓰기 실패 ·
+ * `conflict`: 다른 탭이 같은 프레임(또는 문서)을 먼저 썼다(재시도로 덮어쓰지 않는다, F4-2 §2.4)
+ */
+export type SaveStatus = 'off' | 'saved' | 'pending' | 'saving' | 'error' | 'conflict';
+/** 프레임 레코드에서 편집 상태를 뺀 값 */
+type FrameMeta = Omit<FrameRecord, 'board' | 'nodes' | 'groups' | 'revision' | 'updatedAt'>;
+/**
+ * 세션 메모리의 프레임 한 장. 지금 프레임이 아니면 `state`는 떠날 때의 편집 상태(이력 포함)다.
+ * `revision`은 이 상태가 대응하는 커밋 리비전, `base`는 오버레이 합성에 쓴 참조 화면(바뀌면 재합성).
+ */
+type Slot = {
+  meta: FrameMeta;
+  state: EditorState;
+  revision: number;
+  base?: { board: Board; nodes: Leaf[] };
+};
+export type Switching = { phase: 'saving' | 'loading'; target: FrameKey };
+
+const keyOf = (k: FrameKey) => k.variantId + '/' + k.stateId;
+const same = (a: FrameKey, b: FrameKey) =>
+  a.variantId === b.variantId && a.stateId === b.stateId;
 
 function message(err: unknown) {
   if (err instanceof StorageError) return err.message;
@@ -31,23 +64,35 @@ function recall() {
     return null;
   }
 }
+function fresh(board: Board): EditorState {
+  return { board, nodes: board.original, past: [], future: [], names: new Map() };
+}
 
 export class ProjectSession {
   projects: Project[] = [];
   active: Project | null = null;
   /** 지금 프로젝트의 파츠(최근 것부터). 프로젝트를 열 때 작업 공간과 함께 바꾼다. */
   parts: Part[] = [];
+  /** 지금 문서 메타(F4-2). 문서가 없는 프로젝트면 null */
+  doc: Workspace | null = null;
   status: SaveStatus = 'off';
-  /** 프로젝트 작업(부팅·전환·생성·이름 바꾸기·삭제)이 도는 중 */
+  /** 프로젝트 작업(부팅·전환·생성·이름 바꾸기·삭제·문서 교체)이 도는 중 */
   busy = false;
+  /** 프레임 전환 중(저장 → 불러오기). 그동안 후보·상태·편집을 잠근다. */
+  switching: Switching | null = null;
   /** 끝난 저장 수(성공·실패 모두). E2E가 늦은 저장을 기다리는 데 쓴다. */
   savesSettled = 0;
+  /** 자동 저장 디바운스(ms). E2E만 바꾼다. */
+  delay = DELAY;
   private store?: Store;
   private gen = 0;
-  private queue: Promise<void> = Promise.resolve();
+  private queue: Promise<unknown> = Promise.resolve();
+  private chain: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
   private saved: { board?: Board; nodes: Leaf[] } = { nodes: [] };
-  private saveSeq = 0;
+  private token = 0;
+  private frame: Slot | null = null;
+  private slots = new Map<string, Slot>();
   private disposed = false;
 
   constructor(
@@ -60,23 +105,40 @@ export class ProjectSession {
 
   /** 줄에 선 프로젝트 작업이 모두 끝날 때까지 기다린다(가져오기 시작 전에 쓴다). */
   idle() {
-    return this.queue;
+    return this.queue.then(() => undefined);
   }
   get unsaved() {
     if (this.status === 'off') return this.editor.dirty;
     return this.status !== 'saved';
   }
+  /** 편집기에 열린 프레임(문서가 없으면 null). 불러오기에 실패했으면 문서의 활성 키 */
+  get frameKey(): FrameKey | null {
+    if (this.frame) return { variantId: this.frame.meta.variantId, stateId: this.frame.meta.stateId };
+    return this.doc?.activeFrame ?? null;
+  }
+  /** 테스트·진단용 요약 */
+  frameState() {
+    return {
+      kind: this.doc?.kind ?? null,
+      documentId: this.doc?.documentId ?? null,
+      active: this.frameKey,
+      revision: this.frame?.revision ?? null,
+      switching: this.switching,
+      status: this.status,
+    };
+  }
 
-  private run(op: (gen: number) => Promise<void>) {
+  private run<T>(op: (gen: number) => Promise<T>): Promise<T | undefined> {
     const gen = ++this.gen;
     this.busy = true;
     this.notify();
     const next = this.queue.then(async () => {
-      if (gen !== this.gen || this.disposed) return; // 더 새 작업에 밀렸다.
+      if (gen !== this.gen || this.disposed) return undefined; // 더 새 작업에 밀렸다.
       try {
-        await op(gen);
+        return await op(gen);
       } catch (err) {
         if (gen === this.gen && !this.disposed) this.onError(message(err));
+        return undefined;
       } finally {
         if (gen === this.gen && !this.disposed) {
           this.busy = false;
@@ -91,7 +153,7 @@ export class ProjectSession {
   boot() {
     return this.run(async (gen) => {
       try {
-        this.store = await Store.open();
+        this.store = await Store.open(undefined, (text) => this.onError(text));
       } catch (err) {
         this.status = 'off';
         this.onError(message(err) + ' 자동 저장 없이 편집해요.');
@@ -178,9 +240,9 @@ export class ProjectSession {
         target = this.active;
       if (!target || this.projects.length < 2) return;
       this.interrupt();
-      // 지우는 프로젝트에 늦은 자동 저장이 쓰이지 않게 저장을 멈춘다.
+      // 지우는 프로젝트에 늦은 자동 저장이 쓰이지 않게 저장을 멈춘다(쓰기 트랜잭션도 프로젝트 존재를 확인한다).
       clearTimeout(this.timer);
-      this.saveSeq++;
+      this.token++;
       this.active = null;
       try {
         await store.deleteProject(target.id);
@@ -201,105 +263,372 @@ export class ProjectSession {
     return this.store;
   }
 
+  /**
+   * 프레임 하나를 편집 상태로 만든다. 세션 메모리의 상태가 저장된 리비전과 같으면 그것(이력 포함)을 쓰고,
+   * 아니면 저장본을 복원한다. 오버레이는 참조 화면을 먼저 풀어 그 위에 합성한다(참조가 바뀌었으면 재합성).
+   */
+  private async resolve(
+    doc: Workspace,
+    key: FrameKey,
+    slots = this.slots
+  ): Promise<Slot> {
+    const memo = slots.get(keyOf(key));
+    const record = this.store
+      ? await this.store.getFrame(doc.projectId, doc.documentId, key)
+      : null;
+    if (this.store && !record) throw new StorageError('프레임을 찾을 수 없어요.');
+    const meta: FrameMeta = record
+      ? {
+          projectId: record.projectId,
+          documentId: record.documentId,
+          variantId: record.variantId,
+          stateId: record.stateId,
+          label: record.label,
+          kind: record.kind,
+          baseStateId: record.baseStateId,
+          actions: record.actions,
+        }
+      : memo!.meta;
+    if (!record && !memo) throw new StorageError('프레임을 찾을 수 없어요.');
+    let base: Slot['base'];
+    if (meta.kind === 'overlay' && meta.baseStateId) {
+      const parent = await this.resolve(
+        doc,
+        { variantId: meta.variantId, stateId: meta.baseStateId },
+        slots
+      );
+      if (!parent.state.board) throw new StorageError('참조 화면이 비어 있어요.');
+      base = { board: parent.state.board, nodes: parent.state.nodes };
+    }
+    if (memo?.state.board && (!record || memo.revision === record.revision)) {
+      if (
+        base &&
+        (memo.base?.board !== base.board || memo.base?.nodes !== base.nodes)
+      ) {
+        // 참조 화면이 바뀌었다: 합성 배경만 새로 만든다. 이 캐시는 실행 취소·저장 상태를 만들지 않는다(§2.5).
+        const board = await recompose(memo.state.board, base.board, base.nodes);
+        const next: Slot = { ...memo, state: { ...memo.state, board }, base };
+        slots.set(keyOf(key), next);
+        return next;
+      }
+      return memo;
+    }
+    const r = record!;
+    const restored = r.board ? await restore(r.board, r.nodes, undefined, base) : null;
+    return {
+      meta,
+      revision: r.revision,
+      state: {
+        board: restored?.board,
+        nodes: restored?.nodes ?? [],
+        past: [],
+        future: [],
+        names: new Map(r.groups.map((g) => [g.id, g.name])),
+      },
+      base,
+    };
+  }
+
+  /** 편집기에 프레임을 연다. 저장 기준선·상태를 함께 바꾼다. */
+  private show(slot: Slot | null) {
+    this.token++;
+    this.frame = slot;
+    if (slot) this.slots.set(keyOf(slot.meta), slot);
+    if (slot?.state.board) this.editor.resume(slot.state);
+    else this.editor.clear();
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.saved = { board: this.editor.board, nodes: this.editor.nodes };
+    this.status = this.store ? 'saved' : 'off';
+  }
+
   /** 프로젝트의 마지막 작업 공간을 편집기에 연다. 세대가 바뀌었으면 아무것도 바꾸지 않는다. */
   private async open(project: Project, gen: number) {
     const store = this.need();
-    const [workspace, parts] = await Promise.all([
+    const [doc, parts] = await Promise.all([
       store.getWorkspace(project.id),
       store.listParts(project.id),
     ]);
-    let restored: Awaited<ReturnType<typeof restore>> | null = null,
+    let slot: Slot | null = null,
       failure: unknown = null;
-    if (workspace?.board) {
+    const slots = new Map<string, Slot>();
+    if (doc) {
       try {
-        restored = await restore(workspace.board, workspace.nodes);
+        slot = await this.resolve(doc, doc.activeFrame, slots);
       } catch (err) {
         failure = err;
       }
     }
     if (gen !== this.gen || this.disposed) return;
-    this.saveSeq++; // 이전 프로젝트의 늦은 저장 완료가 상태 표찰을 바꾸지 않게 한다.
     this.active = project;
     this.parts = parts;
+    this.doc = doc;
+    this.slots = slots;
     remember(project.id);
-    if (restored) this.editor.load(restored.board, restored.nodes, workspace?.groups);
-    else this.editor.clear();
-    clearTimeout(this.timer);
-    this.saved = { board: this.editor.board, nodes: this.editor.nodes };
-    this.status = 'saved';
+    this.show(slot);
     if (failure)
-      // 깨진 저장본을 빈 캔버스로 덮어쓰지 않도록 편집 전까지는 저장하지 않는다.
-      this.onError('저장된 작업을 불러오지 못했어요: ' + message(failure));
+      // 깨진 저장본을 빈 캔버스로 덮어쓰지 않도록 프레임을 열지 않는다(저장 대상 없음, §2.6).
+      this.onError(RESTORE_FAILED + ': ' + message(failure));
     this.notify();
   }
 
   /** 편집기 내용이 바뀌었다는 신호. 디바운스 뒤 저장한다. */
   changed() {
-    if (!this.active || !this.store) return;
+    if (!this.active || !this.store || !this.frame) return;
+    // 충돌은 새로고침 전까지 유지한다: 재시도로 상대 탭의 저장을 덮어쓰지 않는다(R7).
+    if (this.status === 'conflict') return;
     clearTimeout(this.timer);
     if (this.editor.board === this.saved.board && this.editor.nodes === this.saved.nodes) {
       this.timer = undefined;
       if (this.status === 'pending') this.status = 'saved';
     } else {
       this.status = 'pending';
-      this.timer = setTimeout(() => void this.flush(), DELAY);
+      this.timer = setTimeout(() => void this.flush(), this.delay);
     }
     this.notify();
   }
 
-  /** 대기 중인 변경을 바로 쓴다. 직렬화는 동기라 호출 순서대로 트랜잭션이 만들어진다. 저장 실패 시 `false`. */
+  /**
+   * 대기 중인 변경을 바로 쓴다. 앞서 시작된 쓰기가 끝난 뒤 그때의 최신 편집분을 쓴다(같은 프레임의 쓰기 직렬화).
+   * 저장 실패·충돌이면 `false`.
+   */
   flush(): Promise<boolean> {
     clearTimeout(this.timer);
     this.timer = undefined;
+    const job = this.chain.then(() => this.write());
+    this.chain = job.catch(() => false);
+    return job;
+  }
+
+  /** `다시 시도`: 최신 스냅샷부터 다시 쓴다. 충돌 상태에서는 쓰지 않는다. 성공해도 다른 프레임으로 옮기지 않는다. */
+  retry() {
+    if (this.status === 'conflict') return Promise.resolve(false);
+    return this.flush();
+  }
+
+  private async write(): Promise<boolean> {
     const project = this.active,
-      store = this.store;
-    if (!project || !store) return Promise.resolve(true);
+      store = this.store,
+      slot = this.frame;
+    if (!project || !store || !slot) return true;
     const { board, nodes } = this.editor;
-    if (board === this.saved.board && nodes === this.saved.nodes)
-      return Promise.resolve(true);
-    let workspace: Workspace;
+    if (board === this.saved.board && nodes === this.saved.nodes) return true;
+    if (this.status === 'conflict') return false;
+    let record: FrameRecord;
     try {
-      workspace = {
-        projectId: project.id,
+      record = {
+        ...slot.meta,
         board: board ? serializeBoard(board) : null,
         nodes: board ? nodes.map(serializeLeaf) : [],
         groups: board ? this.editor.groupList() : [],
+        revision: slot.revision,
         updatedAt: Date.now(),
       };
     } catch (err) {
       this.status = 'error';
       this.onError(message(err));
       this.notify();
-      return Promise.resolve(false);
+      return false;
     }
-    const seq = ++this.saveSeq;
+    const token = this.token;
     this.status = 'saving';
     this.notify();
-    return store
-      .putWorkspace(workspace)
-      .then(
-        () => {
-          if (seq !== this.saveSeq) return true;
-          this.saved = { board, nodes };
-          const p = this.projects.find((x) => x.id === project.id);
-          if (p) p.updatedAt = workspace.updatedAt;
-          this.status =
-            this.editor.board === board && this.editor.nodes === nodes
-              ? 'saved'
-              : 'pending';
-          return true;
-        },
-        (err) => {
-          if (seq !== this.saveSeq) return false;
-          this.status = 'error';
-          this.onError(message(err));
+    try {
+      const revision = await store.putFrame(record, slot.revision);
+      if (token !== this.token) return true;
+      slot.revision = revision;
+      this.saved = { board, nodes };
+      const p = this.projects.find((x) => x.id === project.id);
+      if (p) p.updatedAt = record.updatedAt;
+      this.status =
+        this.editor.board === board && this.editor.nodes === nodes ? 'saved' : 'pending';
+      return true;
+    } catch (err) {
+      if (token !== this.token) return false;
+      if (err instanceof StorageError && err.conflict) {
+        this.status = 'conflict';
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        this.onError(CONFLICT_MESSAGE);
+      } else {
+        this.status = 'error';
+        this.onError(message(err));
+      }
+      return false;
+    } finally {
+      this.savesSettled++;
+      if (!this.disposed) this.notify();
+    }
+  }
+
+  /**
+   * 후보·상태를 바꾼다(F4-2 §2.2·§2.3). 잠금 → 지금 프레임 flush → 타깃(필요하면 base) 복원 → 함께 반영.
+   * 저장·복원에 실패하면 지금 프레임·이력·수정분을 그대로 두고 `false`. 같은 항목 재선택은 무동작(`true`).
+   */
+  switchFrame(variantId: FrameKey['variantId'], stateId: string): Promise<boolean> {
+    const doc = this.doc,
+      current = this.frameKey,
+      target: FrameKey = { variantId, stateId };
+    if (!doc || doc.kind !== 'spec' || this.switching || this.busy) return Promise.resolve(false);
+    if (!doc.variants.some((v) => v.id === variantId && v.stateIds.includes(stateId)))
+      return Promise.resolve(false);
+    if (this.frame && current && same(current, target)) return Promise.resolve(true);
+    const token = this.token;
+    this.switching = { phase: 'saving', target };
+    this.editor.setLocked(true);
+    this.notify();
+    const job = this.queue.then(async () => {
+      try {
+        // 이전 문서·다른 프로젝트에 묶인 요청이면 지금 상태를 유지한다.
+        if (this.disposed || this.doc !== doc || token !== this.token) return false;
+        if (!(await this.flush())) return false;
+        if (this.doc !== doc || token !== this.token) return false;
+        this.switching = { phase: 'loading', target };
+        this.notify();
+        if (this.frame)
+          this.slots.set(keyOf(this.frame.meta), {
+            ...this.frame,
+            state: this.editor.snapshot(),
+          });
+        let slot: Slot;
+        try {
+          slot = await this.resolve(doc, target);
+        } catch (err) {
+          if (this.doc === doc && token === this.token && !this.disposed)
+            this.onError(RESTORE_FAILED + ': ' + message(err));
           return false;
         }
-      )
-      .finally(() => {
-        this.savesSettled++;
+        if (this.disposed || this.doc !== doc || token !== this.token) return false;
+        this.editor.setLocked(false);
+        this.show(slot);
+        this.doc = { ...doc, activeFrame: target };
+        // 활성 키만 기록한다: 리비전·이력·프로젝트 updatedAt 불변(R10). 탭 사이에서는 마지막 쓰기가 이긴다.
+        void this.store
+          ?.putActiveFrame(doc.projectId, doc.documentId, target)
+          .catch(() => undefined);
+        return true;
+      } finally {
+        this.switching = null;
+        this.editor.setLocked(false);
         if (!this.disposed) this.notify();
+      }
+    });
+    this.queue = job.catch(() => undefined);
+    return job;
+  }
+
+  /**
+   * 문서를 통째로 바꾼다(가져오기, F4-2 §1.3·§1.4). 대기 중인 자동 저장은 보류하고 시작된 쓰기는 끝까지 기다린다.
+   * 커밋되면 보류분·옛 이력을 버리고 새 문서를 연다. 실패·취소면 보류분을 다시 예약하고 `false`.
+   */
+  replaceDocument(document: ImportedDocument, signal: AbortSignal): Promise<boolean> {
+    return this.run(() => this.replace(document, signal)).then((ok) => ok ?? false);
+  }
+
+  private async replace(document: ImportedDocument, signal: AbortSignal) {
+    const project = this.active,
+      store = this.store;
+    if (store && !project) return false;
+    const projectId = project?.id ?? '';
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.editor.setLocked(true);
+    let committed = false;
+    try {
+      await this.chain;
+      signal.throwIfAborted();
+      const documentId = crypto.randomUUID(),
+        now = Date.now();
+      const items =
+        document.kind === 'single'
+          ? [
+              {
+                variantId: 'single' as const,
+                stateId: 'default',
+                label: '',
+                kind: 'screen' as const,
+                baseStateId: null,
+                actions: [],
+                board: document.board,
+              },
+            ]
+          : document.variants.flatMap((v) =>
+              v.frames.map((f) => ({ ...f, variantId: v.id, board: f.board }))
+            );
+      const slots = new Map<string, Slot>();
+      const frames: FrameRecord[] = items.map((f) => {
+        const meta: FrameMeta = {
+          projectId,
+          documentId,
+          variantId: f.variantId,
+          stateId: f.stateId,
+          label: f.label,
+          kind: f.kind,
+          baseStateId: f.baseStateId,
+          actions: f.actions,
+        };
+        slots.set(keyOf(meta), { meta, state: fresh(f.board), revision: 0 });
+        return {
+          ...meta,
+          board: serializeBoard(f.board),
+          nodes: f.board.original.map(serializeLeaf),
+          groups: [],
+          revision: 0,
+          updatedAt: now,
+        };
       });
+      // 오버레이의 합성 기준(가져온 base 원본) — 이후 base가 수정되면 재진입 때 다시 합성한다.
+      for (const slot of slots.values())
+        if (slot.meta.kind === 'overlay' && slot.meta.baseStateId) {
+          const base = slots.get(slot.meta.variantId + '/' + slot.meta.baseStateId)!;
+          slot.base = { board: base.state.board!, nodes: base.state.nodes };
+        }
+      const pick =
+        document.kind === 'single'
+          ? null
+          : (document.variants.find((v) => v.recommended) ?? document.variants[0]);
+      const activeFrame: FrameKey = pick
+        ? { variantId: pick.id, stateId: 'default' }
+        : { variantId: 'single', stateId: 'default' };
+      const meta: Workspace = {
+        projectId,
+        documentId,
+        kind: document.kind,
+        specVersion: document.kind === 'spec' ? 1 : null,
+        variants:
+          document.kind === 'spec'
+            ? document.variants.map((v) => ({
+                id: v.id,
+                label: v.label,
+                recommended: v.recommended,
+                stateIds: v.frames.map((f) => f.stateId),
+                stateLabels: v.frames.map((f) => f.label),
+              }))
+            : [],
+        activeFrame,
+        updatedAt: now,
+      };
+      if (store) await store.replaceDocument(meta, frames, this.doc?.documentId ?? null, signal);
+      committed = true;
+      if (this.disposed || (project && this.active?.id !== project.id)) return true;
+      if (project) {
+        const p = this.projects.find((x) => x.id === project.id);
+        if (p) p.updatedAt = now;
+      }
+      this.doc = meta;
+      this.slots = slots;
+      this.editor.setLocked(false);
+      this.show(slots.get(keyOf(activeFrame))!);
+      return true;
+    } catch (err) {
+      if (!signal.aborted) this.onError(message(err));
+      return false;
+    } finally {
+      this.editor.setLocked(false);
+      // 실패·취소: 보류했던 수정분을 다시 예약한다(R8).
+      if (!committed) this.changed();
+      if (!this.disposed) this.notify();
+    }
   }
 
   dispose() {

@@ -3,7 +3,7 @@ import { Editor } from './canvas/editor';
 import { download, sceneFor } from './export/download';
 import { Inspector } from './Inspector';
 import { ProjectSession, type SaveStatus } from './store/session';
-import { StorageError, type Part } from './store/db';
+import { StorageError, saveGate, type FrameKey, type Part } from './store/db';
 import { EMPTY_PART, makePart, partName, place } from './store/parts';
 import { restoreLeaves } from './store/serialize';
 import { PartsPanel, PART_MIME } from './PartsPanel';
@@ -17,7 +17,16 @@ const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   pending: '저장 중…',
   saving: '저장 중…',
   error: '저장 실패',
+  conflict: '저장 충돌',
 };
+/** 후보 탭 방향키(WAI-ARIA APG 탭, S-08): 좌우는 순환, Home·End는 처음·끝 */
+function nextTab(key: string, index: number, count: number) {
+  if (key === 'ArrowRight') return (index + 1) % count;
+  if (key === 'ArrowLeft') return (index - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return -1;
+}
 const NAME_MAX = 40;
 function askName(question: string, initial: string) {
   const name = prompt(question, initial)?.trim().slice(0, NAME_MAX);
@@ -62,7 +71,7 @@ export function App() {
     dropGen = useRef(0),
     dropsSettled = useRef(0),
     settled = useRef(0);
-  // F4-1 표준 문서 가져오기는 F4-2 전까지 테스트 모드 훅으로만 부른다(사용자 파일 선택은 한 장 경로 유지, R2).
+  // F4-1 테스트 모드 훅 `importDocument`의 결과(변환만, 저장소에 쓰지 않음). 사용자 파일 선택·드롭은 F4-2부터 `open()`이 문서를 교체한다.
   const docJob = useRef<AbortController | null>(null),
     docLatest = useRef<ImportedDocument | null>(null),
     docsSettled = useRef(0);
@@ -113,6 +122,7 @@ export function App() {
     document.addEventListener('visibilitychange', hide);
     const glassHeld: (() => void)[] = [];
     const docHeld: ((fail: boolean) => void)[] = [];
+    const saveHeld: ((fail: boolean) => void)[] = [];
     if (import.meta.env.MODE === 'test')
       Object.assign(window, {
         __DYH_TEST__: {
@@ -199,6 +209,36 @@ export function App() {
             return all.length;
           },
           heldDocument: () => docHeld.length,
+          // F4-2: 문서·활성 프레임·리비전·전환 단계 요약, 프레임 저장 시작을 붙잡았다 풀기(fail이면 그 저장 실패)
+          frameState: () => s.frameState(),
+          // 편집기 배경(오버레이면 합성 결과)의 아트보드 좌표 픽셀
+          boardPixel: (x: number, y: number) => {
+            const b = e.board;
+            if (!b) return null;
+            const k = b.background.width / b.artboard.width;
+            return Array.from(
+              b.background.getContext('2d')!.getImageData(Math.floor(x * k), Math.floor(y * k), 1, 1).data
+            );
+          },
+          saveDelay: (ms: number) => {
+            s.delay = ms;
+          },
+          holdSave: (count = 1) => {
+            let left = count;
+            saveGate.wait = () => {
+              if (--left <= 0) saveGate.wait = null;
+              return new Promise<void>((resolve, reject) =>
+                saveHeld.push((fail) => (fail ? reject(Error('지연 실패')) : resolve()))
+              );
+            };
+          },
+          releaseSave: (fail = false) => {
+            saveGate.wait = null;
+            const all = saveHeld.splice(0);
+            for (const r of all) r(fail);
+            return all.length;
+          },
+          heldSave: () => saveHeld.length,
           getParts: () =>
             s.parts.map((p) => ({
               id: p.id,
@@ -226,6 +266,22 @@ export function App() {
   const e = editor.current,
     s = session.current,
     board = e?.board;
+  // F4-2 시안 전환 줄: 표준 문서일 때만. 전환 중에는 후보·상태·편집과 충돌하는 동작(가져오기·내보내기·프로젝트)을 잠근다.
+  const doc = s?.doc?.kind === 'spec' ? s.doc : null,
+    frame = doc ? s!.frameKey : null,
+    switching = s?.switching ?? null;
+  async function goFrame(variantId: FrameKey['variantId'], stateId: string, focus = false) {
+    if (!s || busy) return;
+    const ok = await s.switchFrame(variantId, stateId);
+    // 키보드로 고른 경우 반영이 끝난 뒤에만 새 탭으로 포커스를 옮긴다(실패면 지금 탭에 남는다).
+    if (ok && focus)
+      document.getElementById('candidate-tab-' + s.frameKey?.variantId)?.focus();
+  }
+  /** 후보 탭 선택. 명세 §2.2: 현재 후보 재선택은 무동작(비기본 상태 A/modal에서도 default로 가지 않는다). */
+  function pickCandidate(variantId: FrameKey['variantId'], focus = false) {
+    if (s?.frameKey?.variantId === variantId) return;
+    void goFrame(variantId, 'default', focus);
+  }
   async function open(input?: File) {
     if (!input || !e || !s) return;
     // 부팅 복구·프로젝트 전환이 끝난 뒤에 가져온다(복구 결과가 가져온 내용을 덮지 않게).
@@ -238,10 +294,13 @@ export function App() {
     setError('');
     setWarnings(false);
     try {
-      const { importFile } = await import('./import/read');
+      // F4-2: 일반 HTML은 한 장, 표준 HTML(dyh-spec v1)은 모든 프레임을 준비한 뒤 문서를 통째로 바꾼다.
+      const { importDocument } = await import('./import/read');
       request.signal.throwIfAborted();
-      const data = await importFile(input, width, request.signal);
-      if (!request.signal.aborted) e.load(data);
+      const doc = await importDocument(input, width, request.signal);
+      request.signal.throwIfAborted();
+      // 교체 실패(저장소 오류·충돌)는 세션이 알린다. 실패하면 기존 프레임 전체가 그대로 남는다.
+      await s.replaceDocument(doc, request.signal);
     } catch (err) {
       if (!request.signal.aborted)
         setError(
@@ -313,17 +372,20 @@ export function App() {
    */
   async function dropPart(id: string, clientX: number, clientY: number) {
     const gen = dropGen.current;
-    const target = e?.board;
+    const target = e?.board,
+      epoch = e?.epoch;
     try {
       const part = s?.parts.find((p) => p.id === id);
-      if (!e || !part || s?.busy || busy) return;
+      if (!e || !part || s?.busy || s?.switching || busy) return;
       if (!target) {
         setError('파츠를 놓으려면 먼저 HTML 파일을 가져와 주세요.');
         return;
       }
       const at = e.scenePoint(clientX, clientY);
       const leaves = await restoreLeaves(part.nodes);
-      if (e.board !== target || dropGen.current !== gen || s?.busy) return;
+      // 같은 보드로 돌아온 경우(A→B→A)도 세대(epoch)로 구별해 늦은 결과를 버린다.
+      if (e.board !== target || e.epoch !== epoch || e.locked || dropGen.current !== gen || s?.busy)
+        return;
       e.insert(place(leaves, part.width, part.height, at));
     } catch (err) {
       if (e && e.board === target && dropGen.current === gen && !s?.busy)
@@ -409,7 +471,7 @@ export function App() {
     <main>
       <div className="mobile">데스크톱(폭 1150px 이상)에서 열어 주세요</div>
       <div
-        className="desktop"
+        className={doc ? 'desktop has-frames' : 'desktop'}
         onDragOver={(ev) => {
           ev.preventDefault();
           // 파츠는 캔버스 위에서만 놓을 수 있다(파일은 화면 어디에 놓아도 가져온다).
@@ -443,7 +505,7 @@ export function App() {
               <select
                 aria-label="프로젝트"
                 value={s.active?.id ?? ''}
-                disabled={s.busy}
+                disabled={s.busy || !!switching}
                 onChange={(ev) => void s.switchTo(ev.target.value)}
               >
                 {s.projects.map((p) => (
@@ -455,14 +517,14 @@ export function App() {
               <button
                 aria-label="새 프로젝트"
                 title="새 프로젝트"
-                disabled={s.busy}
+                disabled={s.busy || !!switching}
                 onClick={newProject}
               >
                 +
               </button>
               <button
                 title="프로젝트 이름 바꾸기"
-                disabled={s.busy || !s.active}
+                disabled={s.busy || !!switching || !s.active}
                 onClick={renameProject}
               >
                 이름
@@ -473,7 +535,7 @@ export function App() {
                     ? '마지막 프로젝트는 삭제할 수 없어요'
                     : '프로젝트 삭제'
                 }
-                disabled={s.busy || !s.active || s.projects.length < 2}
+                disabled={s.busy || !!switching || !s.active || s.projects.length < 2}
                 onClick={() => void deleteProject()}
               >
                 삭제
@@ -511,7 +573,9 @@ export function App() {
               ev.target.value = '';
             }}
           />
-          <button onClick={() => file.current?.click()}>가져오기</button>
+          <button disabled={!!switching} onClick={() => file.current?.click()}>
+            가져오기
+          </button>
           <span className="spacer" />
           {!!board?.warnings.length && (
             <button
@@ -529,12 +593,107 @@ export function App() {
           <output>{Math.round((e?.canvas.getZoom() || 1) * 100)}%</output>
           <button
             className="primary"
-            disabled={!board || busy || saving}
+            disabled={!board || busy || saving || !!switching}
             onClick={save}
           >
             내보내기
           </button>
         </header>
+        {doc && frame && s && (
+          <div className="frames" data-canvas-keys="off">
+            <div
+              className="candidates"
+              role="tablist"
+              aria-label="후보"
+              data-align-group="frames:center-y@1150"
+            >
+              {doc.variants.map((v, i) => {
+                const selected = v.id === frame.variantId,
+                  name = v.id + ' · ' + v.label;
+                return (
+                  <button
+                    key={v.id}
+                    role="tab"
+                    id={'candidate-tab-' + v.id}
+                    aria-selected={selected}
+                    aria-controls={'candidate-panel-' + v.id}
+                    aria-disabled={!!switching || busy || undefined}
+                    aria-label={v.recommended ? name + ' (추천)' : name}
+                    title={name}
+                    tabIndex={selected ? 0 : -1}
+                    data-layout-ignore="G3: 긴 후보 라벨은 탭 폭 제한 후 말줄임(전체 이름은 aria-label·title)"
+                    onClick={() => pickCandidate(v.id)}
+                    onKeyDown={(ev) => {
+                      const to = nextTab(ev.key, i, doc.variants.length);
+                      if (to < 0) return;
+                      // 캔버스 단축키(방향키 이동)로 새지 않게 막는다. 방향키 선택도 같은 flush를 거친다.
+                      ev.preventDefault();
+                      pickCandidate(doc.variants[to].id, true);
+                    }}
+                  >
+                    <span className="candidate-name">{name}</span>
+                    {v.recommended && (
+                      <span className="badge" aria-hidden="true">
+                        추천
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <label className="frame-state" data-align-group="frames:center-y@1150">
+              <span>상태</span>
+              <select
+                value={frame.stateId}
+                aria-disabled={!!switching || busy || undefined}
+                onChange={(ev) => {
+                  if (!switching) void goFrame(frame.variantId, ev.target.value);
+                }}
+              >
+                {(() => {
+                  const v = doc.variants.find((x) => x.id === frame.variantId);
+                  return v?.stateIds.map((id, k) => (
+                    <option key={id} value={id}>
+                      {v.stateLabels[k] || id}
+                    </option>
+                  ));
+                })()}
+              </select>
+            </label>
+            <span className="frame-status" role="status">
+              {switching
+                ? switching.phase === 'saving'
+                  ? '저장 중…'
+                  : '불러오는 중…'
+                : ''}
+            </span>
+            {s.status === 'error' && !switching && (
+              <span className="frame-error">
+                저장하지 못했어요
+                <button onClick={() => void s.retry()}>다시 시도</button>
+              </span>
+            )}
+            {s.status === 'conflict' && (
+              <span className="frame-error">다른 탭에서 먼저 저장했어요</span>
+            )}
+            <span className="spacer" />
+            <div
+              className="views"
+              role="group"
+              aria-label="보기 도구"
+              data-align-group="frames:center-y@1150"
+            >
+              {/* TODO(stub): 미리보기·비교는 F4-3에서 활성화한다(F4-2 명세 §3). */}
+              <button aria-pressed="true">편집</button>
+              <button disabled title="F4-3에서 제공">
+                미리보기
+              </button>
+              <button disabled title="F4-3에서 제공">
+                비교
+              </button>
+            </div>
+          </div>
+        )}
         {warnings && !!board?.warnings.length && (
           <div className="notice">
             <ul>
@@ -550,7 +709,16 @@ export function App() {
             {error} <button onClick={() => setError('')}>닫기</button>
           </div>
         )}
-        <div className="workspace">
+        <div
+          className="workspace"
+          {...(doc && frame
+            ? {
+                role: 'tabpanel',
+                id: 'candidate-panel-' + frame.variantId,
+                'aria-labelledby': 'candidate-tab-' + frame.variantId,
+              }
+            : {})}
+        >
           {layers && (
             <aside
               className="layers"
@@ -632,7 +800,7 @@ export function App() {
                 <PartsPanel
                   key={s?.active?.id ?? ''}
                   parts={s?.parts ?? []}
-                  ready={!!s && s.status !== 'off' && !s.busy && !!s.active}
+                  ready={!!s && s.status !== 'off' && !s.busy && !switching && !!s.active}
                   off={!!s && s.status === 'off' && !s.busy}
                   registering={registering}
                   hasSelection={!!e?.ids.length}
@@ -780,6 +948,20 @@ export function App() {
             <Inspector editor={e} />
           </aside>
         </div>
+        {/* 선택되지 않은 후보 탭이 가리키는 빈 패널(탭 패턴의 aria-controls 대상, 시안과 같은 구조) */}
+        {doc &&
+          frame &&
+          doc.variants
+            .filter((v) => v.id !== frame.variantId)
+            .map((v) => (
+              <div
+                key={v.id}
+                role="tabpanel"
+                id={'candidate-panel-' + v.id}
+                aria-labelledby={'candidate-tab-' + v.id}
+                hidden
+              />
+            ))}
       </div>
     </main>
   );

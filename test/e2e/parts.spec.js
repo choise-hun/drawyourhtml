@@ -193,7 +193,7 @@ test('탭 화살표 전환 무간섭(DEF-011)·긴 이름 정렬 G3(DEF-012)·�
   const orphanCount = await page.evaluate(
     (pid) =>
       new Promise((resolve, reject) => {
-        const openReq = indexedDB.open('drawyourhtml_v1', 1);
+        const openReq = indexedDB.open('drawyourhtml_v1');
         openReq.onerror = () => reject(openReq.error);
         openReq.onsuccess = () => {
           const db = openReq.result;

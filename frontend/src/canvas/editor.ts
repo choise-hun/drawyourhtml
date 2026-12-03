@@ -19,6 +19,14 @@ import {
   ungroupNodes,
 } from './groups.mjs';
 import { plain, type Leaf, type Board, type GroupInfo } from '../model';
+/** 프레임별로 따로 두는 편집 상태(F4-2 §2 이력). 보드·리프·실행 취소/다시 실행·그룹 이름표. */
+export type EditorState = {
+  board?: Board;
+  nodes: Leaf[];
+  past: Leaf[][];
+  future: Leaf[][];
+  names: Map<string, string>;
+};
 /** 맞춤선이 붙는 거리. `AligningGuidelines`가 `margin / zoom`으로 바꿔 쓰므로 화면 px다(FR-SNP-01). */
 export const SNAP_MARGIN = 4;
 export class Editor {
@@ -26,6 +34,10 @@ export class Editor {
   board?: Board;
   nodes: Leaf[] = [];
   tool: 'select' | 'mask' | 'pan' = 'select';
+  /** 전환·문서 교체 중 편집 잠금(F4-2 §2.3). 잠긴 동안 리프 변경·실행 취소·단축키를 받지 않는다. */
+  locked = false;
+  /** 보드를 열거나 비울 때마다 1씩 는다. 늦게 끝난 비동기 작업(파츠 놓기)이 같은 보드 재진입(A→B→A)도 구별한다. */
+  epoch = 0;
   private past: Leaf[][] = [];
   private future: Leaf[][] = [];
   private space = false;
@@ -233,10 +245,10 @@ export class Editor {
       : undefined;
   }
   get canUndo() {
-    return this.past.length > 0;
+    return !this.locked && this.past.length > 0;
   }
   get canRedo() {
-    return this.future.length > 0;
+    return !this.locked && this.future.length > 0;
   }
   get dirty() {
     return !!this.board && this.nodes !== this.board.original;
@@ -265,16 +277,41 @@ export class Editor {
       if (n.groupId && !this.names.has(n.groupId))
         this.names.set(n.groupId, nextGroupName(this.names.values()));
   }
+  /** 지금 프레임의 편집 상태(전환으로 떠날 때 세션이 보관한다). 배열은 불변 값이라 그대로 넘긴다. */
+  snapshot(): EditorState {
+    return {
+      board: this.board,
+      nodes: this.nodes,
+      past: [...this.past],
+      future: [...this.future],
+      names: new Map(this.names),
+    };
+  }
+  /** 보관했던 프레임 편집 상태로 돌아간다(실행 취소 기록 포함). 보드가 없으면 비운다. */
+  resume(state: EditorState) {
+    if (!state.board) return this.clear();
+    this.open(state.board, state.nodes, state.names, state.past, state.future);
+  }
   /**
    * `nodes`를 주면 자동 저장에서 복구한 편집 상태로 연다(실행 취소 기록은 비운다).
    * `groups`는 함께 저장했던 그룹 이름표.
    */
   load(board: Board, nodes = board.original, groups: GroupInfo[] = []) {
+    this.open(board, nodes, new Map(groups.map((g) => [g.id, g.name])), [], []);
+  }
+  private open(
+    board: Board,
+    nodes: Leaf[],
+    names: Map<string, string>,
+    past: Leaf[][],
+    future: Leaf[][]
+  ) {
+    this.epoch++;
     this.board = board;
-    this.past = [];
-    this.future = [];
+    this.past = past;
+    this.future = future;
     this.nodes = nodes;
-    this.names = new Map(groups.map((g) => [g.id, g.name]));
+    this.names = new Map(names);
     this.nameGroups(nodes);
     this.backdrops.clear();
     this.glassWant.clear();
@@ -295,6 +332,7 @@ export class Editor {
   }
   /** 빈 편집기로 되돌린다(보드 없는 프로젝트로 전환할 때). */
   clear() {
+    this.epoch++;
     this.board = undefined;
     this.past = [];
     this.future = [];
@@ -441,7 +479,17 @@ export class Editor {
           : 'failed';
     return { state, want, applied: hit?.key ?? null };
   }
+  /**
+   * 잠금을 켜고 끈다. 잠긴 동안 캔버스 대상 찾기를 꺼 새 선택·끌기를 막는다. 지금 선택은 지우지 않는다
+   * (전환이 실패하면 선택 값까지 그대로 남아야 한다, F4-2 §2.4).
+   */
+  setLocked(locked: boolean) {
+    if (this.locked === locked) return;
+    this.locked = locked;
+    this.setTool(this.tool);
+  }
   private commit(next: Leaf[], ids = this.ids) {
+    if (this.locked) return;
     this.past.push(this.nodes);
     if (this.past.length > 50) this.past.shift();
     this.future = [];
@@ -562,6 +610,7 @@ export class Editor {
     );
   }
   undo(redo = false) {
+    if (this.locked) return;
     const from = redo ? this.future : this.past,
       to = redo ? this.past : this.future;
     if (from.length) {
@@ -576,7 +625,7 @@ export class Editor {
     this.start = undefined;
     this.end = undefined;
     this.tool = tool;
-    this.canvas.skipTargetFind = tool !== 'select' || this.space;
+    this.canvas.skipTargetFind = tool !== 'select' || this.space || this.locked;
     this.canvas.selection = !this.canvas.skipTargetFind;
     this.canvas.defaultCursor =
       tool === 'mask'
@@ -615,10 +664,11 @@ export class Editor {
     }
   }
   private key = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || window.innerWidth < 1150) return;
+    if (e.defaultPrevented || window.innerWidth < 1150 || this.locked) return;
+    // 입력 칸·시안 전환 줄(`data-canvas-keys="off"`)의 키는 캔버스 단축키로 보내지 않는다(F4-2 §3).
     if (
-      (e.target as HTMLElement)?.closest(
-        'input,textarea,select,[contenteditable=true]'
+      (e.target as HTMLElement)?.closest?.(
+        'input,textarea,select,[contenteditable=true],[data-canvas-keys=off]'
       ) ||
       (this.canvas.getActiveObject() as Textbox)?.isEditing
     )
