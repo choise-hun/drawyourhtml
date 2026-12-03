@@ -444,6 +444,29 @@ test('S2 후보·상태별 편집과 이력을 분리하고, 오버레이는 재
   expect((await scene(page)).nodes[0].bbox.y).toBeCloseTo(310, 0);
 });
 
+test('S2 현재 후보 재선택(클릭·Home)은 무동작이라 비기본 상태(A/modal)를 유지한다 (PR #13 P2)', async ({ page }) => {
+  await openSpec(page);
+  await stateSelect(page).selectOption('modal');
+  await idle(page);
+  expect((await frameState(page)).active).toEqual({ variantId: 'A', stateId: 'modal' });
+
+  await tab(page, 'A').click(); // 현재 후보 탭 클릭
+  await idle(page);
+  expect((await frameState(page)).active).toEqual({ variantId: 'A', stateId: 'modal' });
+  await expect(stateSelect(page)).toHaveValue('modal');
+
+  await tab(page, 'A').focus();
+  await page.keyboard.press('Home'); // A가 첫 후보 → 같은 후보
+  await idle(page);
+  expect((await frameState(page)).active).toEqual({ variantId: 'A', stateId: 'modal' });
+  await expect(stateSelect(page)).toHaveValue('modal');
+
+  // 다른 후보로 가면 여전히 그 후보의 default를 연다(기존 동작 유지).
+  await tab(page, 'B').click();
+  await idle(page);
+  expect((await frameState(page)).active).toEqual({ variantId: 'B', stateId: 'default' });
+});
+
 test('S3 전환 전 저장이 실패하면 지금 프레임·수정분을 유지하고, 다시 시도는 저장만 하고 자동으로 옮기지 않는다', async ({ page }) => {
   await openSpec(page);
   await setDelay(page, 60000);

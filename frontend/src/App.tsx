@@ -277,6 +277,11 @@ export function App() {
     if (ok && focus)
       document.getElementById('candidate-tab-' + s.frameKey?.variantId)?.focus();
   }
+  /** 후보 탭 선택. 명세 §2.2: 현재 후보 재선택은 무동작(비기본 상태 A/modal에서도 default로 가지 않는다). */
+  function pickCandidate(variantId: FrameKey['variantId'], focus = false) {
+    if (s?.frameKey?.variantId === variantId) return;
+    void goFrame(variantId, 'default', focus);
+  }
   async function open(input?: File) {
     if (!input || !e || !s) return;
     // 부팅 복구·프로젝트 전환이 끝난 뒤에 가져온다(복구 결과가 가져온 내용을 덮지 않게).
@@ -617,13 +622,13 @@ export function App() {
                     title={name}
                     tabIndex={selected ? 0 : -1}
                     data-layout-ignore="G3: 긴 후보 라벨은 탭 폭 제한 후 말줄임(전체 이름은 aria-label·title)"
-                    onClick={() => void goFrame(v.id, 'default')}
+                    onClick={() => pickCandidate(v.id)}
                     onKeyDown={(ev) => {
                       const to = nextTab(ev.key, i, doc.variants.length);
                       if (to < 0) return;
                       // 캔버스 단축키(방향키 이동)로 새지 않게 막는다. 방향키 선택도 같은 flush를 거친다.
                       ev.preventDefault();
-                      void goFrame(doc.variants[to].id, 'default', true);
+                      pickCandidate(doc.variants[to].id, true);
                     }}
                   >
                     <span className="candidate-name">{name}</span>
