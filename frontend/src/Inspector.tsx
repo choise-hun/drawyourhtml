@@ -1,7 +1,15 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from './canvas/editor';
-import type { Paint, TypeStyle } from './model';
+import type { Glass, Leaf, Paint, TypeStyle } from './model';
 import { ALIGN_MODES, canAlign, type AlignMode } from './canvas/align.mjs';
+import {
+  GLASS_KINDS,
+  GLASS_LIMITS,
+  GLASS_PRESETS,
+  glassFor,
+  presetOf,
+  withoutGlass,
+} from './canvas/glass.mjs';
 /** 정렬 줄 아이콘(시안 F3 정할 것 2 후보 A, 16px 상자·1.5px 선). */
 const ALIGN_ICONS: Record<AlignMode, { label: string; path: string }> = {
   left: { label: '왼쪽 정렬', path: 'M2.5 1.5v13M5 4.5h8M5 10.5h5' },
@@ -38,6 +46,130 @@ function AlignRow({ editor, count }: { editor: Editor; count: number }) {
         );
       })}
     </div>
+  );
+}
+/**
+ * 막대 하나. 끄는 동안은 화면 숫자만 바뀌고, 놓을 때(네이티브 `change`) 한 번 기록한다
+ * → 막대 조절 1회 = 실행 취소 1단계(시안 정할 것 4 유저 플로우). 키보드 화살표는 한 칸마다 기록.
+ */
+function GlassSlider({
+  label,
+  unit,
+  value,
+  max,
+  set,
+}: {
+  label: string;
+  unit: string;
+  value: number;
+  max: number;
+  set: (v: number) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const ref = useRef<HTMLInputElement>(null);
+  const latest = useRef(set);
+  latest.current = set;
+  useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    const el = ref.current!;
+    const commit = () => latest.current(el.valueAsNumber);
+    el.addEventListener('change', commit);
+    return () => el.removeEventListener('change', commit);
+  }, []);
+  return (
+    <label className="slider">
+      <span>
+        {label}
+        <span className="value" aria-hidden="true">
+          {draft}
+          {unit}
+        </span>
+      </span>
+      <input
+        ref={ref}
+        type="range"
+        aria-label={label}
+        aria-valuetext={`${draft}${unit}`}
+        min={0}
+        max={max}
+        step={1}
+        value={draft}
+        onChange={(e) => setDraft(e.target.valueAsNumber)}
+      />
+    </label>
+  );
+}
+/** 재질 구역(FR-GLS-01, 시안 정할 것 4 후보 A): `일반 | 글래스` + 프리셋 3 + 막대 3 */
+function Material({ editor, n }: { editor: Editor; n: Leaf }) {
+  const g = n.style.glass;
+  const paint = (style: Paint) => editor.update(n.id, { style });
+  const glass = (patch: Partial<Glass>) =>
+    g && paint({ ...n.style, glass: { ...g, ...patch } });
+  const preset = g && presetOf(g);
+  return (
+    <>
+      <h2>재질</h2>
+      <div className="seg" role="group" aria-label="재질">
+        <button
+          aria-pressed={!g}
+          onClick={() => g && paint(withoutGlass(n.style) as Paint)}
+        >
+          일반
+        </button>
+        <button
+          aria-pressed={!!g}
+          onClick={() => !g && paint({ ...n.style, glass: glassFor(n.style) })}
+        >
+          글래스
+        </button>
+      </div>
+      {g && (
+        <>
+          <div className="seg presets" role="group" aria-label="글래스 프리셋">
+            {GLASS_PRESETS.map((p) => (
+              <button
+                key={p.name}
+                aria-pressed={preset === p.name}
+                title={`흐림 ${p.blur}px · 채움 ${p.tint}% · 빛 ${p.light}%`}
+                onClick={() =>
+                  preset !== p.name &&
+                  paint({ ...n.style, glass: glassFor(n.style, p) })
+                }
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+          <GlassSlider
+            label="흐림"
+            unit="px"
+            value={g.blur}
+            max={GLASS_LIMITS.blur}
+            set={(v) => v !== g.blur && glass({ blur: v })}
+          />
+          <GlassSlider
+            label="채움"
+            unit="%"
+            value={Math.round(g.tintOpacity * 100)}
+            max={GLASS_LIMITS.tint}
+            set={(v) =>
+              v !== Math.round(g.tintOpacity * 100) &&
+              glass({ tintOpacity: v / 100 })
+            }
+          />
+          <GlassSlider
+            label="테두리 빛"
+            unit="%"
+            value={Math.round(g.highlight * 100)}
+            max={GLASS_LIMITS.light}
+            set={(v) =>
+              v !== Math.round(g.highlight * 100) &&
+              glass({ highlight: v / 100 })
+            }
+          />
+        </>
+      )}
+    </>
   );
 }
 export function Inspector({ editor }: { editor: Editor | null }) {
@@ -117,7 +249,12 @@ export function Inspector({ editor }: { editor: Editor | null }) {
       <h2>외형·채우기</h2>
       {numeric('곡률', n.style.radius, (v) => paint({ radius: v }), 0)}
       {numeric('투명도', n.style.opacity, (v) => paint({ opacity: v }), 0, 1)}
-      {picker('배경색', n.style.fill, (v) => paint({ fill: v }))}
+      {n.style.glass
+        ? picker('유리 색', n.style.glass.tint, (v) =>
+            paint({ glass: { ...n.style.glass!, tint: v } })
+          )
+        : picker('배경색', n.style.fill, (v) => paint({ fill: v }))}
+      {GLASS_KINDS.includes(n.kind) && <Material editor={editor} n={n} />}
       <h2>외곽선</h2>
       {picker('테두리 색', n.style.stroke, (v) => paint({ stroke: v }))}
       {numeric(

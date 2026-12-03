@@ -6,6 +6,17 @@ export type Paint = {
   radius: number;
   opacity: number;
   shadow: string | null;
+  /**
+   * 글래스 재질(F3-3, FR-GLS-01). 흐림 px · 유리 색 `#RRGGBB` · 채움 0–1 · 테두리 빛 0–1.
+   * 일반 재질이면 키 자체가 없다(`null`로 채우면 내보내기 변경 판정이 오판).
+   */
+  glass?: Glass;
+};
+export type Glass = {
+  blur: number;
+  tint: string;
+  tintOpacity: number;
+  highlight: number;
 };
 export type TypeStyle = {
   content: string;

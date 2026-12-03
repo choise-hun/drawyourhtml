@@ -140,3 +140,49 @@ for (const width of [1150, 1280]) {
     await page.screenshot({ path: info.outputPath('layer-group.png') });
   });
 }
+
+// F3-3: 속성 패널 재질 구역(일반 | 글래스 · 프리셋 3 · 막대 3) — 패널 안, 한 줄 세그먼트, 터치 대상 24px 이상
+for (const width of [1150, 1280]) {
+  test('재질 구역 배치 ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/');
+    await page.getByLabel('렌더 폭').selectOption('390');
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'glass.html',
+      mimeType: 'text/html',
+      buffer: Buffer.from(
+        '<style>body{margin:0;height:300px;background:#aec0d2}button{position:absolute;margin:0;left:20px;top:20px;width:160px;height:100px}</style><button>카드</button>'
+      ),
+    });
+    const panel = page.locator('.properties');
+    await expect(page.locator('.layer')).toHaveCount(1);
+    await page.locator('.layer').first().click();
+    const material = panel.getByRole('group', { name: '재질' });
+    await material.getByRole('button', { name: '글래스' }).click();
+    const presets = panel.getByRole('group', { name: '글래스 프리셋' });
+    await expect(presets.getByRole('button')).toHaveText(['밝게', '맑게', '뿌옇게']);
+    const sliders = panel.getByRole('slider');
+    await expect(sliders).toHaveCount(3);
+    await panel.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    const right = await panel.boundingBox();
+    for (const group of [material, presets]) {
+      const boxes = await group
+        .getByRole('button')
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
+      // 한 줄, 칸 24px 이상(S-22), 패널 안쪽
+      expect(new Set(boxes.map((b) => Math.round(b.top))).size).toBe(1);
+      for (const b of boxes) {
+        expect(b.height).toBeGreaterThanOrEqual(24);
+        expect(b.right).toBeLessThanOrEqual(right.x + right.width);
+      }
+    }
+    // 막대는 섹션 폭을 채운다(라벨·값 한 줄 + 막대)
+    const groupBox = await presets.boundingBox();
+    for (const s of await sliders.all()) {
+      const b = await s.boundingBox();
+      expect(Math.abs(b.width - groupBox.width)).toBeLessThanOrEqual(1);
+    }
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('material.png') });
+  });
+}

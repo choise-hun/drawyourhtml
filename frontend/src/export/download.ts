@@ -1,5 +1,6 @@
 import { StaticCanvas, FabricImage } from 'fabric';
 import { objectFor } from '../canvas/objects';
+import { blurBackdrop, glassKey } from '../canvas/glass.mjs';
 import type { Board, GroupInfo, Leaf } from '../model';
 import { toScene, pixelRatio } from './scene.mjs';
 export function sceneFor(
@@ -55,7 +56,13 @@ export async function download(
       originX: 'left',
       originY: 'top',
     });
-    canvas.add(...nodes.map(objectFor));
+    // 글래스 리프는 흐림 그림을 새로 만들어 그린다(실패하면 반투명 채움만, 편집 화면과 같은 규칙).
+    const objects = await Promise.all(
+      nodes.map(async (n) =>
+        objectFor(n, glassKey(n) ? await blurBackdrop(board, n).catch(() => null) : null)
+      )
+    );
+    canvas.add(...objects);
     canvas.renderAll();
     const png = await new Promise<Blob>((resolve, reject) =>
       canvas.lowerCanvasEl.toBlob((b) =>
