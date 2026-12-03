@@ -205,6 +205,50 @@ test('I2 잘못된 구조·폭·버전·숨은 상태·base 오류는 원인과 
   expect(frame(low, 'A', 'low').warnings).toContain('오버레이 높이 400px을 base 높이 844px에 맞췄어요');
 });
 
+test('세로 패딩과 테두리가 있는 content-box 오버레이를 base 높이에서 자른다', async ({ page }) => {
+  const html = spec({
+    css:
+      '.base{height:700px;min-height:0;background:#112233}' +
+      '.band{position:absolute;inset:690px 0 0;background:#456789}' +
+      '.overlay{box-sizing:content-box;height:800px;min-height:0;padding:20px 0;border-block:2px solid transparent;background:transparent}' +
+      '.outside{position:absolute;top:710px}',
+    variants: [
+      { id: 'A', rec: true, states: [
+        { id: 'default', attrs: ' class="base"', body: '<div class="band"></div>' },
+        { id: 'sheet', kind: 'overlay', base: 'default', attrs: ' class="overlay"', body: '<button>보이는 버튼</button><button class="outside">잘리는 버튼</button>' },
+      ] },
+      { id: 'B' },
+      { id: 'C' },
+    ],
+  });
+  const doc = await importDoc(page, html);
+  const overlay = frame(doc, 'A', 'sheet');
+  expect(overlay.height).toBe(700);
+  expect(overlay.nodes.map((node) => node.text)).toEqual(['보이는 버튼']);
+  expect(overlay.warnings).toContain('오버레이 높이 844px을 base 높이 700px에 맞췄어요');
+  expect(await hook(page, 'documentPixel', 'A', 'sheet', 'background', 200, 695)).toEqual([69, 103, 137, 255]);
+});
+
+test('인라인 태그 안에 중첩된 링크의 이동과 토스트를 추출한다', async ({ page }) => {
+  const doc = await importDoc(page, spec({
+    variants: [
+      { id: 'A', rec: true, states: [{
+        id: 'default',
+        body: '<p>계속 <span><em>하려면 <a data-dyh-goto="default" data-dyh-toast=" 이동했어요 ">여기</a></em></span></p>' +
+          '<p>숨은 링크 <span hidden><a data-dyh-goto="default">숨김</a></span></p>',
+      }] },
+      { id: 'B' },
+      { id: 'C' },
+    ],
+  }));
+  const current = frame(doc, 'A', 'default');
+  expect(current.actions.map(({ leafId, goto, toast }) => {
+    const { text, kind } = current.nodes.find((node) => node.id === leafId);
+    return { text, kind, goto, toast };
+  })).toEqual([{ text: '여기', kind: 'button', goto: 'default', toast: '이동했어요' }]);
+  expect(current.nodes.map((node) => node.text)).toEqual(['계속', '하려면', '여기', '숨은 링크']);
+});
+
 test('I3 프레임마다 리프 2,000 상한·초과분은 그 프레임 배경에만·오버레이 알파와 합성', async ({ page }) => {
   const cells = (n) => '<span class="c">x</span>'.repeat(n);
   const html = spec({

@@ -38,6 +38,7 @@ async function image(url: string) {
 }
 const svgUrl = (s: string) =>
   'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
+const actionLink = 'a[data-dyh-goto], a[data-dyh-toast]';
 
 type Source = {
   fileName: string;
@@ -200,15 +201,21 @@ async function renderBoard(
             frame.height +
             'px에 맞췄어요'
         );
-        root.style.setProperty('height', frame.height + 'px', 'important');
+        const css = win.getComputedStyle(root);
+        const verticalInsets = css.boxSizing === 'content-box'
+          ? [css.paddingTop, css.paddingBottom, css.borderTopWidth, css.borderBottomWidth]
+              .reduce((sum, value) => sum + parseFloat(value), 0)
+          : 0;
+        const cssHeight = Math.max(0, frame.height - verticalInsets);
+        root.style.setProperty('height', cssHeight + 'px', 'important');
         root.style.setProperty('min-height', '0', 'important');
         root.style.setProperty('max-height', 'none', 'important');
         r = root.getBoundingClientRect();
       }
-      // 원점 = 프레임 왼쪽 위. 높이 = 프레임의 렌더된 상자.
+      // 오버레이는 패딩·테두리가 base보다 커도 base 경계에서 자른다.
       ox = r.left + win.scrollX;
       oy = r.top + win.scrollY;
-      height = Math.round(r.height);
+      height = frame.height ?? Math.round(r.height);
     }
     // 배경색: 프레임(없으면 body)에서 위로 올라가며 처음 보이는 색.
     let background = '#FFFFFF';
@@ -273,22 +280,23 @@ async function renderBoard(
       const direct = Array.from(el.childNodes).some(
         (n) => n.nodeType === 3 && n.textContent?.trim()
       );
-      const complex = Array.from(el.children).some(
-        (c) =>
-          acting(c) ||
-          ![
-            'span',
-            'b',
-            'i',
-            'em',
-            'strong',
-            'br',
-            'small',
-            'u',
-            'a',
-            'code',
-          ].includes(c.localName)
-      );
+      const complex =
+        (!!frame && !!el.querySelector(actionLink)) ||
+        Array.from(el.children).some(
+          (c) =>
+            ![
+              'span',
+              'b',
+              'i',
+              'em',
+              'strong',
+              'br',
+              'small',
+              'u',
+              'a',
+              'code',
+            ].includes(c.localName)
+        );
       if (
         !run &&
         !media &&
@@ -430,11 +438,7 @@ async function renderBoard(
     }
     // F4 v1: 동작 속성이 있는 보이는 a는 버튼 리프로 뽑는다(일반 HTML은 기존 판정 그대로).
     function acting(el: Element) {
-      return (
-        !!frame &&
-        el.localName === 'a' &&
-        (el.hasAttribute('data-dyh-goto') || el.hasAttribute('data-dyh-toast'))
-      );
+      return !!frame && el.matches(actionLink);
     }
     await visit(root);
     signal.throwIfAborted();
