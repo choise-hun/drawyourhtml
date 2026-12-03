@@ -149,6 +149,31 @@ export class Store {
     const tx = this.db.transaction('parts');
     return request(tx.objectStore('parts').index('projectId').count(projectId));
   }
+  /** 프로젝트의 파츠를 최근 것부터 준다. */
+  async listParts(projectId: string) {
+    const tx = this.db.transaction('parts');
+    const all = await request<Part[]>(
+      tx.objectStore('parts').index('projectId').getAll(projectId)
+    );
+    return all.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : -1));
+  }
+  /** 파츠를 쓴다. 지워진 프로젝트면 쓰지 않고 실패로 알린다. */
+  async putPart(part: Part) {
+    const tx = this.db.transaction(['projects', 'parts'], 'readwrite');
+    let missing = false;
+    const getReq = tx.objectStore('projects').get(part.projectId);
+    getReq.onsuccess = () => {
+      if (getReq.result) tx.objectStore('parts').put(part);
+      else missing = true;
+    };
+    await done(tx);
+    if (missing) throw new StorageError('프로젝트를 찾을 수 없어요.');
+  }
+  async deletePart(id: string) {
+    const tx = this.db.transaction('parts', 'readwrite');
+    tx.objectStore('parts').delete(id);
+    await done(tx);
+  }
   async getWorkspace(projectId: string) {
     const tx = this.db.transaction('workspaces');
     return (

@@ -3,6 +3,9 @@ import { Editor } from './canvas/editor';
 import { download, sceneFor } from './export/download';
 import { Inspector } from './Inspector';
 import { ProjectSession, type SaveStatus } from './store/session';
+import { StorageError, type Part } from './store/db';
+import { EMPTY_PART, makePart, partName } from './store/parts';
+import { PartsPanel } from './PartsPanel';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -15,6 +18,13 @@ function askName(question: string, initial: string) {
   const name = prompt(question, initial)?.trim().slice(0, NAME_MAX);
   return name || null;
 }
+function partError(err: unknown) {
+  if (err instanceof StorageError) return err.message;
+  const text = err instanceof Error ? err.message : String(err);
+  return text === EMPTY_PART ? text : '파츠 등록에 실패했어요: ' + text;
+}
+type Tab = 'layers' | 'parts';
+const TABS: Tab[] = ['layers', 'parts'];
 
 export function App() {
   const [inline, setInline] = useState<{
@@ -27,6 +37,8 @@ export function App() {
   } | null>(null);
   const [layers, setLayers] = useState(true),
     [width, setWidth] = useState(1440);
+  const [tab, setTab] = useState<Tab>('layers'),
+    [registering, setRegistering] = useState(false);
   const [busy, setBusy] = useState(false),
     [saving, setSaving] = useState(false);
   const [error, setError] = useState(''),
@@ -37,6 +49,8 @@ export function App() {
   const editor = useRef<Editor | null>(null),
     session = useRef<ProjectSession | null>(null),
     pending = useRef<AbortController | null>(null),
+    partJob = useRef<AbortController | null>(null),
+    partsSettled = useRef(0),
     exportLock = useRef(false),
     settled = useRef(0);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
@@ -53,10 +67,13 @@ export function App() {
         size: n.text!.fontSize * z,
       });
     const s = new ProjectSession(e, refresh, setError, () => {
-      // 프로젝트를 바꾸면 진행 중인 가져오기 결과가 새 프로젝트에 쓰이지 않게 취소한다.
+      // 프로젝트를 바꾸면 진행 중인 가져오기·파츠 등록 결과가 새 프로젝트에 쓰이지 않게 취소한다.
       pending.current?.abort();
       pending.current = null;
       setBusy(false);
+      partJob.current?.abort();
+      partJob.current = null;
+      setRegistering(false);
     });
     session.current = s;
     e.onChange = () => s.changed();
@@ -86,11 +103,24 @@ export function App() {
           savesSettled: () => s.savesSettled,
           saveStatus: () => s.status,
           projectsIdle: () => s.idle().then(() => s.active?.id ?? null),
+          // Finished part registrations, including cancelled and failed ones.
+          partsSettled: () => partsSettled.current,
+          getParts: () =>
+            s.parts.map((p) => ({
+              id: p.id,
+              name: p.name,
+              sourceKind: p.sourceKind,
+              width: p.width,
+              height: p.height,
+              nodes: p.nodes,
+              thumbnailDataUrl: p.thumbnailDataUrl,
+            })),
         },
       });
     refresh();
     return () => {
       pending.current?.abort();
+      partJob.current?.abort();
       s.dispose();
       e.dispose();
       window.removeEventListener('beforeunload', leave);
@@ -129,6 +159,66 @@ export function App() {
         pending.current = null;
       }
     }
+  }
+  /** 파츠 등록 한 건. 취소·전환 뒤 도착한 결과는 저장하지 않는다(불변식 2). */
+  async function registerPart(
+    build: (signal: AbortSignal, projectId: string) => Promise<Part>
+  ) {
+    if (!s?.active || partJob.current) return;
+    const projectId = s.active.id;
+    const job = new AbortController();
+    partJob.current = job;
+    setRegistering(true);
+    setError('');
+    try {
+      const part = await build(job.signal, projectId);
+      job.signal.throwIfAborted();
+      await s.addPart(part);
+    } catch (err) {
+      if (!job.signal.aborted) setError(partError(err));
+    } finally {
+      partsSettled.current++;
+      if (partJob.current === job) {
+        partJob.current = null;
+        setRegistering(false);
+      }
+    }
+  }
+  function registerHtml(input: File) {
+    void registerPart(async (signal, projectId) => {
+      const { importFile } = await import('./import/read');
+      signal.throwIfAborted();
+      // F1-2 격리 변환기(sandboxDocument + withSandbox)를 그대로 쓴다: 스크립트 없음·외부 요청 0.
+      const data = await importFile(input, width, signal);
+      signal.throwIfAborted();
+      return makePart(projectId, partName(input.name), 'html', data.original);
+    });
+  }
+  function saveSelection() {
+    if (!e) return;
+    const ids = e.ids;
+    const leaves = e.nodes.filter((n) => ids.includes(n.id));
+    if (!leaves.length) return;
+    const first = leaves[0];
+    const name = askName(
+      '파츠 이름',
+      leaves.length === 1
+        ? (first.text?.content.trim() || first.name).slice(0, NAME_MAX)
+        : '선택 요소 ' + leaves.length + '개'
+    );
+    if (!name) return;
+    void registerPart(async (_signal, projectId) =>
+      makePart(projectId, name, 'selection', leaves)
+    );
+  }
+  function deletePart(part: Part) {
+    if (!s || !confirm(`'${part.name}' 파츠를 삭제할까요?`)) return;
+    s.removePart(part.id).catch((err) => setError(partError(err)));
+  }
+  function stopPart() {
+    partJob.current?.abort();
+    partJob.current = null;
+    setRegistering(false);
   }
   function newProject() {
     if (!s) return;
@@ -300,23 +390,60 @@ export function App() {
         <div className="workspace">
           {layers && (
             <aside className="layers" data-align-group="panels:top">
-              <div className="section-title">
-                LAYERS <span>{e?.nodes.length || 0}</span>
-              </div>
-              {e?.nodes
-                .slice()
-                .reverse()
-                .map((n) => (
+              <div className="tabs" role="tablist" aria-label="좌측 패널">
+                {TABS.map((t, i) => (
                   <button
-                    key={n.id}
-                    className="layer"
-                    aria-pressed={e.ids.includes(n.id)}
-                    onClick={() => e.select([n.id])}
+                    key={t}
+                    role="tab"
+                    id={'tab-' + t}
+                    aria-selected={tab === t}
+                    aria-controls={'panel-' + t}
+                    tabIndex={tab === t ? 0 : -1}
+                    onClick={() => setTab(t)}
+                    onKeyDown={(ev) => {
+                      // WAI-ARIA APG 탭: 좌우 화살표로 옆 탭으로 이동·선택한다.
+                      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+                      ev.preventDefault();
+                      const next = TABS[(i + 1) % TABS.length];
+                      setTab(next);
+                      document.getElementById('tab-' + next)?.focus();
+                    }}
                   >
-                    {n.name}
+                    {t === 'layers' ? '레이어' : `파츠 (${s?.parts.length ?? 0})`}
                   </button>
                 ))}
-              {board && <p className="locked">배경 · 잠김</p>}
+              </div>
+              {tab === 'layers' ? (
+                <div role="tabpanel" id="panel-layers" aria-labelledby="tab-layers">
+                  {e?.nodes
+                    .slice()
+                    .reverse()
+                    .map((n) => (
+                      <button
+                        key={n.id}
+                        className="layer"
+                        aria-pressed={e.ids.includes(n.id)}
+                        onClick={() => e.select([n.id])}
+                      >
+                        {n.name}
+                      </button>
+                    ))}
+                  {board && <p className="locked">배경 · 잠김</p>}
+                </div>
+              ) : (
+                <PartsPanel
+                  key={s?.active?.id ?? ''}
+                  parts={s?.parts ?? []}
+                  ready={!!s && s.status !== 'off' && !s.busy && !!s.active}
+                  off={!!s && s.status === 'off' && !s.busy}
+                  registering={registering}
+                  hasSelection={!!e?.ids.length}
+                  onRegisterHtml={registerHtml}
+                  onSaveSelection={saveSelection}
+                  onCancel={stopPart}
+                  onDelete={deletePart}
+                />
+              )}
             </aside>
           )}
           <section className="stage" ref={stage}>

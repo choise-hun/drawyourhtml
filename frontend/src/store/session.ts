@@ -3,7 +3,7 @@
 // - 자동 저장은 편집 뒤 500ms 디바운스, 전환·페이지 숨김·떠나기 직전에는 즉시 flush.
 import type { Editor } from '../canvas/editor';
 import type { Board, Leaf } from '../model';
-import { Store, StorageError, type Project, type Workspace } from './db';
+import { Store, StorageError, type Part, type Project, type Workspace } from './db';
 import { restore, serializeBoard, serializeLeaf } from './serialize';
 
 export const ACTIVE_KEY = 'dyh:activeProjectId';
@@ -35,6 +35,8 @@ function recall() {
 export class ProjectSession {
   projects: Project[] = [];
   active: Project | null = null;
+  /** 지금 프로젝트의 파츠(최근 것부터). 프로젝트를 열 때 작업 공간과 함께 바꾼다. */
+  parts: Part[] = [];
   status: SaveStatus = 'off';
   /** 프로젝트 작업(부팅·전환·생성·이름 바꾸기·삭제)이 도는 중 */
   busy = false;
@@ -150,6 +152,26 @@ export class ProjectSession {
       : Promise.resolve(0);
   }
 
+  /**
+   * 파츠를 지금 프로젝트에 저장한다. 등록 도중 다른 프로젝트로 바뀌었으면 목록은 그대로 둔다
+   * (레코드는 등록을 시작한 프로젝트 것이다). 실패는 호출자에게 던진다.
+   */
+  async addPart(part: Part) {
+    await this.need().putPart(part);
+    if (
+      this.active?.id === part.projectId &&
+      !this.parts.some((p) => p.id === part.id)
+    )
+      this.parts = [part, ...this.parts];
+    this.notify();
+  }
+
+  async removePart(id: string) {
+    await this.need().deletePart(id);
+    this.parts = this.parts.filter((p) => p.id !== id);
+    this.notify();
+  }
+
   /** 지금 프로젝트를 지운다. 마지막 1개는 지울 수 없다. */
   remove() {
     return this.run(async (gen) => {
@@ -183,7 +205,10 @@ export class ProjectSession {
   /** 프로젝트의 마지막 작업 공간을 편집기에 연다. 세대가 바뀌었으면 아무것도 바꾸지 않는다. */
   private async open(project: Project, gen: number) {
     const store = this.need();
-    const workspace = await store.getWorkspace(project.id);
+    const [workspace, parts] = await Promise.all([
+      store.getWorkspace(project.id),
+      store.listParts(project.id),
+    ]);
     let restored: Awaited<ReturnType<typeof restore>> | null = null,
       failure: unknown = null;
     if (workspace?.board) {
@@ -196,6 +221,7 @@ export class ProjectSession {
     if (gen !== this.gen || this.disposed) return;
     this.saveSeq++; // 이전 프로젝트의 늦은 저장 완료가 상태 표찰을 바꾸지 않게 한다.
     this.active = project;
+    this.parts = parts;
     remember(project.id);
     if (restored) this.editor.load(restored.board, restored.nodes);
     else this.editor.clear();
