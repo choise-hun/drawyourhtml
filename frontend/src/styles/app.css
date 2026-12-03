@@ -49,8 +49,32 @@ header {
   border-bottom: 1px solid var(--seam);
   padding: 0 12px;
 }
+.project {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.project select {
+  width: 148px;
+  text-overflow: ellipsis;
+}
+.crumb {
+  color: var(--muted);
+  padding-left: 4px;
+}
+.save-state {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  padding: 2px 8px;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-pill);
+  background: var(--cream);
+}
 .filename {
-  max-width: 36vw;
+  min-width: 0;
+  max-width: 24vw;
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;

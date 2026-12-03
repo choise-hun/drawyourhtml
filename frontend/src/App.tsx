@@ -2,6 +2,19 @@ import React, { useState, useRef, useEffect, useReducer } from 'react';
 import { Editor } from './canvas/editor';
 import { download, sceneFor } from './export/download';
 import { Inspector } from './Inspector';
+import { ProjectSession, type SaveStatus } from './store/session';
+
+const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
+  saved: '저장됨',
+  pending: '저장 중…',
+  saving: '저장 중…',
+  error: '저장 실패',
+};
+const NAME_MAX = 40;
+function askName(question: string, initial: string) {
+  const name = prompt(question, initial)?.trim().slice(0, NAME_MAX);
+  return name || null;
+}
 
 export function App() {
   const [inline, setInline] = useState<{
@@ -22,6 +35,7 @@ export function App() {
     stage = useRef<HTMLElement>(null),
     file = useRef<HTMLInputElement>(null);
   const editor = useRef<Editor | null>(null),
+    session = useRef<ProjectSession | null>(null),
     pending = useRef<AbortController | null>(null),
     exportLock = useRef(false),
     settled = useRef(0);
@@ -38,13 +52,29 @@ export function App() {
         width: n.bbox.w * z,
         size: n.text!.fontSize * z,
       });
+    const s = new ProjectSession(e, refresh, setError, () => {
+      // 프로젝트를 바꾸면 진행 중인 가져오기 결과가 새 프로젝트에 쓰이지 않게 취소한다.
+      pending.current?.abort();
+      pending.current = null;
+      setBusy(false);
+    });
+    session.current = s;
+    e.onChange = () => s.changed();
+    void s.boot();
+    // 자동 저장이 따라잡지 못한 변경이 있을 때만 떠나기를 확인한다.
     const leave = (event: BeforeUnloadEvent) => {
-      if (e.dirty) {
+      const unsaved = s.unsaved;
+      void s.flush();
+      if (unsaved) {
         event.preventDefault();
         event.returnValue = true;
       }
     };
+    const hide = () => {
+      if (document.visibilityState === 'hidden') void s.flush();
+    };
     window.addEventListener('beforeunload', leave);
+    document.addEventListener('visibilitychange', hide);
     if (import.meta.env.MODE === 'test')
       Object.assign(window, {
         __DYH_TEST__: {
@@ -52,19 +82,28 @@ export function App() {
           getCanvasJSON: () => e.canvas.toObject(),
           // Finished imports, including cancelled ones: lets E2E wait for a late result.
           importsSettled: () => settled.current,
+          // Finished autosaves (success or failure) and project operations.
+          savesSettled: () => s.savesSettled,
+          saveStatus: () => s.status,
+          projectsIdle: () => s.idle().then(() => s.active?.id ?? null),
         },
       });
     refresh();
     return () => {
       pending.current?.abort();
+      s.dispose();
       e.dispose();
       window.removeEventListener('beforeunload', leave);
+      document.removeEventListener('visibilitychange', hide);
     };
   }, []);
   const e = editor.current,
+    s = session.current,
     board = e?.board;
   async function open(input?: File) {
-    if (!input || !e) return;
+    if (!input || !e || !s) return;
+    // 부팅 복구·프로젝트 전환이 끝난 뒤에 가져온다(복구 결과가 가져온 내용을 덮지 않게).
+    await s.idle();
     if (e.board && !confirm('현재 편집 내용이 사라집니다. 계속할까요?')) return;
     pending.current?.abort();
     const request = new AbortController();
@@ -90,6 +129,32 @@ export function App() {
         pending.current = null;
       }
     }
+  }
+  function newProject() {
+    if (!s) return;
+    const name = askName('새 프로젝트 이름', '새 프로젝트 ' + (s.projects.length + 1));
+    if (name) void s.create(name);
+  }
+  function renameProject() {
+    if (!s?.active) return;
+    const name = askName('프로젝트 이름', s.active.name);
+    if (name && name !== s.active.name) void s.rename(name);
+  }
+  async function deleteProject() {
+    if (!s?.active || s.projects.length < 2) return;
+    const { name } = s.active;
+    let parts = 0;
+    try {
+      parts = await s.countParts();
+    } catch {
+      // 개수를 못 세도 확인 문구만 달라질 뿐 삭제 판단은 사용자에게 맡긴다.
+    }
+    if (
+      confirm(
+        `'${name}' 프로젝트를 삭제할까요?\n이 프로젝트의 파츠 ${parts}개와 저장된 작업이 함께 삭제됩니다.`
+      )
+    )
+      void s.remove();
   }
   async function save() {
     if (!board || !e || busy || exportLock.current) return;
@@ -124,6 +189,51 @@ export function App() {
           >
             ◧
           </button>
+          {!!s?.projects.length && (
+            <div className="project" role="group" aria-label="프로젝트 관리">
+              <select
+                aria-label="프로젝트"
+                value={s.active?.id ?? ''}
+                disabled={s.busy}
+                onChange={(ev) => void s.switchTo(ev.target.value)}
+              >
+                {s.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                aria-label="새 프로젝트"
+                title="새 프로젝트"
+                disabled={s.busy}
+                onClick={newProject}
+              >
+                +
+              </button>
+              <button
+                title="프로젝트 이름 바꾸기"
+                disabled={s.busy || !s.active}
+                onClick={renameProject}
+              >
+                이름
+              </button>
+              <button
+                title={
+                  s.projects.length < 2
+                    ? '마지막 프로젝트는 삭제할 수 없어요'
+                    : '프로젝트 삭제'
+                }
+                disabled={s.busy || !s.active || s.projects.length < 2}
+                onClick={() => void deleteProject()}
+              >
+                삭제
+              </button>
+              <span className="crumb" aria-hidden="true">
+                /
+              </span>
+            </div>
+          )}
           <span className="filename">
             {board?.source.fileName || 'Draw your HTML'}
           </span>
@@ -157,6 +267,11 @@ export function App() {
             >
               경고 {board.warnings.length}
             </button>
+          )}
+          {s && s.status !== 'off' && (
+            <span className="save-state" role="status">
+              {SAVE_LABEL[s.status]}
+            </span>
           )}
           <output>{Math.round((e?.canvas.getZoom() || 1) * 100)}%</output>
           <button
@@ -238,12 +353,18 @@ export function App() {
             {(!board || busy) && (
               <div className="empty">
                 <h1>
-                  {busy ? '가져오는 중…' : 'HTML 파일을 끌어 놓거나 선택'}
+                  {busy
+                    ? '가져오는 중…'
+                    : s?.busy
+                      ? '프로젝트를 여는 중…'
+                      : 'HTML 파일을 끌어 놓거나 선택'}
                 </h1>
                 <p>
                   {busy
                     ? '배경과 편집할 객체를 분리하고 있어요.'
-                    : '.html 또는 .htm · 최대 5MB'}
+                    : s?.busy
+                      ? '저장된 작업을 불러오고 있어요.'
+                      : '.html 또는 .htm · 최대 5MB'}
                 </p>
                 {busy ? (
                   <button

@@ -1,0 +1,708 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="명세" content="개발산출물/진행_F2.md">
+<title>drawyourhtml · F2 파츠 라이브러리 시안</title>
+<!--
+  F2 파츠 라이브러리 화면 배치 시안 (후보 3개 비교 + 예외 상태 4탭 + 명세 패널).
+  외부 CDN·네트워크 연결 없이 단일 정적 HTML 파일로 동작한다.
+  DESIGN.md modern 룩 준수: 순백 미사용, font-weight 400/500만 사용, 곡률 3/6/9999px, 1.5px SVG 선 아이콘.
+-->
+<style>
+  :root {
+    --bg: #CDCDCB;
+    --surface2: #BDBDBA;
+    --surface3: #A8A8A5;
+    --fill1: #FB5102;
+    --fill2: #F2F2EF;
+    --fill3: #9AA0B4;
+    --cream: #E9E9E6;
+    --paper: #E6E6E4;
+    --ink-strong: #1C1E2A;
+    --text: #1D1D1F;
+    --sub: #5E5E5C;
+    --panel-frosted: #DCDBD9;
+    --panel-lit: #E7E7E4;
+    --seam-hairline: #B4B5B5;
+    --relief-bottom-mid: #A5A5A4;
+    --sel-tint: rgba(251, 81, 2, 0.10);
+    --danger-bg: rgba(251, 81, 2, 0.12);
+    --artboard-bg: #EFEFED;
+
+    --r-block: 3px;
+    --r-card: 6px;
+    --r-pill: 9999px;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body {
+    font-family: "Noto Sans KR", system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.5;
+  }
+  b, strong, th { font-weight: 500; }
+  h1 { font-size: 24px; font-weight: 400; margin: 0 0 8px; letter-spacing: -0.2px; }
+  h2 { font-size: 20px; font-weight: 400; margin: 0 0 8px; }
+  h3 { font-size: 15px; font-weight: 500; margin: 0 0 8px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+  header.page, main { max-width: 1440px; margin: 0 auto; padding: 0 20px 56px; }
+  header.page { padding-top: 24px; padding-bottom: 0; }
+  .eyebrow {
+    font-size: 11px; font-weight: 500; letter-spacing: 2.2px; text-transform: uppercase;
+    color: var(--sub); margin-bottom: 4px;
+  }
+  .how {
+    background: var(--panel-frosted);
+    border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-card);
+    padding: 12px 16px;
+    margin-top: 12px;
+    font-size: 13.5px;
+  }
+  section.element { margin-top: 32px; }
+  .status {
+    display: inline-block; font-size: 11px; font-weight: 500; letter-spacing: 0.8px;
+    padding: 2px 10px; border-radius: var(--r-pill);
+    background: var(--surface2); color: var(--ink-strong);
+    vertical-align: middle; margin-left: 8px;
+  }
+  .pick-bar {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: 12px; margin-top: 12px; font-size: 13px; color: var(--sub);
+  }
+  .pick-bar select {
+    font: inherit; font-weight: 500; padding: 5px 10px;
+    border-radius: var(--r-card); border: 1px solid var(--seam-hairline);
+    background: var(--paper); color: var(--text); margin-left: 6px;
+  }
+
+  /* ---- 후보 3열 그리드 ---- */
+  .cands {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 14px;
+    align-items: start;
+  }
+  .cands.expanded-mode { grid-template-columns: 1fr; }
+  .cands.expanded-mode .cand:not(.is-expanded) { display: none; }
+  @media (max-width: 1140px) { .cands { grid-template-columns: 1fr; } }
+
+  .cand {
+    background: var(--panel-frosted);
+    border: 1px solid var(--seam-hairline);
+    border-bottom: 2px solid var(--relief-bottom-mid);
+    border-radius: var(--r-card);
+    padding: 16px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .cand.is-rec { border-color: var(--ink-strong); }
+  .cand.is-picked { box-shadow: 0 0 0 2px var(--fill1); }
+  .cand-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .badge-rec {
+    font-size: 11px; font-weight: 500; letter-spacing: 0.6px;
+    padding: 2px 8px; border-radius: var(--r-pill);
+    background: var(--ink-strong); color: var(--cream);
+  }
+  .source-tag {
+    font-size: 11px; color: var(--sub); letter-spacing: 0.3px;
+  }
+  .btn-flat {
+    font: inherit; font-size: 12px; font-weight: 500;
+    padding: 4px 10px; border-radius: var(--r-pill);
+    background: var(--panel-lit); border: 1px solid var(--seam-hairline);
+    color: var(--text); cursor: pointer; white-space: nowrap;
+  }
+  .btn-flat:hover { background: var(--cream); }
+
+  /* ---- 미니 편집기 목업 ---- */
+  .mock {
+    background: var(--surface2);
+    border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-block);
+    overflow: hidden;
+    font-size: 11px;
+    user-select: none;
+  }
+  .mock-top {
+    height: 30px; background: var(--paper);
+    border-bottom: 1px solid var(--seam-hairline);
+    display: flex; align-items: center; gap: 6px; padding: 0 8px;
+  }
+  .mock-chip {
+    background: var(--cream); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-block); padding: 2px 6px; font-size: 10px;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .mock-chip.proj { border-color: var(--ink-strong); color: var(--ink-strong); font-weight: 500; }
+  .mock-primary {
+    background: var(--panel-lit); border: 1px solid var(--seam-hairline);
+    border-bottom: 2px solid var(--relief-bottom-mid);
+    border-radius: var(--r-pill); padding: 2px 9px; font-size: 10px; font-weight: 500;
+    color: var(--ink-strong);
+  }
+  .mock-body { display: flex; height: 270px; }
+  .mock-left {
+    width: 132px; background: var(--panel-frosted);
+    border-right: 1px solid var(--seam-hairline);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .mock-left.wide { width: 152px; }
+  .mock-rail {
+    width: 30px; background: var(--paper);
+    border-right: 1px solid var(--seam-hairline);
+    display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0;
+  }
+  .rail-ic {
+    width: 22px; height: 22px; border-radius: var(--r-block);
+    display: grid; place-items: center; color: var(--sub);
+  }
+  .rail-ic.on { background: var(--ink-strong); color: var(--cream); }
+  .mock-tabs {
+    display: grid; grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--seam-hairline);
+    background: var(--paper);
+  }
+  .mock-tab {
+    text-align: center; padding: 5px 4px; font-size: 10px; color: var(--sub);
+    border-bottom: 2px solid transparent; cursor: pointer;
+  }
+  .mock-tab.on { color: var(--ink-strong); font-weight: 500; border-bottom-color: var(--ink-strong); background: var(--panel-frosted); }
+  .mock-pane { padding: 7px; display: flex; flex-direction: column; gap: 6px; overflow: hidden; flex: 1; }
+  .mock-sec { font-size: 9.5px; font-weight: 500; letter-spacing: 0.8px; color: var(--sub); display: flex; justify-content: space-between; align-items: center; }
+  .mock-search {
+    background: var(--paper); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-block); padding: 3px 6px; font-size: 10px; color: var(--sub);
+  }
+  .part-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+  .part-list { display: flex; flex-direction: column; gap: 5px; }
+  .part-card {
+    background: var(--panel-lit); border: 1px solid var(--seam-hairline);
+    border-bottom: 1.5px solid var(--relief-bottom-mid);
+    border-radius: var(--r-block); padding: 4px; cursor: grab;
+  }
+  .part-card.dragging { border-color: var(--fill1); background: var(--sel-tint); }
+  .part-thumb {
+    height: 26px; background: var(--artboard-bg); border-radius: 2px;
+    display: grid; place-items: center; margin-bottom: 3px;
+  }
+  .thumb-btn { background: var(--ink-strong); color: var(--cream); font-size: 8px; padding: 2px 7px; border-radius: var(--r-pill); }
+  .thumb-card { width: 80%; height: 16px; border: 1px solid var(--seam-hairline); background: var(--paper); border-radius: 2px; }
+  .thumb-badge { background: var(--fill1); color: var(--cream); font-size: 8px; padding: 1px 6px; border-radius: var(--r-pill); }
+  .part-name { font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mock-split-top { border-bottom: 1px solid var(--seam-hairline); padding: 6px; display: flex; flex-direction: column; gap: 5px; height: 56%; }
+  .mock-split-bot { padding: 6px; display: flex; flex-direction: column; gap: 3px; height: 44%; }
+  .layer-row { font-size: 10px; padding: 2px 4px; border-radius: var(--r-block); color: var(--text); }
+  .layer-row.on { background: var(--ink-strong); color: var(--cream); }
+
+  .mock-stage {
+    flex: 1; position: relative; padding: 14px;
+    background-image: radial-gradient(var(--seam-hairline) 1px, transparent 1px);
+    background-size: 12px 12px;
+    display: grid; place-items: center;
+  }
+  .mock-artboard {
+    width: 88%; height: 82%; background: var(--artboard-bg);
+    border: 1px solid var(--seam-hairline); border-radius: 2px;
+    position: relative; padding: 10px;
+  }
+  .drop-ghost {
+    position: absolute; right: 14px; bottom: 26px;
+    border: 1.5px dashed var(--fill1); background: var(--sel-tint);
+    border-radius: var(--r-block); padding: 4px 10px; font-size: 9.5px; color: var(--ink-strong);
+  }
+  .mock-dock {
+    position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%);
+    background: var(--panel-lit); border: 1px solid var(--seam-hairline);
+    border-bottom: 2px solid var(--relief-bottom-mid);
+    border-radius: var(--r-card); padding: 2px 8px; font-size: 9.5px; color: var(--sub);
+    display: flex; gap: 6px;
+  }
+  .mock-right {
+    width: 74px; background: var(--panel-frosted);
+    border-left: 1px solid var(--seam-hairline); padding: 7px 6px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .prop-box { height: 14px; background: var(--paper); border: 1px solid var(--seam-hairline); border-radius: var(--r-block); }
+
+  /* ---- 설명 블록 ---- */
+  .meta-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+  .meta-list li strong { color: var(--ink-strong); }
+  .pros-cons {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    font-size: 12.5px; padding-top: 8px; border-top: 1px solid var(--seam-hairline);
+  }
+  .pros-cons div { background: var(--panel-lit); padding: 8px; border-radius: var(--r-block); }
+  .pros-cons .label { font-size: 10.5px; letter-spacing: 0.8px; color: var(--sub); font-weight: 500; margin-bottom: 2px; }
+
+  /* ---- 예외 상태 탭 (#except) ---- */
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+  .tab-btn {
+    font: inherit; font-size: 13px; font-weight: 500;
+    padding: 6px 14px; border-radius: var(--r-pill);
+    background: var(--panel-frosted); border: 1px solid var(--seam-hairline);
+    color: var(--text); cursor: pointer;
+  }
+  .tab-btn[aria-selected="true"] {
+    background: var(--ink-strong); color: var(--cream); border-color: var(--ink-strong);
+  }
+  .except-stage {
+    background: var(--panel-frosted);
+    border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-card);
+    padding: 18px;
+  }
+  .except-pane { display: none; }
+  .except-pane.on { display: grid; grid-template-columns: 280px 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 820px) { .except-pane.on { grid-template-columns: 1fr; } }
+  .except-card {
+    background: var(--paper); border: 1px solid var(--seam-hairline);
+    border-radius: var(--r-card); padding: 14px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .alert-box {
+    background: var(--danger-bg); border: 1px solid var(--fill1);
+    border-radius: var(--r-block); padding: 8px 10px; font-size: 12.5px;
+  }
+  .pill-state {
+    display: inline-flex; align-items: center; gap: 6px; font-size: 11px;
+    padding: 2px 8px; border-radius: var(--r-pill);
+    background: var(--cream); border: 1px solid var(--seam-hairline); color: var(--sub);
+  }
+
+  /* ---- 명세 패널 (#spec) ---- */
+  #spec {
+    margin-top: 36px;
+    background: var(--panel-lit);
+    border: 1px solid var(--seam-hairline);
+    border-bottom: 2px solid var(--relief-bottom-mid);
+    border-radius: var(--r-card);
+    padding: 20px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+  th, td { border-bottom: 1px solid var(--seam-hairline); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { color: var(--sub); font-size: 11.5px; letter-spacing: 0.6px; }
+  svg.ic { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+<header class="page">
+  <div class="eyebrow">DRAWYOURHTML · F2 PARTS LIBRARY MOCKUP</div>
+  <h1>F2 파츠 라이브러리 · 프로젝트 전환 배치 시안 <span class="status" id="decision-badge">확정 (후보 A)</span></h1>
+  <div class="how">
+    <b>보는 법:</b> F1 확정 배치(상단 42px 파일 띠 · 좌측 204px 레이어 · 하단 플로팅 독 · 우측 256px 속성)에 <b>프로젝트 전환</b>과 <b>파츠 라이브러리(등록·드래그 배치)</b>를 얹는 후보 3개를 비교한다. 각 카드의 <code>크게 보기</code>로 1열 확대할 수 있고, 아래 <code>예외 상태</code> 탭에서 빈 상태·등록 중·용량 오류·자동 저장 복구를 확인할 수 있다.
+  </div>
+</header>
+
+<main>
+  <section class="element" id="el-layout">
+    <div class="pick-bar">
+      <h2>중심 요소 1 — 프로젝트 전환 + 파츠 라이브러리 배치</h2>
+      <label>미리보기 강조:
+        <select id="cand-select">
+          <option value="A">후보 A — 좌측 통합 탭 + 상단 프로젝트 선택 (추천)</option>
+          <option value="B">후보 B — 좌측 상하 아코디언 분할</option>
+          <option value="C">후보 C — 좌측 아이콘 레일 + 확장 서랍</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="cands" id="cands-grid">
+      <!-- 후보 A -->
+      <article class="cand is-rec is-picked" data-cand="A">
+        <div class="cand-head">
+          <div>
+            <h3>후보 A · 좌측 통합 탭형 <span class="badge-rec">추천</span></h3>
+            <div class="source-tag">참조: Figma UI3 좌측 File/Assets 탭 + 상단 프로젝트 브레드크럼 UI 기반</div>
+          </div>
+          <button class="btn-flat js-expand" data-target="A">크게 보기</button>
+        </div>
+
+        <div class="mock" aria-label="후보 A 미리보기">
+          <div class="mock-top">
+            <span class="mock-chip proj">
+              <svg class="ic" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg>
+              기본 프로젝트 ▾
+            </span>
+            <span style="color:var(--sub)">/</span>
+            <span>WP_시안.html</span>
+            <span class="pill-state" style="margin-left:auto">저장됨</span>
+            <span class="mock-primary">내보내기</span>
+          </div>
+          <div class="mock-body">
+            <div class="mock-left">
+              <div class="mock-tabs">
+                <div class="mock-tab">레이어</div>
+                <div class="mock-tab on">파츠 (4)</div>
+              </div>
+              <div class="mock-pane">
+                <button class="btn-flat" style="width:100%;text-align:center">+ 파츠 등록</button>
+                <div class="mock-search">파츠 검색…</div>
+                <div class="part-grid">
+                  <div class="part-card dragging">
+                    <div class="part-thumb"><span class="thumb-btn">담기</span></div>
+                    <div class="part-name">CTA 버튼</div>
+                  </div>
+                  <div class="part-card">
+                    <div class="part-thumb"><span class="thumb-badge">NEW</span></div>
+                    <div class="part-name">상태 배지</div>
+                  </div>
+                  <div class="part-card">
+                    <div class="part-thumb"><div class="thumb-card"></div></div>
+                    <div class="part-name">정보 카드</div>
+                  </div>
+                  <div class="part-card">
+                    <div class="part-thumb"><span class="thumb-btn" style="background:var(--sub)">취소</span></div>
+                    <div class="part-name">보조 버튼</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="mock-stage">
+              <div class="mock-artboard">
+                <div style="font-size:10px;color:var(--sub)">1440px 아트보드</div>
+                <div class="drop-ghost">CTA 버튼 놓기</div>
+              </div>
+              <div class="mock-dock"><span>V</span><span>M</span><span>↶</span><span>↷</span><span>폭 맞춤</span></div>
+            </div>
+            <div class="mock-right">
+              <div class="mock-sec">속성</div>
+              <div class="prop-box"></div>
+              <div class="prop-box"></div>
+              <div class="prop-box"></div>
+            </div>
+          </div>
+        </div>
+
+        <ul class="meta-list">
+          <li><strong>설명:</strong> 상단 파일 띠 좌측에 프로젝트 전환 드롭다운(`기본 프로젝트 ▾`)을 두고, 기존 좌측 204px 패널을 `레이어 | 파츠` 두 탭으로 나눈다.</li>
+          <li><strong>유저 플로우:</strong> 상단에서 프로젝트 선택 → 좌측 `파츠` 탭 클릭 → `+ 파츠 등록`(HTML 파일 또는 캔버스 선택 요소 저장) → 파츠 카드를 캔버스로 드래그 앤 드롭하면 `origin: "library"` 객체로 배치된다.</li>
+          <li><strong>화면 변화:</strong> F1의 좌측 204px 폭·우측 256px 폭·상단 42px 높이·`panels:top` 정렬 계약을 그대로 유지한다. 캔버스 면적 손실 0px.</li>
+        </ul>
+        <div class="pros-cons">
+          <div><div class="label">얻는 것</div>F1 레이아웃 계약·테스트 100% 보존, Figma와 동일한 `레이어↔파츠` 학습 비용 0, 1150px 최소 폭에서도 캔버스 최대 확보.</div>
+          <div><div class="label">포기하는 것</div>레이어 목록과 파츠 목록을 동시에 나란히 보지 못함(탭 1클릭 전환).</div>
+        </div>
+      </article>
+
+      <!-- 후보 B -->
+      <article class="cand" data-cand="B">
+        <div class="cand-head">
+          <div>
+            <h3>후보 B · 좌측 상하 분할형</h3>
+            <div class="source-tag">참조: Xcode / Keynote 좌측 상하 아코디언 사이드바 UI 기반</div>
+          </div>
+          <button class="btn-flat js-expand" data-target="B">크게 보기</button>
+        </div>
+
+        <div class="mock" aria-label="후보 B 미리보기">
+          <div class="mock-top">
+            <span>WP_시안.html</span>
+            <span class="pill-state" style="margin-left:auto">저장됨</span>
+            <span class="mock-primary">내보내기</span>
+          </div>
+          <div class="mock-body">
+            <div class="mock-left">
+              <div class="mock-split-top">
+                <div class="mock-sec"><span>파츠 · 기본 프로젝트 ▾</span><span>+</span></div>
+                <div class="part-list">
+                  <div class="part-card dragging" style="display:flex;align-items:center;gap:6px">
+                    <span class="thumb-btn">담기</span>
+                    <span class="part-name">CTA 버튼</span>
+                  </div>
+                  <div class="part-card" style="display:flex;align-items:center;gap:6px">
+                    <span class="thumb-badge">NEW</span>
+                    <span class="part-name">상태 배지</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mock-split-bot">
+                <div class="mock-sec"><span>LAYERS</span><span>12</span></div>
+                <div class="layer-row on">button · 담기</div>
+                <div class="layer-row">p · 상품 설명</div>
+                <div class="layer-row" style="color:var(--sub)">배경 · 잠김</div>
+              </div>
+            </div>
+            <div class="mock-stage">
+              <div class="mock-artboard">
+                <div style="font-size:10px;color:var(--sub)">1440px 아트보드</div>
+                <div class="drop-ghost">CTA 버튼 놓기</div>
+              </div>
+              <div class="mock-dock"><span>V</span><span>M</span><span>↶</span><span>↷</span><span>폭 맞춤</span></div>
+            </div>
+            <div class="mock-right">
+              <div class="mock-sec">속성</div>
+              <div class="prop-box"></div>
+              <div class="prop-box"></div>
+              <div class="prop-box"></div>
+            </div>
+          </div>
+        </div>
+
+        <ul class="meta-list">
+          <li><strong>설명:</strong> 상단 파일 띠는 F1 그대로 두고, 좌측 204px 패널을 위(프로젝트+파츠)와 아래(레이어) 2단으로 나눈다.</li>
+          <li><strong>유저 플로우:</strong> 좌측 상단에서 프로젝트 전환·파츠 드래그 → 캔버스에 놓으면 바로 아래 레이어 목록에 새 항목이 추가되는 것을 전환 없이 확인한다.</li>
+          <li><strong>화면 변화:</strong> 폭은 204px로 같으나 각 구역 세로 높이가 약 절반으로 줄어 파츠 카드는 1열 목록형이 된다.</li>
+        </ul>
+        <div class="pros-cons">
+          <div><div class="label">얻는 것</div>탭 전환 없이 파츠와 레이어를 동시에 확인, 상단 헤더 단순 유지.</div>
+          <div><div class="label">포기하는 것</div>파츠·레이어 모두 세로 공간이 좁아 스크롤 빈번, 썸네일 미리보기가 작아짐.</div>
+        </div>
+      </article>
+
+      <!-- 후보 C -->
+      <article class="cand" data-cand="C">
+        <div class="cand-head">
+          <div>
+            <h3>후보 C · 좌측 아이콘 레일 + 확장 서랍형</h3>
+            <div class="source-tag">참조: Canva 편집기 좌측 아이콘 레일 + 확장 파츠 서랍 UI 기반</div>
+          </div>
+          <button class="btn-flat js-expand" data-target="C">크게 보기</button>
+        </div>
+
+        <div class="mock" aria-label="후보 C 미리보기">
+          <div class="mock-top">
+            <span>WP_시안.html</span>
+            <span class="pill-state" style="margin-left:auto">저장됨</span>
+            <span class="mock-primary">내보내기</span>
+          </div>
+          <div class="mock-body">
+            <div class="mock-rail">
+              <div class="rail-ic" title="프로젝트"><svg class="ic" viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v6.5H2z"/></svg></div>
+              <div class="rail-ic on" title="파츠"><svg class="ic" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="4.5" height="4.5"/><rect x="9" y="2.5" width="4.5" height="4.5"/><rect x="2.5" y="9" width="4.5" height="4.5"/><rect x="9" y="9" width="4.5" height="4.5"/></svg></div>
+              <div class="rail-ic" title="레이어"><svg class="ic" viewBox="0 0 16 16"><path d="M2.5 5.5L8 3l5.5 2.5L8 8zM2.5 9.5L8 12l5.5-2.5"/></svg></div>
+            </div>
+            <div class="mock-left wide">
+              <div class="mock-pane">
+                <div class="mock-sec"><span>파츠 · 기본</span><span>+ 등록</span></div>
+                <div class="mock-search">파츠 검색…</div>
+                <div class="part-grid">
+                  <div class="part-card dragging">
+                    <div class="part-thumb"><span class="thumb-btn">담기</span></div>
+                    <div class="part-name">CTA 버튼</div>
+                  </div>
+                  <div class="part-card">
+                    <div class="part-thumb"><span class="thumb-badge">NEW</span></div>
+                    <div class="part-name">상태 배지</div>
+                  </div>
+                  <div class="part-card">
+                    <div class="part-thumb"><div class="thumb-card"></div></div>
+                    <div class="part-name">정보 카드</div>
+                  </div>
+                  <div class="part-card">
+                    <div class="part-thumb"><span class="thumb-btn" style="background:var(--sub)">취소</span></div>
+                    <div class="part-name">보조 버튼</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="mock-stage">
+              <div class="mock-artboard">
+                <div style="font-size:10px;color:var(--sub)">1440px 아트보드</div>
+                <div class="drop-ghost">CTA 버튼 놓기</div>
+              </div>
+              <div class="mock-dock"><span>V</span><span>M</span><span>↶</span></div>
+            </div>
+            <div class="mock-right">
+              <div class="mock-sec">속성</div>
+              <div class="prop-box"></div>
+              <div class="prop-box"></div>
+            </div>
+          </div>
+        </div>
+
+        <ul class="meta-list">
+          <li><strong>설명:</strong> 좌측에 44px 세로 아이콘 레일(프로젝트 · 파츠 · 레이어)을 두고, 누른 항목의 240px 서랍을 열어 보여 준다.</li>
+          <li><strong>유저 플로우:</strong> 레일에서 `프로젝트` 아이콘으로 프로젝트 관리 → `파츠` 아이콘으로 넓은 2열 썸네일 서랍에서 드래그 앤 드롭.</li>
+          <li><strong>화면 변화:</strong> 좌측 점유 폭이 204px → 284px(+80px)로 늘어나며, F1 레이아웃 테스트(`.layers` 204px)의 폭 계약을 수정해야 한다.</li>
+        </ul>
+        <div class="pros-cons">
+          <div><div class="label">얻는 것</div>파츠 썸네일이 가장 크고 쾌적하며, 향후 F3 도구 확장 자리가 생김.</div>
+          <div><div class="label">포기하는 것</div>1150px 최소 폭에서 캔버스가 80px 좁아지고 F1 레이아웃 계약 변경 필요.</div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- 예외 상태 4탭 -->
+  <section class="element" id="except">
+    <h2>예외 · 전환 상태 확인</h2>
+    <div class="tabs" role="tablist">
+      <button class="tab-btn" role="tab" aria-selected="true" data-ex="empty">1. 빈 파츠 라이브러리</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-ex="loading">2. 파츠 등록 · 썸네일 생성 중</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-ex="error">3. 오류 · 용량 초과</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-ex="project">4. 프로젝트 전환 · 자동 저장 복구</button>
+    </div>
+
+    <div class="except-stage">
+      <div class="except-pane on" data-ex-pane="empty">
+        <div class="except-card">
+          <div class="mock-sec"><span>파츠 (0)</span><span>기본 프로젝트</span></div>
+          <div style="text-align:center;padding:18px 8px;border:1px dashed var(--seam-hairline);border-radius:var(--r-block)">
+            <div style="font-size:13px;margin-bottom:4px">등록된 파츠가 없어요</div>
+            <div style="font-size:11.5px;color:var(--sub);margin-bottom:10px">자주 쓰는 버튼·카드 HTML을 등록하거나<br>캔버스에서 고른 요소를 저장해 두세요.</div>
+            <button class="btn-flat" style="background:var(--ink-strong);color:var(--cream);border-color:var(--ink-strong)">+ HTML 파츠 등록</button>
+          </div>
+          <button class="btn-flat" disabled style="opacity:0.45">선택 요소를 파츠로 저장 (선택 없음)</button>
+        </div>
+        <div>
+          <h3>빈 상태 규칙</h3>
+          <ul class="meta-list">
+            <li>프로젝트를 새로 만들거나 처음 진입하면 파츠 0개 안내와 두 가지 진입점(`HTML 파츠 등록`, `선택 요소를 파츠로 저장`)을 보여 준다.</li>
+            <li>캔버스에 선택된 객체가 없으면 `선택 요소를 파츠로 저장` 버튼은 비활성(`disabled`).</li>
+            <li>파츠가 0개일 때 검색 입력란은 숨겨 불필요한 시각 잡음을 줄인다.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="except-pane" data-ex-pane="loading">
+        <div class="except-card">
+          <div class="mock-sec"><span>파츠 등록 중…</span><span>1 / 1</span></div>
+          <div style="padding:12px;background:var(--cream);border-radius:var(--r-block);font-size:12px">
+            격리 iframe에서 파츠를 추출하고 썸네일을 만들고 있어요.
+          </div>
+          <button class="btn-flat">등록 취소</button>
+        </div>
+        <div>
+          <h3>등록 중 · 연타 방지 규칙</h3>
+          <ul class="meta-list">
+            <li>F1-2의 격리 변환기(`sandboxDocument` + `withSandbox`)를 재사용하므로 `<script>` 미실행·외부 요청 0 원칙을 동일하게 지킨다.</li>
+            <li>등록 중 `+ 파츠 등록` 버튼은 비활성, `AbortController`로 취소 가능하며 취소 후 도착한 늦은 결과는 IndexedDB에 쓰지 않는다(불변식 2).</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="except-pane" data-ex-pane="error">
+        <div class="except-card">
+          <div class="alert-box">
+            <b>저장 공간이 부족해요 (QuotaExceededError)</b><br>
+            쓰지 않는 파츠나 프로젝트를 지운 뒤 다시 시도해 주세요.
+          </div>
+          <div class="alert-box">
+            <b>등록할 수 있는 요소가 없어요</b><br>
+            보이는 HTML 요소가 없는 파일은 파츠로 저장할 수 없어요.
+          </div>
+        </div>
+        <div>
+          <h3>오류 처리 규칙</h3>
+          <ul class="meta-list">
+            <li><b>파일 형식/크기:</b> `.html`/`.htm` 외 확장자 또는 5MB 초과 시 등록 거절(기존 목록 변화 없음).</li>
+            <li><b>빈 HTML / 스크립트 전용 HTML:</b> 추출된 리프가 0개이면 저장하지 않고 오류 문구 표시.</li>
+            <li><b>IndexedDB 오류:</b> `QuotaExceededError`·트랜잭션 실패 시 빈 `catch` 없이 명확한 한국어 안내 표시, 기존 메모리 상태 롤백.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="except-pane" data-ex-pane="project">
+        <div class="except-card">
+          <div class="mock-sec"><span>프로젝트 전환</span><span class="pill-state">자동 저장됨</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;font-size:12.5px">
+            <div style="padding:6px 8px;background:var(--ink-strong);color:var(--cream);border-radius:var(--r-block)">기본 프로젝트 · 파츠 4개</div>
+            <div style="padding:6px 8px;background:var(--cream);border:1px solid var(--seam-hairline);border-radius:var(--r-block)">랜딩 시안 v2 · 파츠 7개</div>
+            <button class="btn-flat">+ 새 프로젝트</button>
+          </div>
+          <div style="font-size:11.5px;color:var(--sub);border-top:1px solid var(--seam-hairline);padding-top:8px">
+            프로젝트 삭제 시 확인창: “이 프로젝트의 파츠 7개와 저장된 작업이 함께 삭제됩니다.”
+          </div>
+        </div>
+        <div>
+          <h3>프로젝트 전환 · 자동 저장 복구 규칙</h3>
+          <ul class="meta-list">
+            <li>각 프로젝트는 자기만의 <b>파츠 목록</b>과 <b>마지막 작업 캔버스(자동 저장)</b>를 IndexedDB에 보관한다.</li>
+            <li>프로젝트를 바꾸면 현재 작업 캔버스를 먼저 저장한 뒤(요청 순번 가드 적용), 선택한 프로젝트의 캔버스와 파츠 목록을 불러온다.</li>
+            <li>새로고침하면 마지막 활성 프로젝트의 자동 저장 캔버스를 자동 복구한다(요구사항 Q2·W-01). 마지막 1개 남은 프로젝트는 삭제할 수 없다.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 명세 패널 (#spec) -->
+  <section id="spec">
+    <div class="eyebrow">DESIGN SPECIFICATION PANEL</div>
+    <h2>F2 시안 명세 요약</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:160px">항목</th>
+          <th>내용</th>
+          <th style="width:110px">상태</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>채택안 (추천)</td>
+          <td id="spec-picked">후보 A — 좌측 통합 탭(`레이어 | 파츠`, 204px 유지) + 상단 헤더 프로젝트 전환 드롭다운 (이유: 사용자 결정, F1 레이아웃 계약 보존)</td>
+          <td id="spec-status">확정</td>
+        </tr>
+        <tr>
+          <td>차선 / 탈락안</td>
+          <td>차선: 후보 B(좌측 상하 분할, 204px 유지) / 탈락안: 후보 C(아이콘 레일+서랍, 1150px 폭에서 캔버스 -80px·F1 레이아웃 계약 변경 필요)</td>
+          <td>확정</td>
+        </tr>
+        <tr>
+          <td>레이아웃 값</td>
+          <td>상단 42px(`--paper` + 1px `--seam`), 좌측 204px(`--panel`, `data-align-group="panels:top"`), 우측 256px, 파츠 카드 2열 그리드(곡률 `--r-block` 3px, 썸네일 4:3)</td>
+          <td>확정</td>
+        </tr>
+        <tr>
+          <td>유저 플로우</td>
+          <td>프로젝트 선택/생성 → 좌측 `파츠` 탭 → HTML 파일 등록 또는 캔버스 선택 요소 파츠 저장(둘 다 지원) → 썸네일 카드 드래그 앤 드롭 → 캔버스 드롭 위치에 `origin: "library"` 노드 배치(실행 취소 지원)</td>
+          <td>확정</td>
+        </tr>
+        <tr>
+          <td>저장·복구 정책</td>
+          <td>IndexedDB 단일 DB(`drawyourhtml_v1`), 스토어 3개(`projects`, `parts`, `workspaces`), 새로고침 시 마지막 프로젝트 자동 복구(W-01 F2-1 포함)</td>
+          <td>확정</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+  const grid = document.getElementById('cands-grid');
+  const select = document.getElementById('cand-select');
+  const specPicked = document.getElementById('spec-picked');
+  const labels = {
+    A: '후보 A — 좌측 통합 탭(레이어 | 파츠, 204px 유지) + 상단 헤더 프로젝트 전환 드롭다운',
+    B: '후보 B — 좌측 상하 아코디언 분할(상단 프로젝트·파츠 / 하단 레이어, 204px 유지)',
+    C: '후보 C — 좌측 44px 아이콘 레일 + 240px 확장 서랍(좌측 총 284px)'
+  };
+
+  select.addEventListener('change', () => {
+    const v = select.value;
+    document.querySelectorAll('.cand').forEach((c) => {
+      c.classList.toggle('is-picked', c.dataset.cand === v);
+    });
+    specPicked.textContent = labels[v];
+  });
+
+  document.querySelectorAll('.js-expand').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.target;
+      const card = document.querySelector(`.cand[data-cand="${target}"]`);
+      const expanded = card.classList.toggle('is-expanded');
+      grid.classList.toggle('expanded-mode', expanded);
+      btn.textContent = expanded ? '3열로 돌아가기' : '크게 보기';
+    });
+  });
+
+  document.querySelectorAll('[role="tab"]').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const key = tab.dataset.ex;
+      document.querySelectorAll('[role="tab"]').forEach((t) => {
+        t.setAttribute('aria-selected', String(t === tab));
+      });
+      document.querySelectorAll('.except-pane').forEach((p) => {
+        p.classList.toggle('on', p.dataset.exPane === key);
+      });
+    });
+  });
+</script>
+</body>
+</html>

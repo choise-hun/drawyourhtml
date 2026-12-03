@@ -22,6 +22,8 @@ export class Editor {
   private observer: ResizeObserver;
   private events = new AbortController();
   onGroupText?: (n: Leaf, x: number, y: number, zoom: number) => void;
+  /** 보드나 리프 목록이 바뀔 때(가져오기·편집·실행 취소·복구·비우기) 부른다. 자동 저장 신호. */
+  onChange?: () => void;
   constructor(
     el: HTMLCanvasElement,
     host: HTMLElement,
@@ -180,11 +182,12 @@ export class Editor {
   get dirty() {
     return !!this.board && this.nodes !== this.board.original;
   }
-  load(board: Board) {
+  /** `nodes`를 주면 자동 저장에서 복구한 편집 상태로 연다(실행 취소 기록은 비운다). */
+  load(board: Board, nodes = board.original) {
     this.board = board;
     this.past = [];
     this.future = [];
-    this.nodes = board.original;
+    this.nodes = nodes;
     this.canvas.backgroundImage = new FabricImage(board.background, {
       scaleX: board.artboard.width / board.background.width,
       scaleY: board.artboard.height / board.background.height,
@@ -198,6 +201,19 @@ export class Editor {
     this.setTool('select');
     this.draw([]);
     this.fit();
+    this.onChange?.();
+  }
+  /** 빈 편집기로 되돌린다(보드 없는 프로젝트로 전환할 때). */
+  clear() {
+    this.board = undefined;
+    this.past = [];
+    this.future = [];
+    this.nodes = [];
+    this.canvas.backgroundImage = undefined;
+    this.setTool('select');
+    this.draw([]);
+    this.fit();
+    this.onChange?.();
   }
   fit() {
     const z = Math.max(
@@ -255,6 +271,7 @@ export class Editor {
     this.future = [];
     this.nodes = next;
     this.draw(ids);
+    this.onChange?.();
   }
   update(id: string, patch: Partial<Leaf>) {
     this.commit(
@@ -300,6 +317,7 @@ export class Editor {
       to.push(this.nodes);
       this.nodes = from.pop()!;
       this.draw(ids);
+      this.onChange?.();
     }
   }
   setTool(tool: 'mask' | 'select' | 'pan') {
