@@ -31,6 +31,17 @@ function differences(current, original, prefix = '', fields = [], before = {}) {
 export function toScene(nodes, meta) {
   const original = new Map(meta.original.map((n, z) => [n.id, { node: n, z }]));
   const live = new Set(nodes.map((n) => n.id));
+  // Stacking changes only when imported nodes that still exist change their
+  // relative order. Deleting or adding other nodes shifts `z` but is not a
+  // change of this node (DEF-002).
+  const rank = (list) =>
+    new Map(
+      list
+        .filter((n) => live.has(n.id) && original.has(n.id))
+        .map((n, i) => [n.id, i])
+    );
+  const before = rank(meta.original),
+    after = rank(nodes);
   return {
     schema: 'drawyourhtml.scene/v1',
     exportedAt: meta.exportedAt,
@@ -59,9 +70,13 @@ export function toScene(nodes, meta) {
         if (prior) {
           const old = prior.node;
           const diff = differences(
-            { bbox, style, text, z },
-            { bbox: old.bbox, style: old.style, text: old.text, z: prior.z }
+            { bbox, style, text },
+            { bbox: old.bbox, style: old.style, text: old.text }
           );
+          if (before.get(id) !== after.get(id)) {
+            diff.fields.push('z');
+            diff.before.z = prior.z;
+          }
           change = diff.fields.length
             ? { status: 'modified', ...diff }
             : { status: 'unchanged', fields: [], before: {} };

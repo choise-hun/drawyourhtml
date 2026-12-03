@@ -59,6 +59,47 @@ test('scene/v1 필드·원본·추가·삭제·원래 값', () => {
   assert.equal(toScene([original], meta).nodes[0].change.status, 'unchanged');
   assert.deepEqual(scene.image, { fileName: 'sample.png', pixelRatio: 2 });
 });
+test('삭제·추가로 밀린 z는 다른 객체의 변경이 아니고, 상대 순서가 바뀔 때만 z 변경이다', () => {
+  const nodes = ['n1', 'n2', 'n3'].map((id) => ({
+    ...original,
+    id,
+    source: { ...original.source },
+  }));
+  const base = { ...meta, original: nodes };
+  const mask = { ...nodes[0], id: 'm', kind: 'mask', origin: 'drawn', source: null };
+  // n1 삭제 + 마스킹을 맨 뒤로: 남은 n2·n3의 상대 순서는 그대로
+  const edited = toScene([mask, nodes[1], nodes[2]], base);
+  assert.deepEqual(
+    edited.nodes.map((n) => [n.id, n.z, n.change.status]),
+    [
+      ['m', 0, 'added'],
+      ['n2', 1, 'unchanged'],
+      ['n3', 2, 'unchanged'],
+    ]
+  );
+  assert.deepEqual(edited.removed.map((n) => n.id), ['n1']);
+  // n1 삭제만: n2·n3의 z가 하나씩 당겨져도 변경이 아니다
+  assert.deepEqual(
+    toScene([nodes[1], nodes[2]], base).nodes.map((n) => [n.z, n.change.status]),
+    [
+      [0, 'unchanged'],
+      [1, 'unchanged'],
+    ]
+  );
+  // n3를 n2 뒤로: 둘 다 상대 순서가 바뀜, before.z는 가져온 직후 z
+  const swapped = toScene([nodes[0], nodes[2], nodes[1]], base);
+  assert.deepEqual(swapped.nodes[1].change, {
+    status: 'modified',
+    fields: ['z'],
+    before: { z: 2 },
+  });
+  assert.deepEqual(swapped.nodes[2].change, {
+    status: 'modified',
+    fields: ['z'],
+    before: { z: 1 },
+  });
+  assert.equal(swapped.nodes[0].change.status, 'unchanged');
+});
 test('긴 변에 따라 실제 PNG 배율을 자동 하향한다', () => {
   assert.equal(pixelRatio(1440, 5230), 2);
   assert.equal(pixelRatio(20000, 300), 16384 / 20000);
