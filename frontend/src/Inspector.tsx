@@ -54,6 +54,7 @@ export function Inspector({ editor }: { editor: Editor | null }) {
   return (
     <div className="fields">
       <div>{n.name}</div>
+      <h2>위치·크기</h2>
       {(['x', 'y', 'w', 'h'] as const).map((k) =>
         numeric(
           k.toUpperCase(),
@@ -62,7 +63,11 @@ export function Inspector({ editor }: { editor: Editor | null }) {
           k === 'w' || k === 'h' ? 1 : undefined
         )
       )}
+      <h2>외형·채우기</h2>
+      {numeric('곡률', n.style.radius, (v) => paint({ radius: v }), 0)}
+      {numeric('투명도', n.style.opacity, (v) => paint({ opacity: v }), 0, 1)}
       {picker('배경색', n.style.fill, (v) => paint({ fill: v }))}
+      <h2>외곽선</h2>
       {picker('테두리 색', n.style.stroke, (v) => paint({ stroke: v }))}
       {numeric(
         '테두리 두께',
@@ -70,10 +75,9 @@ export function Inspector({ editor }: { editor: Editor | null }) {
         (v) => paint({ strokeWidth: v }),
         0
       )}
-      {numeric('곡률', n.style.radius, (v) => paint({ radius: v }), 0)}
-      {numeric('투명도', n.style.opacity, (v) => paint({ opacity: v }), 0, 1)}
       {n.text && (
         <>
+          <h2>글자</h2>
           <label>
             내용
             <input

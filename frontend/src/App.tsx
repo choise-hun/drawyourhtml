@@ -197,6 +197,7 @@ export function App() {
                     {n.name}
                   </button>
                 ))}
+              {board && <p className="locked">배경 · 잠김</p>}
             </aside>
           )}
           <section className="stage" ref={stage}>
@@ -262,32 +263,46 @@ export function App() {
             )}
             <nav role="toolbar" aria-label="편집 도구">
               <button
+                aria-label="선택"
                 title="선택 (V)"
                 aria-pressed={e?.tool === 'select'}
                 onClick={() => e?.setTool('select')}
               >
-                선택
+                <svg aria-hidden="true" viewBox="0 0 16 16">
+                  <path d="M3.5 2.5l8.5 5.2-3.7 1.1-1.6 3.7z" />
+                </svg>
+                V
               </button>
               <button
+                aria-label="마스킹"
                 title="마스킹 (M)"
                 aria-pressed={e?.tool === 'mask'}
                 onClick={() => e?.setTool('mask')}
               >
-                마스킹
+                <svg aria-hidden="true" viewBox="0 0 16 16">
+                  <path d="M2.5 3.5h11v9h-11z" />
+                </svg>
+                M
               </button>
               <button
+                aria-label="이동"
                 title="이동 (Space)"
                 aria-pressed={e?.tool === 'pan'}
                 onClick={() => e?.setTool('pan')}
               >
-                이동
+                <svg aria-hidden="true" viewBox="0 0 16 16">
+                  <path d="M8 2v12M2 8h12M8 2l-2 2m2-2 2 2" />
+                </svg>
               </button>
               <button
+                aria-label="맨 앞으로"
                 title="맨 앞으로"
                 disabled={!e?.ids.length}
                 onClick={() => e?.reorder(true, true)}
               >
-                맨 앞으로
+                <svg aria-hidden="true" viewBox="0 0 16 16">
+                  <path d="M2.5 5.5h7v7h-7zM6.5 5V2.5h7v7H10" />
+                </svg>
               </button>
               <button
                 aria-label="실행 취소"

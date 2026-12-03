@@ -37,7 +37,7 @@ module.exports = defineConfig({
     },
   ],
   webServer: {
-    command: 'npx vite build frontend --mode test --outDir ../test-results/vite-preview && npx vite preview frontend --outDir ../test-results/vite-preview --host 127.0.0.1 --port ' + port + ' --strictPort',
+    command: 'npx vite build frontend --mode test --outDir ../test-results/vite-preview && npx vite preview test-results/vite-preview --outDir . --host 127.0.0.1 --port ' + port + ' --strictPort',
     url: baseURL,
     reuseExistingServer: false,
     timeout: 15000,
