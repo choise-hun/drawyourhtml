@@ -14,6 +14,10 @@ function resolveWorkers() {
   return 4;
 }
 
+const port = Number(process.env.PW_PORT || 3000);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Invalid PW_PORT');
+const baseURL = 'http://127.0.0.1:' + port;
+
 module.exports = defineConfig({
   testDir: './test/e2e',
   outputDir: './test-results/playwright',
@@ -21,7 +25,7 @@ module.exports = defineConfig({
   retries: 0,
   workers: resolveWorkers(),
   use: {
-    baseURL: 'http://127.0.0.1:3000',
+    baseURL,
     headless: true,
     locale: 'ko-KR',
     timezoneId: 'Asia/Seoul',
@@ -29,13 +33,13 @@ module.exports = defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { browserName: 'chromium' },
+      use: { browserName: 'chromium', channel: process.env.PW_CHANNEL || undefined },
     },
   ],
   webServer: {
-    command: 'node server.js',
-    url: 'http://127.0.0.1:3000/api/health',
-    reuseExistingServer: !process.env.CI,
+    command: 'npx vite build frontend --mode test --outDir ../test-results/vite-preview && npx vite preview test-results/vite-preview --outDir . --host 127.0.0.1 --port ' + port + ' --strictPort',
+    url: baseURL,
+    reuseExistingServer: false,
     timeout: 15000,
   },
 });

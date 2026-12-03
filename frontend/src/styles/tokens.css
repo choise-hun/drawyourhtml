@@ -1,0 +1,18 @@
+:root {
+  --bg: #cdcdcb;
+  --relief: color-mix(in srgb, var(--strong) 15%, var(--surface));
+  --surface: #bdbdba;
+  --paper: #e6e6e4;
+  --cream: #e9e9e6;
+  --ink: #1d1d1f;
+  --strong: #1c1e2a;
+  --muted: #60605e;
+  --accent: #fb5102;
+  --seam: #b4b4b3;
+  --panel: #dbdbd9;
+  --radius-block: 3px;
+  --radius-card: 6px;
+  --radius-info: 9px;
+  --radius-arch: 18px;
+  --radius-pill: 9999px;
+}

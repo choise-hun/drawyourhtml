@@ -16,7 +16,7 @@ concurrency:
 
 env:
   # TODO(프로젝트): package.json의 @playwright/test 버전과 같게 올린다(다르면 브라우저 실행 파일 불일치)
-  PLAYWRIGHT_VERSION: "1.51.1"
+  PLAYWRIGHT_VERSION: "1.65.2"
 
 jobs:
   # PR이 문서(*.md, docs/, 개발산출물/, 계획/)만 바꿨으면 테스트를 건너뛴다.
@@ -111,7 +111,7 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     container:
       # TODO(프로젝트): 위 PLAYWRIGHT_VERSION과 같은 태그로 올린다(env는 container.image에 못 쓴다)
-      image: mcr.microsoft.com/playwright:v1.51.1-noble
+      image: mcr.microsoft.com/playwright:v1.65.2-noble
       options: --user 1001
     steps:
       - uses: actions/checkout@v5
