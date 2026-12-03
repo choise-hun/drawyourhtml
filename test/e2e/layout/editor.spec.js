@@ -86,3 +86,57 @@ for (const width of [1150, 1280]) {
     await page.screenshot({ path: info.outputPath('align-multi.png') });
   });
 }
+
+// F3-2: 좌측 레이어 그룹 행(▾ 그룹 N + 들여쓴 자식) — 패널 안, 한 줄, 자식 들여쓰기
+for (const width of [1150, 1280]) {
+  test('레이어 그룹 행 배치 ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/');
+    await page.getByLabel('렌더 폭').selectOption('390');
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'group.html',
+      mimeType: 'text/html',
+      buffer: Buffer.from(
+        '<style>body{margin:0;height:300px;background:#aec0d2}button{position:absolute;margin:0;width:80px;height:40px}</style><button style="left:20px;top:20px">가</button><button style="left:160px;top:120px">나</button><button style="left:260px;top:220px">아주 긴 이름을 가진 세 번째 버튼입니다</button>'
+      ),
+    });
+    await expect(page.locator('.layer')).toHaveCount(3);
+    const stage = await page.locator('.upper-canvas').boundingBox();
+    const zoom = (stage.width - 32) / 390;
+    const at = (x, y) => [stage.x + 16 + x * zoom, stage.y + 16 + y * zoom];
+    await page.mouse.click(...at(60, 40));
+    await page.keyboard.down('Shift');
+    await page.mouse.click(...at(300, 240));
+    await page.keyboard.up('Shift');
+    await page.keyboard.press('Control+g');
+    const row = page.locator('.group-row');
+    await expect(row).toHaveCount(1);
+    const panel = await page.locator('.layers').boundingBox();
+    const r = await row.boundingBox();
+    const caret = await row.locator('.caret').boundingBox();
+    const name = await row.locator('.group-name').boundingBox();
+    const kids = await page.locator('.layer.in').evaluateAll((els) =>
+      els.map((e) => e.getBoundingClientRect().toJSON())
+    );
+    const flat = await page.locator('.layer:not(.in)').boundingBox();
+    // 한 줄: ▾와 이름이 같은 줄, 행이 패널 안
+    expect(Math.abs(caret.y + caret.height / 2 - (name.y + name.height / 2))).toBeLessThan(1);
+    expect(r.x).toBeGreaterThanOrEqual(panel.x);
+    expect(r.x + r.width).toBeLessThanOrEqual(panel.x + panel.width);
+    expect(caret.width).toBeGreaterThanOrEqual(24);
+    // 자식 2개, 패널 안, 그룹 밖 행보다 들여쓴 글자 시작
+    expect(kids).toHaveLength(2);
+    for (const k of kids) expect(k.right).toBeLessThanOrEqual(panel.x + panel.width);
+    const pad = await page
+      .locator('.layer.in')
+      .first()
+      .evaluate((e) => parseFloat(getComputedStyle(e).paddingLeft));
+    const flatPad = await page
+      .locator('.layer:not(.in)')
+      .evaluate((e) => parseFloat(getComputedStyle(e).paddingLeft));
+    expect(pad).toBeGreaterThan(flatPad);
+    expect(flat.x).toBe(kids[0].left);
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('layer-group.png') });
+  });
+}

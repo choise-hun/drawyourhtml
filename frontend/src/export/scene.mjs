@@ -28,6 +28,30 @@ function differences(current, original, prefix = '', fields = [], before = {}) {
   }
   return { fields, before };
 }
+/**
+ * 사용자 그룹 묶음(F3-2): 리프가 처음 나오는 순서(아래 → 위)로, 이름은 `meta.groups` 이름표에서,
+ * `bbox`는 구성원 상자를 모두 감싸는 사각형. 그룹이 없으면 `[]`.
+ */
+function groupsOf(nodes, names = []) {
+  const name = new Map(names.map((g) => [g.id, g.name]));
+  const boxes = new Map();
+  for (const { groupId, bbox } of nodes) {
+    if (!groupId) continue;
+    const b = boxes.get(groupId);
+    if (!b) boxes.set(groupId, { x0: bbox.x, y0: bbox.y, x1: bbox.x + bbox.w, y1: bbox.y + bbox.h });
+    else {
+      b.x0 = Math.min(b.x0, bbox.x);
+      b.y0 = Math.min(b.y0, bbox.y);
+      b.x1 = Math.max(b.x1, bbox.x + bbox.w);
+      b.y1 = Math.max(b.y1, bbox.y + bbox.h);
+    }
+  }
+  return [...boxes].map(([id, b]) => ({
+    id,
+    name: name.get(id) ?? '그룹',
+    bbox: { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 },
+  }));
+}
 export function toScene(nodes, meta) {
   const original = new Map(meta.original.map((n, z) => [n.id, { node: n, z }]));
   const live = new Set(nodes.map((n) => n.id));
@@ -54,7 +78,7 @@ export function toScene(nodes, meta) {
       pixelRatio: pixelRatio(meta.artboard.width, meta.artboard.height),
     },
     nodes: nodes.map(
-      ({ id, kind, name, origin, source, bbox, style, text, icons }, z) => {
+      ({ id, kind, name, origin, source, bbox, style, text, icons, groupId }, z) => {
         const prior = original.get(id);
         const children = ['group', 'button', 'input'].includes(kind)
           ? [
@@ -92,10 +116,12 @@ export function toScene(nodes, meta) {
           style,
           text,
           children,
+          groupId: groupId ?? null,
           change,
         };
       }
     ),
+    groups: groupsOf(nodes, meta.groups),
     removed: meta.original
       .filter((n) => !live.has(n.id))
       .map(({ id, kind, source }) => ({ id, kind, source })),

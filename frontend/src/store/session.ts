@@ -222,7 +222,7 @@ export class ProjectSession {
     this.active = project;
     this.parts = parts;
     remember(project.id);
-    if (restored) this.editor.load(restored.board, restored.nodes);
+    if (restored) this.editor.load(restored.board, restored.nodes, workspace?.groups);
     else this.editor.clear();
     clearTimeout(this.timer);
     this.saved = { board: this.editor.board, nodes: this.editor.nodes };
@@ -263,6 +263,7 @@ export class ProjectSession {
         projectId: project.id,
         board: board ? serializeBoard(board) : null,
         nodes: board ? nodes.map(serializeLeaf) : [],
+        groups: board ? this.editor.groupList() : [],
         updatedAt: Date.now(),
       };
     } catch (err) {

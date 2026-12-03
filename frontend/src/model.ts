@@ -31,6 +31,8 @@ export type Leaf = {
   bbox: Bounds & { rotation: number };
   style: Paint;
   text: TypeStyle | null;
+  /** 사용자 그룹 id (F3, FR-GRP-01). 한 단계만 — 그룹에 속하지 않으면 키 자체가 없다. */
+  groupId?: string;
   original?: {
     bbox: Bounds & { rotation: number };
     style: Paint;
@@ -40,6 +42,8 @@ export type Leaf = {
   icons?: { image: HTMLImageElement; bbox: Bounds }[];
   inset?: { x: number; y: number; w: number };
 };
+/** 그룹 이름표. 리프에는 `groupId`만 두고 이름은 작업 공간에 함께 저장한다(F3-2). */
+export type GroupInfo = { id: string; name: string };
 export type Board = {
   source: {
     fileName: string;

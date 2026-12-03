@@ -211,7 +211,8 @@ aside {
 .part .part-delete:focus-visible {
   opacity: 1;
 }
-.layer {
+.layer,
+.group-name {
   border: 0;
   background: transparent;
   text-align: left;
@@ -219,6 +220,26 @@ aside {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* F3-2 한 단계 그룹 행: ▾/▸ 24px(최소 터치 대상 G7a) + 이름, 자식은 ▾ 폭만큼 들여쓴다. */
+.group-row {
+  display: flex;
+  align-items: center;
+}
+.group-row .caret {
+  flex: none;
+  width: 24px;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.group-name {
+  flex: 1;
+  min-width: 0;
+}
+.layer.in {
+  padding-left: 32px;
 }
 .stage {
   position: relative;
