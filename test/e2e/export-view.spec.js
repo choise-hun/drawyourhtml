@@ -67,6 +67,11 @@ test('진행 중 취소는 늦은 파일 읽기를 폐기하고 다시 가져올
   await page.waitForFunction(() => !!window.finishRead);
   await page.getByRole('button', { name: '가져오기 취소' }).click();
   await page.evaluate(() => window.finishRead());
+  // 취소한 가져오기가 끝까지 처리된 뒤에 단언한다(DEF-003)
+  await expect
+    .poll(() => page.evaluate(() => window.__DYH_TEST__.importsSettled()))
+    .toBe(1);
+  expect(await page.evaluate(() => window.__DYH_TEST__.getScene())).toBeNull();
   await expect(
     page.getByRole('heading', { name: 'HTML 파일을 끌어 놓거나 선택' })
   ).toBeVisible();

@@ -102,6 +102,10 @@ test('느린 첫 파일이 두 번째 파일을 덮지 않는다', async ({ page
   ).toBeDisabled();
   await upload(page, 'latest.html', '<p>최신</p>');
   await page.evaluate(() => window.releaseFirst());
+  // 늦은 첫 결과가 끝까지 처리된 뒤에 단언한다(DEF-003)
+  await expect
+    .poll(() => page.evaluate(() => window.__DYH_TEST__.importsSettled()))
+    .toBe(2);
   await expect(page.locator('.layer')).toHaveText('p · 최신');
   expect((await scene(page)).source.fileName).toBe('latest.html');
 });

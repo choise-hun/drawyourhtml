@@ -23,7 +23,8 @@ export function App() {
     file = useRef<HTMLInputElement>(null);
   const editor = useRef<Editor | null>(null),
     pending = useRef<AbortController | null>(null),
-    exportLock = useRef(false);
+    exportLock = useRef(false),
+    settled = useRef(0);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const e = new Editor(canvas.current!, stage.current!, refresh);
@@ -49,6 +50,8 @@ export function App() {
         __DYH_TEST__: {
           getScene: () => (e.board ? sceneFor(e.board, e.nodes) : null),
           getCanvasJSON: () => e.canvas.toObject(),
+          // Finished imports, including cancelled ones: lets E2E wait for a late result.
+          importsSettled: () => settled.current,
         },
       });
     refresh();
@@ -81,6 +84,7 @@ export function App() {
             (err instanceof Error ? err.message : String(err))
         );
     } finally {
+      settled.current++;
       if (pending.current === request) {
         setBusy(false);
         pending.current = null;
