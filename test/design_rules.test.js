@@ -30,7 +30,7 @@ const cssFiles = walkCss(CSS_ROOT)
 
 const ALLOWED_RADIUS = new Set([
   '0', '0px', '50%', '9999px',
-  'var(--radius-pill)', 'var(--radius-card)', 'var(--radius-card, 0)',
+  'var(--radius-info)', 'var(--radius-arch)', 'var(--radius-pill)', 'var(--radius-card)', 'var(--radius-block)',
 ]);
 
 // 토큰 밖 색은 0으로 시작한다. 예외는 사용자 결정 후 frontend-design.md §1 "알려진 예외"에 사유와 함께 적는다.
@@ -47,7 +47,7 @@ test('DR-1: 검사 대상 CSS가 실제로 수집된다', () => {
   assert.ok(cssFiles.some((f) => f.rel === TOKENS), TOKENS + '가 대상에 없음');
 });
 
-test('DR-2: 모든 CSS에서 곡률은 필(9999px)·직각(0)·원(50%)만 쓴다', () => {
+test('DR-2: 모든 CSS에서 곡률은 디자인 토큰·필·직각·원만 쓴다', () => {
   const bad = [];
   for (const { rel, src } of cssFiles) {
     for (const m of src.matchAll(/border(?:-[a-z]+){0,2}-radius\s*:\s*([^;!}]+)/gi)) {

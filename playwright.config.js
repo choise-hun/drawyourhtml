@@ -33,9 +33,9 @@ module.exports = defineConfig({
     },
   ],
   webServer: {
-    command: 'node server.js',
-    url: 'http://127.0.0.1:3000/api/health',
-    reuseExistingServer: !process.env.CI,
+    command: 'npx vite preview frontend --host 127.0.0.1 --port 3000 --strictPort',
+    url: 'http://127.0.0.1:3000/',
+    reuseExistingServer: false,
     timeout: 15000,
   },
 });
