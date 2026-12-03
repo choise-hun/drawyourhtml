@@ -276,21 +276,16 @@ export class Editor {
         const obj = changed.get(n.id);
         if (!obj) return n;
         const b = obj.getBoundingRect();
-        const native = objectFor(n);
+        // Compare with the untouched object: a text glyph run may sit inside its box.
+        const o = objectFor(n).getBoundingRect();
         return {
           ...n,
           bbox: {
             ...n.bbox,
-            x: b.left,
-            y: b.top,
-            w: Math.max(
-              1,
-              (n.bbox.w * b.width) / native.getBoundingRect().width
-            ),
-            h: Math.max(
-              1,
-              (n.bbox.h * b.height) / native.getBoundingRect().height
-            ),
+            x: n.bbox.x + b.left - o.left,
+            y: n.bbox.y + b.top - o.top,
+            w: Math.max(1, (n.bbox.w * b.width) / o.width),
+            h: Math.max(1, (n.bbox.h * b.height) / o.height),
           },
         };
       }),

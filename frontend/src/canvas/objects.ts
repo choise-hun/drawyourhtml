@@ -2,6 +2,7 @@ import {
   Shadow,
   Rect,
   Textbox,
+  FabricText,
   Group,
   FabricImage,
   FabricObject,
@@ -62,12 +63,30 @@ export function objectFor(node: Leaf) {
       fontWeight: t.fontWeight,
       fill: t.color,
       textAlign: t.align,
-      lineHeight: t.lineHeight,
       charSpacing: (1000 * t.letterSpacing) / t.fontSize,
       splitByGrapheme: true,
     });
+    // CSS line-height is a multiple of fontSize; one Fabric line is
+    // fontSize × _fontSizeMult × lineHeight. Never stretch glyphs to fit the box
+    // (DEF-001): the exported fontSize must be the size people see.
+    const linePx = t.lineHeight * t.fontSize;
+    text.set({ lineHeight: t.lineHeight / text._fontSizeMult });
+    // A single source line must stay single even if canvas metrics are a bit wider.
+    if (text.textLines.length > 1 && b.h - 2 * inset.y < linePx * 1.5) {
+      const line = new FabricText(t.content, {
+        fontFamily: t.fontFamily,
+        fontSize: t.fontSize,
+        fontWeight: t.fontWeight,
+        charSpacing: text.charSpacing,
+      });
+      if (line.textLines.length === 1)
+        text.set({ width: Math.max(text.width, Math.ceil(line.width) + 1) });
+    }
     if (node.kind === 'text' && !s.fill && !sw) {
-      text.set({ scaleY: b.h / text.height });
+      // Half-leading: CSS centres the glyph run inside each line box.
+      text.set({
+        top: b.y + Math.max(0, (linePx - t.fontSize * text._fontSizeMult) / 2),
+      });
       obj = text;
     } else {
       rect.set({ left: 0, top: 0, opacity: 1 });

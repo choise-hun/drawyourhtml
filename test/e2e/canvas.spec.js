@@ -82,6 +82,40 @@ test('리프 중복 제거·그라데이션·의사 요소·원본 픽셀 샘플
   expect(parseInt(fill.slice(5, 7), 16)).toBeGreaterThan(220);
   expect(parseInt(fill.slice(1, 3), 16)).toBeLessThan(30);
 });
+test('글자 객체는 세로로 늘리지 않고 원본 한 줄을 유지한다(DEF-001)', async ({
+  page,
+}) => {
+  await setup(
+    page,
+    '<style>body{margin:0;height:300px;background:#fff}p{position:absolute;left:20px;margin:0;font-size:20px}</style><p style="top:20px">보통 줄 Ag</p><p style="top:80px;line-height:32px">고정 줄 높이</p><p style="top:140px;width:60px;line-height:24px">줄바꿈 되는 긴 문장입니다</p>'
+  );
+  const objects = () =>
+    page.evaluate(() =>
+      window.__DYH_TEST__
+        .getCanvasJSON()
+        .objects.map((o) => ({ scaleY: o.scaleY, height: o.height, top: o.top }))
+    );
+  const s = await read(page);
+  const [normal, fixed] = s.nodes;
+  // line-height: normal은 실제 한 줄 상자 높이로 측정한다
+  expect(Math.abs(normal.text.lineHeight * 20 - normal.bbox.h)).toBeLessThanOrEqual(1);
+  expect(fixed.text.lineHeight).toBe(1.6);
+  let objs = await objects();
+  for (const o of objs) expect(o.scaleY).toBe(1);
+  // 원본이 한 줄이면 캔버스에서도 한 줄(Fabric 한 줄 높이 = fontSize × 1.13)
+  expect(objs[0].height).toBeCloseTo(20 * 1.13, 1);
+  expect(objs[1].height).toBeCloseTo(20 * 1.13, 1);
+  // 글자는 줄 상자 안 가운데(half-leading)
+  expect(objs[1].top).toBeCloseTo(80 + (32 - 20 * 1.13) / 2, 1);
+  expect(objs[2].height).toBeGreaterThan(objs[0].height * 1.5);
+  await page.locator('.layer').filter({ hasText: '보통 줄' }).click();
+  await page.getByLabel('H', { exact: true }).fill('120');
+  await expect.poll(async () => (await read(page)).nodes[0].bbox.h).toBe(120);
+  objs = await objects();
+  expect(objs[0].scaleY).toBe(1);
+  expect(objs[0].height).toBeCloseTo(20 * 1.13, 1);
+  expect((await read(page)).nodes[0].text.fontSize).toBe(20);
+});
 test('파일 드롭·2,000개 리프 상한', async ({ page }) => {
   await page.goto('/');
   const transfer = await page.evaluateHandle(() => {

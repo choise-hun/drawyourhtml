@@ -55,6 +55,29 @@ export async function importFile(
       color(win.getComputedStyle(doc.body).backgroundColor) ||
       color(win.getComputedStyle(doc.documentElement).backgroundColor) ||
       '#FFFFFF';
+    // `line-height: normal` depends on the font; measure one line box once per font.
+    const normal = new Map<string, number>();
+    function lineHeight(css: CSSStyleDeclaration, size: number) {
+      if (css.lineHeight !== 'normal') return parseFloat(css.lineHeight) / size;
+      const key = [css.fontStyle, css.fontWeight, size, css.fontFamily].join('|');
+      let ratio = normal.get(key);
+      if (ratio === undefined) {
+        const probe = doc.createElement('div');
+        probe.textContent = '가Ag';
+        probe.style.cssText =
+          'all:initial;position:absolute;visibility:hidden;white-space:nowrap;line-height:normal';
+        probe.style.fontStyle = css.fontStyle;
+        probe.style.fontWeight = css.fontWeight;
+        probe.style.fontSize = size + 'px';
+        probe.style.fontFamily = css.fontFamily;
+        // Outside <body> so the walk over body children is unaffected.
+        doc.documentElement.append(probe);
+        ratio = probe.getBoundingClientRect().height / size || 1.2;
+        probe.remove();
+        normal.set(key, ratio);
+      }
+      return ratio;
+    }
     async function visit(el: Element, run?: Range) {
       const tag = el.localName,
         css = win.getComputedStyle(el),
@@ -161,7 +184,7 @@ export async function importFile(
             align: (['center', 'right'].includes(css.textAlign)
               ? css.textAlign
               : 'left') as 'left' | 'right' | 'center',
-            lineHeight: parseFloat(css.lineHeight) / size || 1.2,
+            lineHeight: lineHeight(css, size) || 1.2,
             letterSpacing: parseFloat(css.letterSpacing) || 0,
           };
       const node: Leaf = {
