@@ -53,6 +53,7 @@ export function App() {
     partJob = useRef<AbortController | null>(null),
     partsSettled = useRef(0),
     exportLock = useRef(false),
+    dropGen = useRef(0),
     dropsSettled = useRef(0),
     settled = useRef(0);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
@@ -69,13 +70,16 @@ export function App() {
         size: n.text!.fontSize * z,
       });
     const s = new ProjectSession(e, refresh, setError, () => {
-      // 프로젝트를 바꾸면 진행 중인 가져오기·파츠 등록 결과가 새 프로젝트에 쓰이지 않게 취소한다.
+      // 프로젝트를 바꾸면 진행 중인 가져오기·파츠 등록·드롭 결과가 새 프로젝트에 쓰이지 않게 취소한다.
       pending.current?.abort();
       pending.current = null;
       setBusy(false);
       partJob.current?.abort();
       partJob.current = null;
       setRegistering(false);
+      dropGen.current++;
+      setInline(null);
+      setWarnings(false);
     });
     session.current = s;
     e.onChange = () => s.changed();
@@ -125,6 +129,7 @@ export function App() {
     return () => {
       pending.current?.abort();
       partJob.current?.abort();
+      dropGen.current++;
       s.dispose();
       e.dispose();
       window.removeEventListener('beforeunload', leave);
@@ -220,22 +225,24 @@ export function App() {
    * (프로젝트 전환·새 가져오기·비우기) 늦게 끝난 결과를 버린다(불변식 2).
    */
   async function dropPart(id: string, clientX: number, clientY: number) {
+    const gen = dropGen.current;
+    const target = e?.board;
     try {
       const part = s?.parts.find((p) => p.id === id);
-      if (!e || !part) return;
-      const target = e.board;
+      if (!e || !part || s?.busy || busy) return;
       if (!target) {
         setError('파츠를 놓으려면 먼저 HTML 파일을 가져와 주세요.');
         return;
       }
       const at = e.scenePoint(clientX, clientY);
       const leaves = await restoreLeaves(part.nodes);
-      if (e.board !== target) return;
+      if (e.board !== target || dropGen.current !== gen || s?.busy) return;
       e.insert(place(leaves, part.width, part.height, at));
     } catch (err) {
-      setError(
-        '파츠를 놓지 못했어요: ' + (err instanceof Error ? err.message : String(err))
-      );
+      if (e && e.board === target && dropGen.current === gen && !s?.busy)
+        setError(
+          '파츠를 놓지 못했어요: ' + (err instanceof Error ? err.message : String(err))
+        );
     } finally {
       dropsSettled.current++;
     }
@@ -261,7 +268,7 @@ export function App() {
   }
   async function deleteProject() {
     if (!s?.active || s.projects.length < 2) return;
-    const { name } = s.active;
+    const { id, name } = s.active;
     let parts = 0;
     try {
       parts = await s.countParts();
@@ -269,6 +276,7 @@ export function App() {
       // 개수를 못 세도 확인 문구만 달라질 뿐 삭제 판단은 사용자에게 맡긴다.
     }
     if (
+      s.active?.id === id &&
       confirm(
         `'${name}' 프로젝트를 삭제할까요?\n이 프로젝트의 파츠 ${parts}개와 저장된 작업이 함께 삭제됩니다.`
       )
@@ -367,7 +375,11 @@ export function App() {
               </span>
             </div>
           )}
-          <span className="filename">
+          <span
+            className="filename"
+            title={board?.source.fileName}
+            data-layout-ignore="G3: 상단 바 한 줄 유지를 위한 파일명 말줄임(전체 이름은 title)"
+          >
             {board?.source.fileName || 'Draw your HTML'}
           </span>
           <select
@@ -415,7 +427,7 @@ export function App() {
             내보내기
           </button>
         </header>
-        {warnings && (
+        {warnings && !!board?.warnings.length && (
           <div className="notice">
             <ul>
               {board?.warnings.map((w, i) => (
@@ -432,7 +444,11 @@ export function App() {
         )}
         <div className="workspace">
           {layers && (
-            <aside className="layers" data-align-group="panels:top">
+            <aside
+              className="layers"
+              data-align-group="panels:top"
+              data-layout-ignore="G1: 사이드바 내부 세로 스크롤 영역(overflow: auto)"
+            >
               <div className="tabs" role="tablist" aria-label="좌측 패널">
                 {TABS.map((t, i) => (
                   <button
@@ -465,6 +481,8 @@ export function App() {
                       <button
                         key={n.id}
                         className="layer"
+                        title={n.name}
+                        data-layout-ignore="G3: 레이어 행 높이 고정을 위한 한 줄 말줄임(전체 이름은 title)"
                         aria-pressed={e.ids.includes(n.id)}
                         onClick={() => e.select([n.id])}
                       >
@@ -616,7 +634,11 @@ export function App() {
               <button onClick={() => e?.fit()}>폭 맞춤</button>
             </nav>
           </section>
-          <aside className="properties" data-align-group="panels:top">
+          <aside
+            className="properties"
+            data-align-group="panels:top"
+            data-layout-ignore="G1: 사이드바 내부 세로 스크롤 영역(overflow: auto)"
+          >
             <div className="section-title">속성</div>
             <Inspector editor={e} />
           </aside>

@@ -115,8 +115,7 @@ export class ProjectSession {
       const target = this.projects.find((p) => p.id === id);
       if (!target || target.id === this.active?.id) return;
       this.interrupt();
-      await this.flush();
-      if (gen !== this.gen) return;
+      if (!(await this.flush()) || gen !== this.gen) return;
       await this.open(target, gen);
     });
   }
@@ -125,7 +124,7 @@ export class ProjectSession {
     return this.run(async (gen) => {
       const store = this.need();
       this.interrupt();
-      await this.flush();
+      if (!(await this.flush()) || gen !== this.gen) return;
       const project = await store.createProject(name);
       this.projects = [...this.projects, project];
       if (gen !== this.gen) return;
@@ -248,16 +247,16 @@ export class ProjectSession {
     this.notify();
   }
 
-  /** 대기 중인 변경을 바로 쓴다. 직렬화는 동기라 호출 순서대로 트랜잭션이 만들어진다. */
-  flush(): Promise<void> {
+  /** 대기 중인 변경을 바로 쓴다. 직렬화는 동기라 호출 순서대로 트랜잭션이 만들어진다. 저장 실패 시 `false`. */
+  flush(): Promise<boolean> {
     clearTimeout(this.timer);
     this.timer = undefined;
     const project = this.active,
       store = this.store;
-    if (!project || !store) return Promise.resolve();
+    if (!project || !store) return Promise.resolve(true);
     const { board, nodes } = this.editor;
     if (board === this.saved.board && nodes === this.saved.nodes)
-      return Promise.resolve();
+      return Promise.resolve(true);
     let workspace: Workspace;
     try {
       workspace = {
@@ -270,7 +269,7 @@ export class ProjectSession {
       this.status = 'error';
       this.onError(message(err));
       this.notify();
-      return Promise.resolve();
+      return Promise.resolve(false);
     }
     const seq = ++this.saveSeq;
     this.status = 'saving';
@@ -279,7 +278,7 @@ export class ProjectSession {
       .putWorkspace(workspace)
       .then(
         () => {
-          if (seq !== this.saveSeq) return;
+          if (seq !== this.saveSeq) return true;
           this.saved = { board, nodes };
           const p = this.projects.find((x) => x.id === project.id);
           if (p) p.updatedAt = workspace.updatedAt;
@@ -287,11 +286,13 @@ export class ProjectSession {
             this.editor.board === board && this.editor.nodes === nodes
               ? 'saved'
               : 'pending';
+          return true;
         },
         (err) => {
-          if (seq !== this.saveSeq) return;
+          if (seq !== this.saveSeq) return false;
           this.status = 'error';
           this.onError(message(err));
+          return false;
         }
       )
       .finally(() => {

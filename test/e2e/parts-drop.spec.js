@@ -166,3 +166,43 @@ test('드롭 처리 중 보드가 바뀌면 늦게 끝난 파츠를 새 보드�
   expect(after.nodes.map((n) => n.origin)).toEqual(['imported', 'imported']);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('드롭 이미지 해석 실패가 프로젝트 전환 뒤에 도착해도 새 프로젝트에 오류를 띄우지 않는다(DEF-013)', async ({ page }) => {
+  const pixel =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+  const before = await hook(page, 'partsSettled');
+  await page.getByLabel('HTML 파츠 파일').setInputFiles({
+    name: 'logo.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from(
+      `<style>body{margin:0}img{position:absolute;left:10px;top:10px;width:40px;height:40px}</style><img src="${pixel}" alt="logo">`
+    ),
+  });
+  await expect.poll(() => hook(page, 'partsSettled')).toBeGreaterThan(before);
+  await dropFile(page, 'demo.html', sample);
+  await expect.poll(async () => (await scene(page))?.source.fileName).toBe('demo.html');
+
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    let held = false;
+    HTMLImageElement.prototype.decode = function () {
+      if (held) return decode.call(this);
+      held = true;
+      return new Promise((_, reject) => {
+        window.__rejectDecode = () => reject(new DOMException('Decode failed', 'EncodingError'));
+      });
+    };
+  });
+
+  const settled = await hook(page, 'dropsSettled');
+  await card(page).dragTo(upper(page), { targetPosition: { x: 240, y: 120 } });
+  await page.waitForFunction(() => window.__rejectDecode);
+
+  page.once('dialog', (d) => d.accept('두번째'));
+  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await hook(page, 'projectsIdle');
+  await page.evaluate(() => window.__rejectDecode());
+  await expect.poll(() => hook(page, 'dropsSettled')).toBeGreaterThan(settled);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await scene(page)).toBeNull();
+});
