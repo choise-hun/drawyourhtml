@@ -380,7 +380,7 @@ export class Editor {
     }
   }
   private key = (e: KeyboardEvent) => {
-    if (window.innerWidth < 1150) return;
+    if (e.defaultPrevented || window.innerWidth < 1150) return;
     if (
       (e.target as HTMLElement)?.closest(
         'input,textarea,select,[contenteditable=true]'

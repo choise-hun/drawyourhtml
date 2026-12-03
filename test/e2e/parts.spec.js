@@ -145,6 +145,75 @@ test('선택 요소 저장·검색·삭제(확인)·프로젝트별 목록', asy
   expect((await checkLayout(page, { width: 1280 })).fails).toEqual([]);
 });
 
+test('탭 화살표 전환 무간섭(DEF-011)·긴 이름 정렬 G3(DEF-012)·파츠 보유 프로젝트 연쇄 삭제(DEF-014)', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles(html('쇼핑몰_프로모션_메인_랜딩페이지_시안_최종본_v2.html', sample));
+  await expect
+    .poll(async () => (await hook(page, 'getScene'))?.source.fileName)
+    .toContain('쇼핑몰');
+
+  // DEF-011: 객체가 선택된 상태에서 좌측 탭을 화살표 키로 옮겨도 캔버스 객체는 움직이지 않는다.
+  await page.locator('.layer').last().click();
+  const tabLayers = page.getByRole('tab', { name: '레이어' });
+  await tabLayers.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(partsTab(page)).toHaveAttribute('aria-selected', 'true');
+  const afterKey = await hook(page, 'getScene');
+  expect(afterKey.nodes[0].bbox.x).toBe(30);
+  expect(afterKey.nodes[0].change.status).toBe('unchanged');
+
+  // DEF-012: 40자 이내 긴 파츠 이름과 긴 파일명·호버 상태에서 1150·1280 정렬 규격 통과.
+  await registerHtml(page, '메인 히어로 CTA 버튼 컴포넌트 긴 이름 확인용.html', cta);
+  await cards(page).first().hover();
+  expect((await checkLayout(page, { width: 1150 })).fails).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect((await checkLayout(page, { width: 1280 })).fails).toEqual([]);
+
+  // DEF-014: 파츠가 있는 프로젝트를 지우면 확인 문구에 파츠 수를 알리고 IndexedDB parts 레코드도 함께 지운다.
+  const firstProjectId = await idle(page);
+  page.once('dialog', (d) => d.accept('남길 프로젝트'));
+  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await idle(page);
+  await picker(page).selectOption({ value: firstProjectId });
+  await idle(page);
+
+  let confirmText = '';
+  page.once('dialog', (d) => {
+    confirmText = d.message();
+    d.accept();
+  });
+  await page.getByRole('button', { name: '삭제', exact: true }).click();
+  await expect(picker(page).locator('option')).toHaveText(['남길 프로젝트']);
+  await idle(page);
+  expect(confirmText).toContain('파츠 1개와 저장된 작업이 함께 삭제됩니다.');
+
+  const orphanCount = await page.evaluate(
+    (pid) =>
+      new Promise((resolve, reject) => {
+        const openReq = indexedDB.open('drawyourhtml_v1', 1);
+        openReq.onerror = () => reject(openReq.error);
+        openReq.onsuccess = () => {
+          const db = openReq.result;
+          const tx = db.transaction('parts');
+          const countReq = tx.objectStore('parts').index('projectId').count(pid);
+          countReq.onsuccess = () => {
+            db.close();
+            resolve(countReq.result);
+          };
+          countReq.onerror = () => {
+            db.close();
+            reject(countReq.error);
+          };
+        };
+      }),
+    firstProjectId
+  );
+  expect(orphanCount).toBe(0);
+});
+
 test('빈 HTML·잘못된 파일은 등록하지 않는다', async ({ page }) => {
   await partsTab(page).click();
   await registerHtml(page, 'empty.html', '<script>document.write("x")</script><p hidden>숨김</p>');

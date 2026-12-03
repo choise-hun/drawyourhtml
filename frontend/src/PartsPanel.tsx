@@ -107,7 +107,12 @@ export function PartsPanel(props: {
               <span className="part-thumb">
                 <img src={p.thumbnailDataUrl} alt="" draggable={false} />
               </span>
-              <span className="part-name">{p.name}</span>
+              <span
+                className="part-name"
+                data-layout-ignore="G3: 파츠 카드 높이 고정을 위한 한 줄 말줄임(전체 이름은 카드 title)"
+              >
+                {p.name}
+              </span>
               <button
                 className="part-delete"
                 aria-label={`${p.name} 삭제`}

@@ -119,8 +119,14 @@ test('가져오는 중 프로젝트 전환은 가져오기를 취소한다', asy
   expect(await scene(page)).toBeNull();
 });
 
-test('저장 공간 부족(QuotaExceededError) 시 저장 실패 표찰과 안내 문구를 보여 준다', async ({ page }) => {
-  await page.addInitScript(() => {
+test('저장 공간 부족(QuotaExceededError) 시 저장 실패 표찰을 보여 주고 전환·생성으로 미저장 편집을 잃지 않는다(DEF-010)', async ({ page }) => {
+  page.once('dialog', (d) => d.accept('두번째'));
+  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await idle(page);
+  await picker(page).selectOption({ label: '기본 프로젝트' });
+  await idle(page);
+
+  await page.evaluate(() => {
     const origPut = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) {
       if (this.name === 'workspaces') {
@@ -135,12 +141,25 @@ test('저장 공간 부족(QuotaExceededError) 시 저장 실패 표찰과 안�
       return origPut.apply(this, args);
     };
   });
-  await page.goto('/');
-  await idle(page);
   await upload(page);
+  await page.locator('.layer').last().click();
+  await page.keyboard.press('Shift+ArrowRight');
   await expect.poll(() => hook(page, 'saveStatus')).toBe('error');
   await expect(page.locator('.save-state')).toHaveText('저장 실패');
   await expect(
     page.getByText('저장 공간이 부족해요. 쓰지 않는 파츠나 프로젝트를 지운 뒤 다시 시도해 주세요.')
   ).toBeVisible();
+
+  // 선행 flush 실패 시 전환·새 프로젝트 생성을 중단해 현재 편집과 실패 상태를 지킨다(DEF-010).
+  await picker(page).selectOption({ label: '두번째' });
+  await idle(page);
+  await expect(picker(page).locator('option:checked')).toHaveText('기본 프로젝트');
+  await expect(page.locator('.save-state')).toHaveText('저장 실패');
+  expect((await scene(page)).nodes[0].bbox.x).toBeCloseTo(40, 0);
+
+  page.once('dialog', (d) => d.accept('세번째'));
+  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await idle(page);
+  await expect(picker(page).locator('option')).toHaveText(['기본 프로젝트', '두번째']);
+  expect((await scene(page)).nodes[0].bbox.x).toBeCloseTo(40, 0);
 });
