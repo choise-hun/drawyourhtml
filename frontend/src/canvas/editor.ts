@@ -7,8 +7,12 @@ import {
   util,
   type FabricObject,
 } from 'fabric';
+import { AligningGuidelines } from './aligning.mjs';
 import { objectFor } from './objects';
+import { alignBoxes, type AlignMode } from './align.mjs';
 import { plain, type Leaf, type Board } from '../model';
+/** 맞춤선이 붙는 거리. `AligningGuidelines`가 `margin / zoom`으로 바꿔 쓰므로 화면 px다(FR-SNP-01). */
+export const SNAP_MARGIN = 4;
 export class Editor {
   canvas: Canvas;
   board?: Board;
@@ -22,6 +26,7 @@ export class Editor {
   private end?: Point;
   private observer: ResizeObserver;
   private events = new AbortController();
+  private guides: AligningGuidelines;
   onGroupText?: (n: Leaf, x: number, y: number, zoom: number) => void;
   /** 보드나 리프 목록이 바뀔 때(가져오기·편집·실행 취소·복구·비우기) 부른다. 자동 저장 신호. */
   onChange?: () => void;
@@ -39,6 +44,14 @@ export class Editor {
       c.setDimensions({ width: host.clientWidth, height: host.clientHeight });
     });
     this.observer.observe(host);
+    // 스냅 맞춤선(FR-SNP-01): 끌기·크기 조절 중 다른 리프와 아트보드의 가장자리·가운데에 붙는다.
+    // 방향키 이동은 Fabric 변형 이벤트가 아니라 commit이라 붙지 않는다.
+    this.guides = new AligningGuidelines(c, {
+      margin: SNAP_MARGIN,
+      width: 1,
+      color: getComputedStyle(host).getPropertyValue('--accent').trim(),
+      getObjectsByTarget: (target) => this.snapTargets(target),
+    });
     for (const event of [
       'selection:created',
       'selection:updated',
@@ -296,6 +309,43 @@ export class Editor {
       [id]
     );
   }
+  /**
+   * 맞춤선 기준: 끄는 대상(또는 다중 선택의 구성원)을 뺀 화면 안 리프의 바깥 상자 + 아트보드.
+   * 리프가 Fabric Group(글자·아이콘 묶음)이어도 안쪽 조각이 아니라 리프 상자에 붙게 한다.
+   */
+  private snapTargets(target: FabricObject) {
+    const moving = new Set<FabricObject>(
+      target instanceof ActiveSelection ? target.getObjects() : [target]
+    );
+    const out = new Set<FabricObject>();
+    for (const o of this.canvas.getObjects())
+      if (o.visible && !moving.has(o) && o.isOnScreen()) out.add(o);
+    // 배경 이미지는 아트보드와 같은 크기·원점이라 가장자리·가운데가 곧 아트보드의 것이다.
+    const artboard = this.canvas.backgroundImage;
+    if (artboard) out.add(artboard);
+    return out;
+  }
+  /**
+   * 선택한 리프를 정렬·분산한다(FR-ALN-01). 바뀐 값이 없으면 기록하지 않는다
+   * (실행 취소 단계·자동 저장이 늘지 않음, `reorder`와 같은 규칙).
+   */
+  align(mode: AlignMode) {
+    const ids = this.ids;
+    const picked = this.nodes.filter((n) => ids.includes(n.id));
+    const moved = alignBoxes(
+      picked.map((n) => n.bbox),
+      mode
+    );
+    const next = new Map(picked.map((n, i) => [n.id, moved[i]]));
+    let changed = false;
+    const nodes = this.nodes.map((n) => {
+      const b = next.get(n.id);
+      if (!b || (b.x === n.bbox.x && b.y === n.bbox.y)) return n;
+      changed = true;
+      return { ...n, bbox: b };
+    });
+    if (changed) this.commit(nodes, ids);
+  }
   private capture() {
     const ids = this.ids;
     this.canvas.discardActiveObject();
@@ -445,6 +495,7 @@ export class Editor {
   };
   dispose() {
     this.events.abort();
+    this.guides.dispose();
     this.observer.disconnect();
     void this.canvas.dispose();
   }
