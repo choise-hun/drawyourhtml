@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>dyh-spec v1 fixture</title>
+<script>parent.document.title = 'changed';</script>
+<style>
+  body { margin:0; padding:48px; display:flex; flex-direction:column; gap:48px; background:#F2F2F0;
+         font-family:system-ui, sans-serif; }
+  [data-dyh-state] { position:relative; width:390px; min-height:844px; overflow:hidden; background:#FFFFFF; }
+  [data-dyh-kind="overlay"] { background:transparent; }
+  .title { position:absolute; left:24px; top:32px; margin:0; font-size:24px; line-height:32px; }
+  [data-dyh-variant="A"] .title { color:#112233; }
+  [data-dyh-variant="B"] .title { color:#445566; }
+  [data-dyh-variant="C"] .title { color:#778899; }
+  [data-dyh-variant="B"] [data-dyh-state="default"] { min-height:700px; background:#EEF4FF; }
+  .del { position:absolute; left:24px; top:120px; width:120px; height:48px; border:0; border-radius:0;
+         background:#FF0000; color:#FFFFFF; font-size:16px; }
+  .save { position:absolute; left:24px; top:200px; width:120px; height:48px; border:0; border-radius:0;
+          background:#0000FF; color:#FFFFFF; font-size:16px; }
+  .link { position:absolute; left:24px; top:280px; color:#0000EE; font-size:16px; }
+  .note { position:absolute; left:24px; top:340px; font-size:16px; }
+  .remote { position:absolute; left:24px; top:400px; width:40px; height:24px; }
+  .backdrop { position:absolute; inset:0; background:rgba(0,0,0,0.4); }
+  .sheet { position:absolute; left:24px; top:300px; }
+  .confirm { position:absolute; left:48px; top:420px; width:140px; height:48px; border:0; border-radius:0;
+             background:#00AA00; color:#FFFFFF; font-size:16px; }
+  [data-dyh-variant="C"] p:nth-child(2) { color:#AA0000; }
+  .tile { position:absolute; left:24px; top:100px; margin:0; font-size:16px; }
+</style>
+</head>
+<body data-dyh-spec="1" data-dyh-width="390">
+  <!-- 후보 3개, 6 프레임 -->
+  <section data-dyh-variant="A" data-dyh-label="A · 카드형" data-dyh-recommended>
+    <div data-dyh-state="default" data-dyh-state-label="기본 화면">
+      <h1 class="title">내 메모</h1>
+      <button class="del" data-dyh-goto="delete-modal">삭제</button>
+      <button class="save" data-dyh-toast="  저장했어요  ">저장</button>
+      <a class="link" data-dyh-goto="empty">빈 화면 보기</a>
+      <div class="note" data-dyh-goto="empty">상자 이동</div>
+      <img class="remote" src="https://example.org/remote.png" alt="">
+    </div>
+    <div data-dyh-state="delete-modal" data-dyh-state-label="삭제 확인" data-dyh-kind="overlay" data-dyh-base="default">
+      <div class="backdrop"></div>
+      <div class="sheet"><svg width="342" height="180"><rect width="342" height="180" rx="18" fill="#FFFFFF"/></svg></div>
+      <button class="confirm" data-dyh-goto="nowhere" data-dyh-toast="삭제했어요">삭제</button>
+    </div>
+    <div data-dyh-state="empty" data-dyh-state-label="빈 상태">
+      <h1 class="title">메모가 없어요</h1>
+      <button class="save" data-dyh-toast="   ">새 메모</button>
+    </div>
+  </section>
+  <section data-dyh-variant="B" data-dyh-label="B · 목록형">
+    <div data-dyh-state="default" data-dyh-state-label="기본 화면">
+      <h1 class="title">목록</h1>
+    </div>
+    <div data-dyh-state="sheet" data-dyh-state-label="시트" data-dyh-kind="overlay" data-dyh-base="default">
+      <div class="backdrop"></div>
+      <button class="confirm" data-dyh-goto="default">닫기</button>
+    </div>
+  </section>
+  <section data-dyh-variant="C" data-dyh-label="C · 타일형">
+    <div data-dyh-state="default" data-dyh-state-label="기본 화면">
+      <h1 class="title">타일</h1>
+      <p class="tile">첫째 타일</p>
+    </div>
+  </section>
+</body>
+</html>

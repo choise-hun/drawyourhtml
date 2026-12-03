@@ -10,6 +10,7 @@ import { PartsPanel, PART_MIME } from './PartsPanel';
 import { layerRows } from './canvas/groups.mjs';
 import { glassGate } from './canvas/glass.mjs';
 import type { Leaf } from './model';
+import type { ImportedDocument } from './import/spec';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -61,6 +62,10 @@ export function App() {
     dropGen = useRef(0),
     dropsSettled = useRef(0),
     settled = useRef(0);
+  // F4-1 표준 문서 가져오기는 F4-2 전까지 테스트 모드 훅으로만 부른다(사용자 파일 선택은 한 장 경로 유지, R2).
+  const docJob = useRef<AbortController | null>(null),
+    docLatest = useRef<ImportedDocument | null>(null),
+    docsSettled = useRef(0);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const e = new Editor(canvas.current!, stage.current!, refresh);
@@ -79,6 +84,8 @@ export function App() {
       pending.current?.abort();
       pending.current = null;
       setBusy(false);
+      docJob.current?.abort();
+      docJob.current = null;
       partJob.current?.abort();
       partJob.current = null;
       setRegistering(false);
@@ -105,6 +112,7 @@ export function App() {
     window.addEventListener('beforeunload', leave);
     document.addEventListener('visibilitychange', hide);
     const glassHeld: (() => void)[] = [];
+    const docHeld: ((fail: boolean) => void)[] = [];
     if (import.meta.env.MODE === 'test')
       Object.assign(window, {
         __DYH_TEST__: {
@@ -135,6 +143,62 @@ export function App() {
             return all.length;
           },
           heldGlass: () => glassHeld.length,
+          // F4-1: 표준 문서 변환 진입점. 새 요청·프로젝트 전환이 이전 요청을 취소하고, 소유 요청만 결과를 남긴다.
+          importDocument: async (input: File, w: number) => {
+            docJob.current?.abort();
+            const job = new AbortController();
+            docJob.current = job;
+            try {
+              const { importDocument } = await import('./import/read');
+              const { summarize } = await import('./import/spec');
+              job.signal.throwIfAborted();
+              const doc = await importDocument(input, w, job.signal);
+              job.signal.throwIfAborted();
+              docLatest.current = doc;
+              return summarize(doc);
+            } catch (err) {
+              if (job.signal.aborted) return { aborted: true };
+              return {
+                error:
+                  '가져오기에 실패했어요: ' +
+                  (err instanceof Error ? err.message : String(err)),
+              };
+            } finally {
+              docsSettled.current++;
+              if (docJob.current === job) docJob.current = null;
+            }
+          },
+          documentResult: async () => {
+            const { summarize } = await import('./import/spec');
+            return docLatest.current && summarize(docLatest.current);
+          },
+          documentPixel: async (
+            v: string,
+            st: string,
+            layer: 'background' | 'overlay',
+            x: number,
+            y: number
+          ) =>
+            (await import('./import/spec')).pixelAt(docLatest.current, v, st, layer, x, y),
+          documentsSettled: () => docsSettled.current,
+          // 다음 프레임 촬영 count개를 붙잡았다가 풀기(뒤 요청은 그대로 지나감). fail이면 붙잡힌 프레임을 실패시킨다.
+          holdDocument: async (count = 1) => {
+            const gate = (await import('./import/spec')).specGate;
+            let left = count;
+            gate.wait = () => {
+              if (--left <= 0) gate.wait = null;
+              return new Promise<void>((resolve, reject) =>
+                docHeld.push((fail) => (fail ? reject(Error('지연 실패')) : resolve()))
+              );
+            };
+          },
+          releaseDocument: async (fail = false) => {
+            (await import('./import/spec')).specGate.wait = null;
+            const all = docHeld.splice(0);
+            for (const r of all) r(fail);
+            return all.length;
+          },
+          heldDocument: () => docHeld.length,
           getParts: () =>
             s.parts.map((p) => ({
               id: p.id,
@@ -150,6 +214,7 @@ export function App() {
     refresh();
     return () => {
       pending.current?.abort();
+      docJob.current?.abort();
       partJob.current?.abort();
       dropGen.current++;
       s.dispose();

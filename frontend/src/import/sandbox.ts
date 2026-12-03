@@ -96,7 +96,8 @@ export function sandboxDocument(input: string) {
     ).childNodes
   );
   const html = serialize(tree);
-  return { html, blocked, scripts };
+  // tree: F4 표준 문서가 같은 정제 결과에서 프레임별 문서를 만들 때 다시 파싱하지 않게 돌려준다.
+  return { html, blocked, scripts, tree };
 }
 
 export async function withSandbox<T>(
@@ -115,11 +116,14 @@ export async function withSandbox<T>(
   const loaded = new Promise<void>(
     (resolve) => (frame.onload = () => resolve())
   );
-  const aborted = new Promise<never>((_, reject) =>
-    signal.addEventListener('abort', () => reject(signal.reason), {
-      once: true,
-    })
-  );
+  let stop = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    // 프레임마다 같은 신호로 부르므로(F4) 끝나면 리스너를 떼어 쌓이지 않게 한다.
+    stop = () => signal.removeEventListener('abort', onAbort);
+  });
+  aborted.catch(() => undefined);
   signal.throwIfAborted();
   frame.srcdoc = input;
   document.body.append(frame);
@@ -152,6 +156,7 @@ export async function withSandbox<T>(
       })(),
     ]);
   } finally {
+    stop();
     frame.remove();
   }
 }

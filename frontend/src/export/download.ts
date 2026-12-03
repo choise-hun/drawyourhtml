@@ -33,13 +33,17 @@ function save(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-export async function download(
+/**
+ * 보드 배경 + 리프를 정적 캔버스 하나에 그린다. 내보내기 PNG와 F4 오버레이 합성(base 리프)이
+ * 같은 함수를 쓴다(F4-1 R6 — 렌더 경로를 둘로 나누지 않는다). `use`가 끝나면 캔버스를 정리한다.
+ */
+export async function renderStatic<T>(
   board: Board,
   nodes: Leaf[],
-  groups: GroupInfo[] = []
+  ratio: number,
+  use: (el: HTMLCanvasElement) => T | Promise<T>
 ) {
-  const { width, height } = board.artboard,
-    ratio = pixelRatio(width, height);
+  const { width, height } = board.artboard;
   const canvas = new StaticCanvas(undefined, {
     width: Math.floor(width * ratio),
     height: Math.floor(height * ratio),
@@ -64,19 +68,30 @@ export async function download(
     );
     canvas.add(...objects);
     canvas.renderAll();
-    const png = await new Promise<Blob>((resolve, reject) =>
-      canvas.lowerCanvasEl.toBlob((b) =>
-        b ? resolve(b) : reject(Error('PNG 생성 실패'))
-      )
-    );
-    const scene = sceneFor(board, nodes, groups),
-      name = scene.image.fileName;
-    save(png, name);
-    save(
-      new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' }),
-      name.replace(/\.png$/, '.json')
-    );
+    return await use(canvas.lowerCanvasEl);
   } finally {
     await canvas.dispose();
   }
+}
+export async function download(
+  board: Board,
+  nodes: Leaf[],
+  groups: GroupInfo[] = []
+) {
+  const png = await renderStatic(
+    board,
+    nodes,
+    pixelRatio(board.artboard.width, board.artboard.height),
+    (el) =>
+      new Promise<Blob>((resolve, reject) =>
+        el.toBlob((b) => (b ? resolve(b) : reject(Error('PNG 생성 실패'))))
+      )
+  );
+  const scene = sceneFor(board, nodes, groups),
+    name = scene.image.fileName;
+  save(png, name);
+  save(
+    new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' }),
+    name.replace(/\.png$/, '.json')
+  );
 }
