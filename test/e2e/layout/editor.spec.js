@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { checkLayout } = require('../support/layout-check');
 const { installFakeCloud } = require('../support/fake-cloud');
+const { setRenderWidth } = require('../support/project-ui');
 
 for (const width of [390, 768, 1150, 1280]) {
   test('편집기 배치 ' + width, async ({ page }, info) => {
@@ -43,7 +44,7 @@ for (const width of [1150, 1280]) {
   test('정렬 줄 배치 ' + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
-    await page.getByLabel('렌더 폭').selectOption('390');
+    await setRenderWidth(page, 390);
     await page.locator('input[type=file]').setInputFiles({
       name: 'align.html',
       mimeType: 'text/html',
@@ -93,7 +94,7 @@ for (const width of [1150, 1280]) {
   test('레이어 그룹 행 배치 ' + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
-    await page.getByLabel('렌더 폭').selectOption('390');
+    await setRenderWidth(page, 390);
     await page.locator('input[type=file]').setInputFiles({
       name: 'group.html',
       mimeType: 'text/html',
@@ -147,7 +148,7 @@ for (const width of [1150, 1280]) {
   test('재질 구역 배치 ' + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/');
-    await page.getByLabel('렌더 폭').selectOption('390');
+    await setRenderWidth(page, 390);
     await page.locator('input[type=file]').setInputFiles({
       name: 'glass.html',
       mimeType: 'text/html',

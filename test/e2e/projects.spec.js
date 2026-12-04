@@ -1,5 +1,15 @@
 // F2-1: IndexedDB 프로젝트 저장소 · 프로젝트 생성/전환/삭제 · 자동 저장 새로고침 복구(W-01)
 const { test, expect } = require('@playwright/test');
+const {
+  createProject,
+  deleteProject,
+  homeCard,
+  openHome,
+  openProjectMenu,
+  projectTab,
+  projectTabs,
+  renameProject,
+} = require('./support/project-ui');
 const sample =
   '<style>*{box-sizing:border-box}body{margin:0;background:#abcdee;height:400px}button{position:absolute;left:30px;top:20px;width:120px;height:48px;background:#fafafa}p{position:absolute;top:100px;left:30px}</style><button>담기</button><p>설명</p>';
 const input = (p) => p.locator('input[type=file]');
@@ -9,7 +19,6 @@ async function idle(p) {
   await p.waitForFunction(() => window.__DYH_TEST__);
   return hook(p, 'projectsIdle');
 }
-const picker = (p) => p.getByRole('combobox', { name: '프로젝트' });
 // 시각에 따라 바뀌는 값을 뺀 장면 비교용 요약
 const shape = (s) => s && { source: s.source, nodes: s.nodes, removed: s.removed };
 async function saved(p) {
@@ -27,8 +36,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('편집 내용 자동 저장 후 새로고침 복구', async ({ page }) => {
-  await expect(picker(page)).toHaveValue(/.+/);
-  await expect(picker(page).locator('option:checked')).toHaveText('기본 프로젝트');
+  await expect(projectTabs(page)).toHaveText(['기본 프로젝트']);
+  await expect(projectTab(page, '기본 프로젝트')).toHaveAttribute('aria-selected', 'true');
   await upload(page);
   await page.locator('.layer').last().click();
   await page.keyboard.press('Shift+ArrowRight');
@@ -49,45 +58,48 @@ test('편집 내용 자동 저장 후 새로고침 복구', async ({ page }) => 
 });
 
 test('프로젝트 생성·전환·이름·삭제', async ({ page }) => {
-  const remove = page.getByRole('button', { name: '삭제' });
-  await expect(remove).toBeDisabled(); // 마지막 1개는 삭제할 수 없다.
+  const menu = await openProjectMenu(page);
+  await expect(menu.getByRole('menuitem', { name: '프로젝트 삭제' })).toHaveAttribute('aria-disabled', 'true'); // 마지막 1개는 삭제할 수 없다.
+  await page.keyboard.press('Escape');
   await upload(page);
   await saved(page);
   const first = shape(await scene(page));
 
-  page.once('dialog', (d) => d.accept('두번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '두번째');
   await idle(page);
-  await expect(picker(page).locator('option:checked')).toHaveText('두번째');
+  await expect(projectTab(page, '두번째')).toHaveAttribute('aria-selected', 'true');
   expect(await scene(page)).toBeNull();
-  await expect(remove).toBeEnabled();
+  const menu2 = await openProjectMenu(page);
+  await expect(menu2.getByRole('menuitem', { name: '프로젝트 삭제' })).not.toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
 
-  await picker(page).selectOption({ label: '기본 프로젝트' });
+  await projectTab(page, '기본 프로젝트').click();
   await idle(page);
   expect(shape(await scene(page))).toEqual(first);
 
-  page.once('dialog', (d) => d.accept('메인 시안'));
-  await page.getByRole('button', { name: '이름' }).click();
+  await renameProject(page, '메인 시안');
   await idle(page);
-  await expect(picker(page).locator('option:checked')).toHaveText('메인 시안');
+  await expect(projectTab(page, '메인 시안')).toHaveAttribute('aria-selected', 'true');
 
-  await picker(page).selectOption({ label: '두번째' });
+  await projectTab(page, '두번째').click();
   await idle(page);
   let question = '';
   page.once('dialog', (d) => {
     question = d.message();
     d.accept();
   });
-  await remove.click();
+  await deleteProject(page);
   // 확인창은 파츠 수를 센 뒤에 뜬다: 화면 결과를 먼저 기다린다.
-  await expect(picker(page).locator('option')).toHaveText(['메인 시안']);
+  await expect(projectTabs(page)).toHaveText(['메인 시안']);
   await idle(page);
   expect(question).toContain('파츠 0개와 저장된 작업이 함께 삭제됩니다');
-  await expect(remove).toBeDisabled();
+  const menu3 = await openProjectMenu(page);
+  await expect(menu3.getByRole('menuitem', { name: '프로젝트 삭제' })).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
 
   await page.reload();
   await idle(page);
-  await expect(picker(page).locator('option')).toHaveText(['메인 시안']);
+  await expect(projectTabs(page)).toHaveText(['메인 시안']);
   expect(shape(await scene(page))).toEqual(first);
 });
 
@@ -99,31 +111,29 @@ test('가져오는 중 프로젝트 전환은 가져오기를 취소한다', asy
     await gate;
     await route.continue();
   });
-  page.once('dialog', (d) => d.accept('두번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '두번째');
   await idle(page);
-  await picker(page).selectOption({ label: '기본 프로젝트' });
+  await projectTab(page, '기본 프로젝트').click();
   await idle(page);
 
   const settled = await hook(page, 'importsSettled');
   await input(page).setInputFiles({ name: 'late.html', mimeType: 'text/html', buffer: Buffer.from(sample) });
   await expect(page.getByText('가져오는 중…')).toBeVisible();
-  await picker(page).selectOption({ label: '두번째' });
+  await projectTab(page, '두번째').click();
   await idle(page);
   release();
   await expect.poll(() => hook(page, 'importsSettled')).toBeGreaterThan(settled);
   expect(await scene(page)).toBeNull();
   await expect(page.getByText('HTML 파일을 끌어 놓거나 선택')).toBeVisible();
-  await picker(page).selectOption({ label: '기본 프로젝트' });
+  await projectTab(page, '기본 프로젝트').click();
   await idle(page);
   expect(await scene(page)).toBeNull();
 });
 
 test('저장 공간 부족(QuotaExceededError) 시 저장 실패 표찰을 보여 주고 전환·생성으로 미저장 편집을 잃지 않는다(DEF-010)', async ({ page }) => {
-  page.once('dialog', (d) => d.accept('두번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '두번째');
   await idle(page);
-  await picker(page).selectOption({ label: '기본 프로젝트' });
+  await projectTab(page, '기본 프로젝트').click();
   await idle(page);
 
   await upload(page);
@@ -152,16 +162,17 @@ test('저장 공간 부족(QuotaExceededError) 시 저장 실패 표찰을 보�
   ).toBeVisible();
 
   // 선행 flush 실패 시 전환·새 프로젝트 생성을 중단해 현재 편집과 실패 상태를 지킨다(DEF-010).
-  await picker(page).selectOption({ label: '두번째' });
+  await projectTab(page, '두번째').click();
   await idle(page);
-  await expect(picker(page).locator('option:checked')).toHaveText('기본 프로젝트');
+  await expect(projectTab(page, '기본 프로젝트')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.save-state')).toHaveText('저장 실패');
   expect((await scene(page)).nodes[0].bbox.x).toBeCloseTo(40, 0);
 
-  page.once('dialog', (d) => d.accept('세번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '세번째');
   await idle(page);
-  await expect(picker(page).locator('option')).toHaveText(['기본 프로젝트', '두번째']);
+  await expect(page.getByRole('dialog', { name: '새 프로젝트' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(projectTabs(page)).toHaveText(['기본 프로젝트', '두번째']);
   expect((await scene(page)).nodes[0].bbox.x).toBeCloseTo(40, 0);
 });
 
@@ -358,10 +369,12 @@ test('S1 실제 v1 DB를 v2로 한 번만 이관하고, 이관 중단 시 v1 원
   await page.reload();
   await idle(page);
   expect(await dump(page)).toEqual(d);
-  await picker(page).selectOption({ label: '빈 보드' });
+  await openHome(page);
+  await homeCard(page, '빈 보드').locator('.home-open').click();
   await idle(page);
   expect(await scene(page)).toBeNull();
-  await picker(page).selectOption({ label: '작업 없음' });
+  await openHome(page);
+  await homeCard(page, '작업 없음').locator('.home-open').click();
   await idle(page);
   expect(await scene(page)).toBeNull();
   expect(await frameState(page)).toMatchObject({ kind: null, active: null });
@@ -371,7 +384,7 @@ test('S2 후보·상태별 편집과 이력을 분리하고, 오버레이는 재
   await openSpec(page);
   await setDelay(page, 60000); // 디바운스 전에 전환: 저장은 전환의 flush로만 일어난다.
   expect(await frameState(page)).toMatchObject({ kind: 'spec', active: { variantId: 'A', stateId: 'default' }, revision: 0 });
-  await expect(page.getByRole('tab')).toHaveCount(5); // 좌측 패널 탭 2 + 후보 3
+  await expect(page.locator('.layers, .candidates').getByRole('tab')).toHaveCount(5); // 좌측 패널 탭 2 + 후보 3
   await expect(tab(page, 'A')).toHaveAttribute('aria-selected', 'true');
   await expect(stateSelect(page).locator('option')).toHaveText(['기본', '삭제 확인']);
 
@@ -651,8 +664,7 @@ test('S4 디바운스 대기 중 문서 교체가 실패하면 기존 프레임�
 });
 
 test('S4 저장 중 프로젝트를 지우면 늦은 저장이 레코드를 되살리지 않는다', async ({ page }) => {
-  page.once('dialog', (d) => d.accept('두번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '두번째');
   await idle(page);
   await openSpec(page);
   const doomed = await idle(page);
@@ -662,9 +674,9 @@ test('S4 저장 중 프로젝트를 지우면 늦은 저장이 레코드를 되�
   await page.keyboard.press('Shift+ArrowRight');
   await expect.poll(() => hook(page, 'heldSave')).toBe(1);
   page.once('dialog', (d) => d.accept());
-  await page.getByRole('button', { name: '삭제', exact: true }).click();
-  await expect(picker(page).locator('option')).toHaveText(['기본 프로젝트']);
+  await deleteProject(page);
   await page.evaluate(() => window.__DYH_TEST__.releaseSave());
+  await expect(projectTabs(page)).toHaveText(['기본 프로젝트']);
   await expect.poll(() => hook(page, 'savesSettled')).toBeGreaterThan(0);
   await idle(page);
   const d = await dump(page);

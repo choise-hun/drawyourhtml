@@ -1,6 +1,7 @@
 // F3-2: 한 단계 그룹(FR-GRP-01·02) — 만들기·풀기·실행 취소 왕복, 클릭 묶음·더블클릭 개별,
 // 레이어 그룹 행 접기·펴기, 새로고침 복구, 파츠 두 번 놓기 = 서로 다른 그룹
 const { test, expect } = require('@playwright/test');
+const { setRenderWidth } = require('./support/project-ui');
 const source =
   '<style>body{margin:0;height:390px;background:#aec0d2}button{position:absolute;margin:0}</style>' +
   '<button style="left:40px;top:40px;width:120px;height:60px">가</button>' +
@@ -20,7 +21,7 @@ async function setup(page) {
   await page.goto('/');
   await page.waitForFunction(() => window.__DYH_TEST__);
   await hook(page, 'projectsIdle');
-  await page.getByLabel('렌더 폭').selectOption('390');
+  await setRenderWidth(page, 390);
   await page.locator('input[type=file]').setInputFiles({
     name: 'group.html',
     mimeType: 'text/html',

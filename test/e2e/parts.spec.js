@@ -1,6 +1,7 @@
 // F2-2: 파츠 등록(HTML 파일 · 캔버스 선택 요소) · 썸네일 · 좌측 `파츠` 탭 목록/검색/삭제
 const { test, expect } = require('@playwright/test');
 const { checkLayout } = require('./support/layout-check');
+const { createProject, deleteProject, projectTab, projectTabs } = require('./support/project-ui');
 
 const sample =
   '<style>*{box-sizing:border-box}body{margin:0;background:#abcdee;height:400px}button{position:absolute;left:30px;top:20px;width:120px;height:48px;background:#fafafa}p{position:absolute;top:100px;left:30px}</style><button>담기</button><p>설명</p>';
@@ -12,7 +13,6 @@ async function idle(p) {
   await p.waitForFunction(() => window.__DYH_TEST__);
   return hook(p, 'projectsIdle');
 }
-const picker = (p) => p.getByRole('combobox', { name: '프로젝트' });
 const partsTab = (p) => p.getByRole('tab', { name: /^파츠/ });
 const partFile = (p) => p.getByLabel('HTML 파츠 파일');
 const cards = (p) => p.getByRole('list', { name: '파츠 목록' }).getByRole('listitem');
@@ -129,11 +129,10 @@ test('선택 요소 저장·검색·삭제(확인)·프로젝트별 목록', asy
   expect(question).toBe("'담기 버튼' 파츠를 삭제할까요?");
 
   // 새 프로젝트는 자기 파츠만 보인다.
-  page.once('dialog', (d) => d.accept('두번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '두번째');
   await idle(page);
   await expect(partsTab(page)).toHaveText('파츠 (0)');
-  await picker(page).selectOption({ label: '기본 프로젝트' });
+  await projectTab(page, '기본 프로젝트').click();
   await idle(page);
   await expect(partsTab(page)).toHaveText('파츠 (1)');
 
@@ -174,10 +173,9 @@ test('탭 화살표 전환 무간섭(DEF-011)·긴 이름 정렬 G3(DEF-012)·�
 
   // DEF-014: 파츠가 있는 프로젝트를 지우면 확인 문구에 파츠 수를 알리고 IndexedDB parts 레코드도 함께 지운다.
   const firstProjectId = await idle(page);
-  page.once('dialog', (d) => d.accept('남길 프로젝트'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '남길 프로젝트');
   await idle(page);
-  await picker(page).selectOption({ value: firstProjectId });
+  await page.locator(`#project-tab-${firstProjectId}`).click();
   await idle(page);
 
   let confirmText = '';
@@ -185,8 +183,8 @@ test('탭 화살표 전환 무간섭(DEF-011)·긴 이름 정렬 G3(DEF-012)·�
     confirmText = d.message();
     d.accept();
   });
-  await page.getByRole('button', { name: '삭제', exact: true }).click();
-  await expect(picker(page).locator('option')).toHaveText(['남길 프로젝트']);
+  await deleteProject(page);
+  await expect(projectTabs(page)).toHaveText(['남길 프로젝트']);
   await idle(page);
   expect(confirmText).toContain('파츠 1개와 저장된 작업이 함께 삭제됩니다.');
 
@@ -246,10 +244,9 @@ test('등록 취소 뒤 늦게 끝난 결과는 저장하지 않는다', async (
 });
 
 test('등록 중 프로젝트 전환은 등록을 취소한다', async ({ page }) => {
-  page.once('dialog', (d) => d.accept('두번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '두번째');
   await idle(page);
-  await picker(page).selectOption({ label: '기본 프로젝트' });
+  await projectTab(page, '기본 프로젝트').click();
   await idle(page);
 
   const release = await holdImporter(page);
@@ -257,12 +254,12 @@ test('등록 중 프로젝트 전환은 등록을 취소한다', async ({ page }
   const before = await hook(page, 'partsSettled');
   await partFile(page).setInputFiles(html('late.html', cta));
   await expect(page.getByText('파츠 등록 중…')).toBeVisible();
-  await picker(page).selectOption({ label: '두번째' });
+  await projectTab(page, '두번째').click();
   await idle(page);
   release();
   await expect.poll(() => hook(page, 'partsSettled')).toBeGreaterThan(before);
   expect(await parts(page)).toEqual([]);
-  await picker(page).selectOption({ label: '기본 프로젝트' });
+  await projectTab(page, '기본 프로젝트').click();
   await idle(page);
   expect(await parts(page)).toEqual([]);
   await expect(partsTab(page)).toHaveText('파츠 (0)');

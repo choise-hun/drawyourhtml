@@ -91,6 +91,32 @@ for (const width of [390, 768, 1150, 1280]) {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '좌측 패널' }).click();
     await expect(page.locator('.layers')).toBeVisible();
+
+    // D10: 미리보기 모드에서는 속성 패널이 숨고 48px `내보내기`가 캔버스 우상단(우 16·위 12)에 플로팅된다.
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'preview-pos.html',
+      mimeType: 'text/html',
+      buffer: Buffer.from(
+        '<!doctype html><html><head><style>body{margin:0;padding:48px;display:flex;flex-direction:column;gap:48px;background:#F2F2F0}[data-dyh-state]{position:relative;width:390px;min-height:844px;overflow:hidden;background:#FFFFFF}</style></head>' +
+          '<body data-dyh-spec="1" data-dyh-width="390">' +
+          '<section data-dyh-variant="A" data-dyh-label="기본" data-dyh-recommended><div data-dyh-state="default" data-dyh-state-label="기본"><button style="position:absolute;left:20px;top:100px;width:100px;height:40px;margin:0">확인</button></div></section>' +
+          '<section data-dyh-variant="B" data-dyh-label="대안"><div data-dyh-state="default" data-dyh-state-label="기본"><button style="position:absolute;left:120px;top:100px;width:100px;height:40px;margin:0">대안</button></div></section>' +
+          '<section data-dyh-variant="C" data-dyh-label="셋째"><div data-dyh-state="default" data-dyh-state-label="기본"><button style="position:absolute;left:220px;top:100px;width:100px;height:40px;margin:0">셋째</button></div></section>' +
+          '</body></html>'
+      ),
+    });
+    await expect(page.getByRole('button', { name: '미리보기' })).toBeVisible();
+    await page.getByRole('button', { name: '미리보기' }).click();
+    await expect(page.locator('.properties')).toHaveCount(0);
+    const previewExp = page.getByRole('button', { name: '내보내기' });
+    await expect(previewExp).toBeVisible();
+    const peb = await previewExp.boundingBox();
+    const pStage = await page.locator('.stage').boundingBox();
+    expect(peb.height).toBe(48);
+    expect(Math.abs(peb.y - pStage.y - 12)).toBeLessThanOrEqual(2);
+    expect(Math.abs(pStage.x + pStage.width - (peb.x + peb.width) - 16)).toBeLessThanOrEqual(2);
+    await ok(page, width);
+    await page.screenshot({ path: info.outputPath('preview-export.png') });
   });
 }
 

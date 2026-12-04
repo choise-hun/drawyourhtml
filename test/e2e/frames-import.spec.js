@@ -1,6 +1,7 @@
 // F4-1: 표준 HTML(dyh-spec v1) 프레임 가져오기 — 실제 격리 렌더·오류·리프 상한·취소 (명세 I1~I4)
 // 진입점은 테스트 모드 훅 __DYH_TEST__.importDocument(file, width) (F4-2 전까지 사용자 경로 없음, R2).
 const { test, expect } = require('@playwright/test');
+const { createProject } = require('./support/project-ui');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -329,8 +330,7 @@ for (const fail of [false, true])
     await hook(page, 'holdDocument', 1);
     const third = importDoc(page, fixture, 'switch.html');
     await expect.poll(() => hook(page, 'heldDocument')).toBe(1);
-    page.once('dialog', (d) => d.accept('두번째'));
-    await page.getByRole('button', { name: '새 프로젝트' }).click();
+    await createProject(page, '두번째');
     expect(await third).toEqual({ aborted: true });
     expect(await iframes(page)).toBe(0);
     await hook(page, 'releaseDocument', fail);

@@ -1,5 +1,6 @@
 // F3-1: 스냅 맞춤선(FR-SNP-01) · 정렬·분산(FR-ALN-01)
 const { test, expect } = require('@playwright/test');
+const { setRenderWidth } = require('./support/project-ui');
 const source =
   '<style>body{margin:0;height:390px;background:#aec0d2}button{position:absolute;margin:0}</style>' +
   '<button style="left:40px;top:40px;width:120px;height:60px">가</button>' +
@@ -11,7 +12,7 @@ const box = async (p, i) => (await read(p)).nodes[i].bbox;
 async function setup(page) {
   await page.setViewportSize({ width: 1272, height: 800 });
   await page.goto('/');
-  await page.getByLabel('렌더 폭').selectOption('390');
+  await setRenderWidth(page, 390);
   await page.locator('input[type=file]').setInputFiles({
     name: 'snap.html',
     mimeType: 'text/html',
