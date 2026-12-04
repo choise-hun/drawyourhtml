@@ -107,6 +107,8 @@ export function HistoryPanel({
   // 대상이 바뀌거나 다시 연결되면 처음부터. 오프라인·만료 중에는 읽지 않는다.
   useEffect(() => {
     sent.current = null;
+    restoring.current = false;
+    restoreCtl.current?.abort();
     setRestore('idle');
     setSelected(null);
     setPreviewing(false);
@@ -232,7 +234,7 @@ export function HistoryPanel({
         setRestore('error');
       }
     } finally {
-      restoring.current = false;
+      if (restoreCtl.current === ctl) restoring.current = false;
     }
   }
 

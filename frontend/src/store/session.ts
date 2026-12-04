@@ -24,7 +24,7 @@ import {
 } from './db';
 import { recompose, restore, serializeBoard, serializeLeaf } from './serialize';
 import { renderStatic } from '../export/download';
-import type { CloudApi, HistoryList, ProjectDto } from '../cloud/api';
+import { CloudError, type CloudApi, type HistoryList, type ProjectDto } from '../cloud/api';
 import { readAsset } from '../cloud/assets';
 import { fromServerContent, type AssetReader } from '../cloud/content';
 import type { CloudUser } from '../cloud/auth';
@@ -581,17 +581,31 @@ export class ProjectSession {
     const restored = content.board ? await restore(content.board, content.nodes, signal, base) : null;
     signal.throwIfAborted();
     const now = await this.historyTarget();
+    signal.throwIfAborted();
     if (cloud !== this.cloud || !sameHistoryTarget(now, target)) return false;
     if (!this.historyView) {
+      // 텍스트박스 편집 중이면 먼저 커밋(exitEditing)되게 readonly 전환 후 저장·보관한다.
+      this.editor.setReadonly(true);
       // 보관하기 직전에 저장 기준선과 같아야 한다(받는 사이 편집이 이어졌으면 다시 저장한다).
       if (this.editor.board !== this.saved.board || this.editor.nodes !== this.saved.nodes) {
-        if (!(await this.flush())) return false;
-        signal.throwIfAborted();
-        if (this.editor.board !== this.saved.board || this.editor.nodes !== this.saved.nodes) return false;
+        if (!(await this.flush())) {
+          this.editor.setReadonly(false);
+          return false;
+        }
+        if (signal.aborted) {
+          this.editor.setReadonly(false);
+          signal.throwIfAborted();
+        }
+        if (this.editor.board !== this.saved.board || this.editor.nodes !== this.saved.nodes) {
+          this.editor.setReadonly(false);
+          return false;
+        }
       }
       this.historyView = { target, revision, state: this.editor.snapshot(), token: this.token };
-    } else this.historyView = { ...this.historyView, revision };
-    this.editor.setReadonly(true);
+    } else {
+      this.historyView = { ...this.historyView, revision };
+      this.editor.setReadonly(true);
+    }
     if (restored) this.editor.load(restored.board, restored.nodes, content.groups);
     else this.editor.clear();
     this.notify();
@@ -651,7 +665,15 @@ export class ProjectSession {
         { baseRevision: req.base, saveId: req.saveId },
         signal
       );
-      if (cloud === this.cloud && this.active?.id === target.projectId) await this.refreshActive(target.projectId);
+      if (cloud === this.cloud && this.active?.id === target.projectId) {
+        await this.refreshActive(target.projectId);
+        if (cloud === this.cloud && this.active?.id === target.projectId) {
+          const after = await this.historyTarget();
+          if (!after || !sameHistoryTarget(after, target) || after.serverRevision < res.revision) {
+            throw new CloudError(0, 'NETWORK', '복원된 버전을 불러오지 못했어요. 다시 시도해 주세요.', null);
+          }
+        }
+      }
       return { ok: true, revision: res.revision };
     } finally {
       this.editor.setLocked(false);

@@ -247,3 +247,38 @@ test('H8 늦은 목록 버림·응답 유실 재생·로컬 미반영 중 복원
   await expect(restore).toBeEnabled();
   expect(cloud.log.filter(isR19)).toHaveLength(before);
 });
+
+test('R19 성공 후 R8 refresh 실패 시 완료로 보고하지 않고 재시도로 복원한다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  await nudge(page);
+  await nudge(page);
+  expect(frameOf(cloud, pid).revision).toBe(3);
+
+  const rev1 = contentXs(frameOf(cloud, pid).history.find((h) => h.revision === 1).content);
+  const panel = await openHistory(page);
+  await expect(panel.locator('.history-row')).toHaveCount(3);
+
+  let r19Done = false;
+  let r8Dropped = false;
+  cloud.hooks.push((req) => {
+    if (isR19(req)) r19Done = true;
+    if (r19Done && !r8Dropped && req.method === 'GET' && /\/frames\/[^/]+\/[^/]+$/.test(req.path)) {
+      r8Dropped = true;
+      return 'drop-before';
+    }
+    return undefined;
+  });
+
+  await row(panel, 1).click();
+  await panel.getByRole('button', { name: '이 버전으로 복원' }).click();
+  await expect(panel.getByText('복원 결과를 확인하지 못했어요. 다시 누르면 같은 요청으로 확인해요.')).toBeVisible();
+  await expect(panel.getByText('복원했어요. 복원 전 상태는 이력에 남아 있어요.')).toHaveCount(0);
+
+  await panel.getByRole('button', { name: '이 버전으로 복원' }).click();
+  await expect(panel.getByText('복원했어요. 복원 전 상태는 이력에 남아 있어요.')).toBeVisible();
+  const sent = cloud.log.filter(isR19);
+  expect(sent.map((l) => l.outcome)).toEqual(['ok', 'replay']);
+  await expect.poll(() => sceneXs(page)).toEqual(rev1);
+  await expect(panel.locator('.history-row').first()).toContainText('REV 4');
+});
