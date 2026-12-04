@@ -65,6 +65,28 @@ for (const width of [390, 768, 1150, 1280]) {
   });
 }
 
+test('DEF-019 공식 표준 예제의 후보명과 짧은 상태명을 전환 줄에서 읽을 수 있다', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await page.goto('/');
+  await page.waitForFunction(() => window.__DYH_TEST__);
+  await idle(page);
+  await page.locator('input[type=file]').setInputFiles('test/fixtures/dyh-spec-v1.html');
+  await expect.poll(async () => (await hook(page, 'frameState')).kind).toBe('spec');
+  const state = page.getByRole('combobox', { name: '상태' });
+  const textSpace = await state.evaluate((el) => {
+    const css = getComputedStyle(el);
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = css.fontSize + ' ' + css.fontFamily;
+    // Chromium 네이티브 화살표와 줄임표 여유까지 남겨 짧은 이름을 자르지 않는다.
+    return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+      - 30 - ctx.measureText(el.selectedOptions[0].text).width;
+  });
+  expect.soft(textSpace).toBeGreaterThanOrEqual(0);
+  await expect.soft(tab(page, 'A')).toHaveAccessibleName('A · 카드형 (추천)');
+  await views(page).getByRole('button', { name: '비교' }).click();
+  await expect(dialog(page).locator('figure[data-variant="B"] figcaption')).toHaveText('B · 목록형');
+});
+
 test('후보 탭 키보드 전환: 방향키·Home·End는 선택과 포커스를 함께 옮기고 캔버스 단축키로 새지 않는다', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');

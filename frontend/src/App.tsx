@@ -52,6 +52,11 @@ const TABS: Tab[] = ['layers', 'parts'];
 const TOAST_MS = 3500;
 type Compare = { seq: number; title: string; documentId: string; cards: CompareCard[] };
 
+function candidateName({ id, label }: { id: string; label: string }) {
+  const prefix = id + ' · ';
+  return label.startsWith(prefix) ? label : prefix + label;
+}
+
 export function App() {
   const [inline, setInline] = useState<{
     id: string;
@@ -361,12 +366,12 @@ export function App() {
     setPreview(doc.documentId);
   }
   /** 미리보기 → 편집. 보고 있던 후보·상태를 그대로 편집하고 활성 키를 한 번 저장한다(R11). */
-  function exitPreview() {
+  async function exitPreview() {
     if (!e || !s || !previewing || viewLocked || compare) return;
     dropActions();
+    if (!(await s.persistActive())) return;
     e.setReadonly(false);
     setPreview(null);
-    s.persistActive();
   }
   /** 문서를 바꾸기 전(가져오기): 저장 없이 편집 모드로 되돌린다. */
   function resetView() {
@@ -421,7 +426,7 @@ export function App() {
     const label = here?.stateLabels[here.stateIds.indexOf(stateId)] || stateId;
     const cards: CompareCard[] = doc.variants.map((v) => ({
       variantId: v.id,
-      name: v.id + ' · ' + v.label,
+      name: candidateName(v),
       current: v.id === current,
       status: v.stateIds.includes(stateId) ? 'loading' : 'missing',
     }));
@@ -828,7 +833,7 @@ export function App() {
             >
               {doc.variants.map((v, i) => {
                 const selected = v.id === frame.variantId,
-                  name = v.id + ' · ' + v.label;
+                  name = candidateName(v);
                 return (
                   <button
                     key={v.id}

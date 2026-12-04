@@ -184,7 +184,7 @@ test('V1 활성 키: 미리보기 이동은 저장하지 않고(새로고침 = �
   await action(page, '삭제').click();
   await expect.poll(() => state(page)).toEqual({ variantId: 'A', stateId: 'empty' });
   await views(page).getByRole('button', { name: '편집' }).click();
-  expect((await hook(page, 'viewState')).mode).toBe('edit');
+  await expect.poll(async () => (await hook(page, 'viewState')).mode).toBe('edit');
   expect(await state(page)).toEqual({ variantId: 'A', stateId: 'empty' });
   await expect(page.locator('.layers')).toBeVisible();
   await expect
@@ -317,6 +317,7 @@ test('V2 미리보기는 읽기 전용: 키·캔버스 끌기·파츠 드롭·�
 
   // 편집 복귀: 이력이 그대로 살아 있고(실행 취소 가능), 되살린 저장 버튼은 미리보기 동작도 다시 생긴다
   await views(page).getByRole('button', { name: '편집' }).click();
+  await expect(views(page).getByRole('button', { name: '편집' })).toHaveAttribute('aria-pressed', 'true');
   expect(await trace(page)).toEqual(before);
   await page.getByRole('button', { name: '실행 취소' }).click();
   await preview(page);

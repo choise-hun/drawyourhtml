@@ -374,12 +374,16 @@ export class Store {
   async putActiveFrame(projectId: string, documentId: string, activeFrame: FrameKey) {
     const tx = this.db.transaction('workspaces', 'readwrite');
     const store = tx.objectStore('workspaces');
+    let matched = false;
     const req = store.get(projectId);
     req.onsuccess = () => {
       const meta = req.result as Workspace | undefined;
-      if (meta?.documentId === documentId) store.put({ ...meta, activeFrame });
+      if (meta?.documentId !== documentId) return;
+      matched = true;
+      store.put({ ...meta, activeFrame });
     };
     await done(tx);
+    if (!matched) throw new StorageError(CONFLICT_MESSAGE, false, true);
   }
 }
 
