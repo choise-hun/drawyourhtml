@@ -3,6 +3,15 @@
 // 시니어 표적: C4·C5. 나머지(U1~U3·C1~C3·C6~C11·L1)는 명세 §7 표대로 이어서 채운다.
 const { test, expect } = require('@playwright/test');
 const { installFakeCloud } = require('./support/fake-cloud');
+const {
+  createProject,
+  deleteProject,
+  homeCard,
+  openHome,
+  openProjectMenu,
+  projectTab,
+  uploadProject,
+} = require('./support/project-ui');
 
 const sample =
   '<style>*{box-sizing:border-box}body{margin:0;background:#abcdee;height:400px}button{position:absolute;left:30px;top:20px;width:120px;height:48px;background:#fafafa}p{position:absolute;top:100px;left:30px}</style><button>담기</button><p>설명</p>';
@@ -298,7 +307,8 @@ test('PR23 로그인한 탭에서 다른 계정의 OAuth 완료를 반영한다'
   }
   await expect(page.getByRole('button', { name: '계정: Lee' })).toBeVisible();
   await idle(page);
-  await expect(page.getByRole('combobox', { name: '프로젝트' }).locator(`option[value="${pid}"]`)).toHaveCount(0);
+  await expect(page.locator(`#project-tab-${pid}`)).toHaveCount(0);
+  expect((await hook(page, 'projectList')).some((p) => p.id === pid)).toBe(false);
   expect(cloud.log.filter(isR9)).toHaveLength(0);
   expect([...cloud.projects.get(pid).frames.values()][0].revision).toBe(1);
 });
@@ -308,8 +318,7 @@ test('PR23 프로젝트 줄에서 올리는 동안 이름 변경과 삭제를 �
   await page.addInitScript(() => localStorage.setItem('dyh:uploadAsked:00000000-0000-4000-8000-0000000000a1', '1'));
   await page.goto('/');
   await idle(page);
-  page.once('dialog', (d) => d.accept('올리기 대상'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '올리기 대상');
   const pid = await idle(page);
   await importReplacement(page, 'upload.html');
   await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
@@ -319,23 +328,26 @@ test('PR23 프로젝트 줄에서 올리는 동안 이름 변경과 삭제를 �
   let release;
   const held = new Promise((resolve) => { release = resolve; });
   cloud.beforeResponse = (req) => isR7(req) ? held : undefined;
-  await page.getByRole('button', { name: '올리기', exact: true }).click();
-  const remove = page.getByRole('button', { name: '삭제', exact: true });
+  await uploadProject(page);
   try {
     // 서버 문서는 이미 생겼고, 업로드 응답은 아직 클라이언트에 도착하지 않았다.
     await expect.poll(() => cloud.projects.get(pid)?.documentId).toBeTruthy();
-    await expect(page.getByRole('button', { name: '이름', exact: true })).toBeDisabled({ timeout: 1500 });
-    await expect(remove).toBeDisabled();
+    const menu = await openProjectMenu(page);
+    await expect(menu.getByRole('menuitem', { name: '이름 변경' })).toHaveAttribute('aria-disabled', 'true');
+    await expect(menu.getByRole('menuitem', { name: '프로젝트 삭제' })).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Escape');
   } finally {
     release();
   }
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
-  await expect(remove).toBeEnabled();
+  const menu2 = await openProjectMenu(page);
+  await expect(menu2.getByRole('menuitem', { name: '프로젝트 삭제' })).not.toHaveAttribute('aria-disabled', 'true');
   page.once('dialog', (d) => d.accept());
-  await remove.click();
+  await menu2.getByRole('menuitem', { name: '프로젝트 삭제' }).click();
   await expect.poll(() => cloud.projects.has(pid)).toBe(false);
   await idle(page);
-  await expect(page.getByRole('combobox', { name: '프로젝트' }).locator(`option[value="${pid}"]`)).toHaveCount(0);
+  await expect(page.locator(`#project-tab-${pid}`)).toHaveCount(0);
+  expect((await hook(page, 'projectList')).some((p) => p.id === pid)).toBe(false);
 });
 
 test('C1 비로그인 0건: 가져오기·편집·저장 동안 외부/SDK 요청 0, 칩 표시', async ({ page }) => {
@@ -366,8 +378,7 @@ test('C2 올리기: 문서 1·파츠만 1 + 빈 기본 프로젝트 → N=2 창 
   await idle(page);
 
   // 1) 문서 프로젝트
-  page.once('dialog', (d) => d.accept('문서 프로젝트'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '문서 프로젝트');
   await idle(page);
   await page.locator('input[type=file]').setInputFiles({
     name: 'doc.html',
@@ -378,10 +389,9 @@ test('C2 올리기: 문서 1·파츠만 1 + 빈 기본 프로젝트 → N=2 창 
   await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
 
   // 2) 파츠만 있는 프로젝트
-  page.once('dialog', (d) => d.accept('파츠 프로젝트'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '파츠 프로젝트');
   await idle(page);
-  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
   const partsBefore = await hook(page, 'partsSettled');
   await page.getByLabel('HTML 파츠 파일').setInputFiles({
     name: 'btn.html',
@@ -411,7 +421,7 @@ test('C2 올리기: 문서 1·파츠만 1 + 빈 기본 프로젝트 → N=2 창 
   expect(assets.every((a) => a.type === 'image/webp')).toBe(true);
 
   // 문서 프로젝트로 전환해 표찰 확인
-  await page.getByRole('combobox', { name: '프로젝트' }).selectOption(withDoc.id);
+  await page.locator(`#project-tab-${withDoc.id}`).click();
   await idle(page);
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
 });
@@ -464,6 +474,7 @@ test('C3 legacy: IndexedDB v1 레코드(legacy) → 로그인·올리기 → UUI
     await new Promise((res) => (wtx.oncomplete = res));
     v1.close();
     localStorage.setItem('dyh:activeProjectId', 'p-leg');
+    localStorage.removeItem('dyh:openTabs');
   });
 
   await page.reload();
@@ -575,13 +586,12 @@ test('C9 늦은 결과: R9 응답 붙잡고 다른 프로젝트 전환 → 응�
   const pidA = await loginAndUpload(page);
 
   // 두 번째 클라우드 프로젝트 B 생성
-  page.once('dialog', (d) => d.accept('프로젝트 B'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '프로젝트 B');
   const pidB = await idle(page);
   expect(pidB).not.toBe(pidA);
 
   // 다시 A로 전환
-  await page.getByRole('combobox', { name: '프로젝트' }).selectOption(pidA);
+  await page.locator(`#project-tab-${pidA}`).click();
   await idle(page);
 
   // R9 응답 붙잡기
@@ -602,7 +612,7 @@ test('C9 늦은 결과: R9 응답 붙잡고 다른 프로젝트 전환 → 응�
   await expect(badge(page)).toHaveText('동기화 중…');
 
   // 프로젝트 B로 전환
-  await page.getByRole('combobox', { name: '프로젝트' }).selectOption(pidB);
+  await page.locator(`#project-tab-${pidB}`).click();
   await idle(page);
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
 
@@ -658,8 +668,7 @@ test('C10 로그아웃·한도·보관: 서버 9개→2개 올리기(1개 한도
 
   // 로컬 프로젝트 2개(문서 있음) 만들기
   const makeLocal = async (name) => {
-    page.once('dialog', (d) => d.accept(name));
-    await page.getByRole('button', { name: '새 프로젝트' }).click();
+    await createProject(page, name);
     const id = await idle(page);
     await page.locator('input[type=file]').setInputFiles({
       name: name + '.html',
@@ -684,7 +693,7 @@ test('C10 로그아웃·한도·보관: 서버 9개→2개 올리기(1개 한도
   await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
 
   // 올린 프로젝트(id1)로 가서 미반영 변경 만들기
-  await page.getByRole('combobox', { name: '프로젝트' }).selectOption(id1);
+  await page.locator(`#project-tab-${id1}`).click();
   await idle(page);
   let blockR9 = true;
   cloud.hooks.push((req) => (blockR9 && isR9(req) ? 'drop-before' : undefined));
@@ -700,7 +709,7 @@ test('C10 로그아웃·한도·보관: 서버 9개→2개 올리기(1개 한도
   await expect(page.getByRole('button', { name: '이 기기에만 저장 ▾' })).toBeVisible();
   await idle(page);
 
-  const optsSignedOut = await page.getByRole('combobox', { name: '프로젝트' }).locator('option').allInnerTexts();
+  const optsSignedOut = (await hook(page, 'projectList')).map((p) => p.name);
   expect(optsSignedOut.some((t) => t.includes('로컬1'))).toBe(false);
   expect(optsSignedOut.some((t) => t.includes('로컬2'))).toBe(true);
 
@@ -763,7 +772,12 @@ test('C10 로그아웃·한도·보관: 서버 9개→2개 올리기(1개 한도
   await page.getByRole('button', { name: '이 기기에만 저장 ▾' }).click();
   await page.getByRole('dialog', { name: '로컬 모드' }).getByRole('button', { name: 'Google로 계속' }).click();
   await expect(page.getByRole('button', { name: '계정: Kim' })).toBeVisible();
-  await page.getByRole('combobox', { name: '프로젝트' }).selectOption(id1);
+  if (await page.locator(`#project-tab-${id1}`).count()) {
+    await page.locator(`#project-tab-${id1}`).click();
+  } else {
+    await openHome(page);
+    await homeCard(page, '로컬1').locator('.home-open').click();
+  }
   await idle(page);
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
   expect(id2).toBeTruthy();
@@ -894,8 +908,13 @@ function readIdb(p) {
     return out;
   });
 }
-const optionIds = (p) =>
-  p.getByRole('combobox', { name: '프로젝트' }).locator('option').evaluateAll((os) => os.map((o) => o.value));
+const optionIds = (p) => hook(p, 'projectList').then((l) => l.map((x) => x.id));
+const remoteCard = (p, id) =>
+  p.locator('.home-card').filter({ has: p.locator(`[aria-describedby="home-meta-${id}"]`) });
+const homeIds = (p) =>
+  p.locator('.home-open').evaluateAll((els) =>
+    els.map((e) => (e.getAttribute('aria-describedby') || '').replace('home-meta-', ''))
+  );
 
 test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A→B 로그인 → B 목록·화면·IDB 불변, A 자산을 B 토큰으로 0건, 비멤버·미존재 404 동일, 비로그인 0건', async ({
   page,
@@ -906,34 +925,32 @@ test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A�
   const pid = await loginAndUpload(page);
   // 기기 A: 선택 요소를 파츠로 저장(R15) + 문서가 있는 두 번째 클라우드 프로젝트 Q
   await page.locator('.layer').first().click();
-  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
   page.once('dialog', (d) => d.accept('버튼 파츠'));
   await page.getByRole('button', { name: '선택 요소 저장' }).click();
   await expect.poll(() => cloud.projects.get(pid).parts?.size ?? 0).toBe(1);
   expect(cloud.log.filter((l) => l.method === 'PUT' && /\/parts\//.test(l.path)).map((l) => l.status)).toEqual([201]);
   await page.getByRole('tab', { name: '레이어' }).click();
-  page.once('dialog', (d) => d.accept('프로젝트 Q'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '프로젝트 Q');
   await idle(page);
   const qid = await hook(page, 'activeProject');
   await importReplacement(page, 'q.html');
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
   expect(cloud.projects.get(qid).documentId).toBeTruthy();
 
-  // 기기 B(같은 계정 u1): 서버 목록에 두 프로젝트가 `· 클라우드`로 보인다
+  // 기기 B(같은 계정 u1): 서버 목록에 두 프로젝트가 `다른 기기`로 보인다
   const { ctx, page: b } = await device(browser, cloud, 'u1');
-  const select = b.getByRole('combobox', { name: '프로젝트' });
-  await select.dispatchEvent('mousedown'); // 드롭다운 열기 = R1 다시 읽기
-  await expect(select.locator(`option[value="${pid}"]`)).toHaveText(/ · 클라우드$/);
-  await expect(select.locator(`option[value="${qid}"]`)).toHaveText('프로젝트 Q · 클라우드');
   const home = await hook(b, 'activeProject');
+  await openHome(b);
+  await expect(remoteCard(b, pid)).toContainText('다른 기기');
+  await expect(remoteCard(b, qid)).toContainText('다른 기기');
 
   // ① R8 보류 중 다른 대상(Q) 선택 → 앞선 열기 취소: pid 설치 0건, Q만 열림
   const r8 = hold(cloud, (e) => isGet(e, /\/frames\//) && e.path.includes(pid));
-  await select.selectOption(pid);
+  await remoteCard(b, pid).locator('.home-open').click();
   await expect.poll(() => r8.hit()).toBe(true);
-  await expect(b.locator('.project-status')).toHaveText('프로젝트를 불러오는 중…');
-  await select.selectOption(qid);
+  await expect(remoteCard(b, pid).getByText('내려받는 중…')).toBeVisible();
+  await remoteCard(b, qid).locator('.home-open').click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(qid);
   r8.release();
   await expect.poll(async () => (await hook(b, 'getScene'))?.source.fileName).toBe('q.html');
@@ -945,11 +962,11 @@ test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A�
   expect(await hook(b, 'activeProject')).toBe(qid);
 
   // ② R12 보류 중 계정 A→B(u2) 교체 → 늦은 응답 뒤에도 u2 화면·목록·IDB에 u1 자료 0, u1 자산을 u2 토큰으로 요청 0
-  await select.selectOption(home);
+  await b.locator(`#project-tab-${home}`).click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(home);
   const r12 = hold(cloud, (e) => isGet(e, /\/assets\//) && e.path.includes(pid));
-  await select.dispatchEvent('mousedown'); // 드롭다운 열기 = R1 다시 읽기
-  await select.selectOption(pid);
+  await openHome(b);
+  await remoteCard(b, pid).locator('.home-open').click();
   await expect.poll(() => r12.hit()).toBe(true);
   const other = await switchAccount(ctx, cloud, 'u2');
   await expect(b.getByRole('button', { name: '계정: Lee' })).toBeVisible();
@@ -986,9 +1003,9 @@ test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A�
   await other.goto('/?code=fake-google');
   await expect(b.getByRole('button', { name: '계정: Kim' })).toBeVisible();
   await idle(b);
-  await select.dispatchEvent('mousedown'); // 드롭다운 열기 = R1 다시 읽기
-  await expect(select.locator(`option[value="${pid}"]`)).toHaveText(/ · 클라우드$/);
-  await select.selectOption(pid);
+  await openHome(b);
+  await expect(remoteCard(b, pid)).toContainText('다른 기기');
+  await remoteCard(b, pid).locator('.home-open').click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
   await expect.poll(async () => (await hook(b, 'getScene'))?.source.fileName).toBe('demo.html');
   await b.getByRole('tab', { name: /^파츠/ }).click();
@@ -998,12 +1015,12 @@ test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A�
   const dropped = await hook(b, 'dropsSettled');
   await b.getByRole('list', { name: '파츠 목록' }).getByRole('listitem').first().dragTo(b.locator('.stage .upper-canvas'), { targetPosition: { x: 300, y: 120 } });
   await expect.poll(() => r14.hit()).toBe(true);
-  await select.selectOption(qid);
+  await b.locator(`#project-tab-${qid}`).click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(qid);
   r14.release();
   await expect.poll(() => hook(b, 'dropsSettled')).toBeGreaterThan(dropped);
   expect((await hook(b, 'getScene')).nodes.filter((n) => n.origin === 'library')).toHaveLength(0);
-  await select.selectOption(pid);
+  await b.locator(`#project-tab-${pid}`).click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
   expect((await hook(b, 'getScene')).nodes.filter((n) => n.origin === 'library')).toHaveLength(0);
   // 보류 없이 다시 놓으면 R14 → R12로 받아 배치하고, 받은 완전 레코드는 기기에 남는다
@@ -1171,14 +1188,13 @@ test('D1 다른 기기에서 열기: single·파츠 전용 프로젝트 선택 �
   const pid = await loginAndUpload(page);
   // 기기 A: 파츠 1개 등록 + 문서 없는 파츠 전용 프로젝트 Q 생성 및 파츠 1개 등록
   await page.locator('.layer').first().click();
-  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
   page.once('dialog', (d) => d.accept('A 파츠'));
   await page.getByRole('button', { name: '선택 요소 저장' }).click();
   await expect.poll(() => cloud.projects.get(pid).parts?.size ?? 0).toBe(1);
 
   await page.getByRole('tab', { name: '레이어' }).click();
-  page.once('dialog', (d) => d.accept('파츠 전용 Q'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '파츠 전용 Q');
   await idle(page);
   const qid = await hook(page, 'activeProject');
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
@@ -1187,16 +1203,15 @@ test('D1 다른 기기에서 열기: single·파츠 전용 프로젝트 선택 �
   const devB = await device(browser, cloud, 'u1');
   const b = devB.page;
   try {
-    const sel = b.getByRole('combobox', { name: '프로젝트' });
-    await sel.click();
-    const opts = await optionIds(b);
+    await openHome(b);
+    const opts = await homeIds(b);
     expect(opts).toContain(pid);
     expect(opts).toContain(qid);
     expect(new Set(opts).size).toBe(opts.length);
 
     // 기기 B에서 pid 선택 → 열기 전까지 R14 호출 0건
     const r14Before = cloud.log.filter((l) => isGet(l, /\/parts\/[^/]+$/)).length;
-    await sel.selectOption(pid);
+    await remoteCard(b, pid).locator('.home-open').click();
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
     expect((await hook(b, 'getScene')).source.fileName).toBe('demo.html');
     expect(cloud.log.filter((l) => isGet(l, /\/parts\/[^/]+$/)).length).toBe(r14Before);
@@ -1212,7 +1227,8 @@ test('D1 다른 기기에서 열기: single·파츠 전용 프로젝트 선택 �
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
 
     // 문서 없는 프로젝트 Q 열기
-    await sel.selectOption(qid);
+    await openHome(b);
+    await remoteCard(b, qid).locator('.home-open').click();
     await expect.poll(() => hook(b, 'activeProject')).toBe(qid);
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
     const bDb = await readIdb(b);
@@ -1232,9 +1248,8 @@ test('D3: R8 응답 대기 중 문서가 바뀌면 오래된 프레임을 폐기
   const devB = await device(browser, cloud, 'u1');
   const b = devB.page;
   try {
-    const sel = b.getByRole('combobox', { name: '프로젝트' });
-    await sel.click();
-    await sel.selectOption(pid);
+    await openHome(b);
+    await remoteCard(b, pid).locator('.home-open').click();
     await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
     const beforeDoc = (await readIdb(b)).workspaces.find((w) => w.projectId === pid).documentId;
@@ -1313,8 +1328,11 @@ test('D5 오프라인·지수 백오프·자동 재시도: 1·2·4·8·16·32·6
 });
 
 test('D6: 프록시의 R3 HTML 404 뒤에도 기기의 사본과 연결을 보존한다', async ({ page }) => {
-  const cloud = await installFakeCloud(page);
+  await installFakeCloud(page);
   const pid = await loginAndUpload(page);
+  // 재진입 시에도 R13이 돌아가므로 초기 파츠 목록의 정상 커밋까지 기다린 뒤 보존 여부를 비교한다.
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
+  await expect.poll(async () => (await readIdb(page)).links.find((l) => l.projectId === pid)?.remoteParts).toEqual([]);
   const before = await readIdb(page);
   const base = 'http://cloud.test/api/v1/projects';
   let checks = 0;
@@ -1332,11 +1350,14 @@ test('D6: 프록시의 R3 HTML 404 뒤에도 기기의 사본과 연결을 보�
     });
   });
 
-  const select = page.getByRole('combobox', { name: '프로젝트' });
-  await expect.poll(async () => {
-    await select.dispatchEvent('mousedown');
-    return checks >= 2 && cloud.log.some((r) => r.method === 'GET' && r.path === `/projects/${pid}` && r.status === 200);
-  }).toBe(true);
+  const proxy404 = page.waitForResponse((r) => r.url() === `${base}/${pid}` && r.status() === 404);
+  await openHome(page);
+  expect((await proxy404).headers()['content-type']).toContain('text/html');
+  const reopened = page.waitForResponse((r) => r.url() === `${base}/${pid}` && r.status() === 200);
+  const tab = page.locator(`#project-tab-${pid}`);
+  await tab.click();
+  await reopened;
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
   expect(await hook(page, 'activeProject')).toBe(pid);
   const after = await readIdb(page);
   expect(after.projects.find((p) => p.id === pid)).toEqual(before.projects.find((p) => p.id === pid));
@@ -1406,13 +1427,12 @@ test('D6 서버에서 사라진 프로젝트: clean 삭제 vs dirty 사본 보�
   await idle(page);
   await tabU1.close();
   blockR9 = false;
-  page.once('dialog', (d) => d.accept('깨끗한 Q'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '깨끗한 Q');
   await idle(page);
   const qid = await hook(page, 'activeProject');
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
   cloud.projects.delete(qid);
-  await page.getByRole('combobox', { name: '프로젝트' }).dispatchEvent('mousedown');
+  await openHome(page);
   await expect.poll(async () => (await optionIds(page)).includes(qid)).toBe(false);
   await expect(page.getByText('클라우드에서 프로젝트를 열 수 없어요')).toBeVisible();
 });
@@ -1429,7 +1449,7 @@ test('D7 파츠 동기화: R15 201→200 재생, 등록·삭제 연타 시 PUT�
   let dropPut = true;
   cloud.hooks.push((req) => (req.method === 'PUT' && /\/parts\//.test(req.path) && dropPut ? ((dropPut = false), 'drop-after') : undefined));
   await page.locator('.layer').first().click();
-  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
   page.once('dialog', (d) => d.accept('유실 파츠'));
   await page.getByRole('button', { name: '선택 요소 저장' }).click();
   await expect.poll(() => cloud.log.filter((l) => l.method === 'PUT' && /\/parts\//.test(l.path)).length).toBe(2);
@@ -1493,8 +1513,7 @@ test('PR27: 활성 로컬 프로젝트를 올리면 공유 편집 잠금을 얻�
   const exclusiveAvailable = () =>
     page.evaluate((id) => navigator.locks.request('dyh-edit:' + id, { ifAvailable: true }, (lock) => !!lock), pid);
   expect(await exclusiveAvailable()).toBe(false);
-  page.once('dialog', (dialog) => dialog.accept('잠금 전환 프로젝트'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '잠금 전환 프로젝트');
   await idle(page);
   await expect.poll(exclusiveAvailable).toBe(true);
 });
@@ -1526,7 +1545,7 @@ test('PR27: 파츠 영구 오류는 문서 저장 뒤에도 유지하고 명시�
   const puts = () => cloud.log.filter((e) => e.method === 'PUT' && /\/parts\//.test(e.path));
   cloud.partLimit = 0;
   await page.locator('.layer').last().click();
-  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
   await registerReviewPart(page, '한도 초과 파츠');
   await expect.poll(() => hook(page, 'cloudStatus')).toBe('error');
   const settled = await hook(page, 'syncSettled');
@@ -1550,7 +1569,7 @@ test('PR27: 파츠 영구 오류는 문서 저장 뒤에도 유지하고 명시�
   expect(cloud.projects.get(pid).parts.size).toBe(1);
 
   cloud.partLimit = 1;
-  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
   await registerReviewPart(page, '삭제할 실패 파츠');
   await expect.poll(() => hook(page, 'cloudStatus')).toBe('error');
   page.once('dialog', (dialog) => dialog.accept());
@@ -1564,7 +1583,7 @@ test('PR27: 지연된 R13 응답은 그 사이 확정된 파츠 등록과 삭제
   const pid = await loginAndUpload(page);
   const panel = page.getByRole('tabpanel', { name: /^파츠/ });
   await page.locator('.layer').last().click();
-  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
   await expect(panel.getByRole('status')).toHaveCount(0);
   for (const action of ['등록', '삭제']) {
     const gate = hold(cloud, (e) => isGet(e, /\/parts$/));
@@ -1595,7 +1614,7 @@ test('PR27: 파츠 탭에 다시 들어가면 R13에서 다른 기기의 변경�
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
   await page.locator('.layer').last().click();
-  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
   await registerReviewPart(page, '다른 기기에서 지울 파츠');
   await expect.poll(() => hook(page, 'cloudStatus')).toBe('synced');
   await page.getByRole('tab', { name: '레이어' }).click();
@@ -1622,13 +1641,300 @@ test('D8 나갈 때 경고·읽기 실패 구분: R1 읽기 실패만이면 경�
 
   // ① 깨끗한 상태에서 R1(GET /projects)만 실패해도 미반영 경고는 false
   cloud.hooks.push((req) => (req.method === 'GET' && req.path === '/projects' ? 'drop-before' : undefined));
-  await page.getByRole('combobox', { name: '프로젝트' }).click();
-  await expect(page.getByText('클라우드 프로젝트를 불러오지 못했어요')).toBeVisible();
+  await openHome(page);
+  await expect(page.getByText(/클라우드 목록을 새로 불러오지 못했어요/)).toBeVisible();
   expect(await checkBeforeUnload()).toBe(false);
+  await projectTab(page, '기본 프로젝트').click();
 
   // ② 연결 오류 중 로컬 편집으로 미반영이 생기면 경고 true
   cloud.hooks.push((req) => (isR9(req) ? 'drop-before' : undefined));
   await nudge(page);
   await expect(badge(page)).toHaveText(OFFLINE);
   expect(await checkBeforeUnload()).toBe(true);
+});
+
+test('F6-1 T9: Home R1 실패 띠·다시 시도, 원격 열기 Esc 취소, dyh:openTabs 숨김 ID 필터링', async ({
+  page,
+  browser,
+}) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+
+  // 숨김/타 계정 ID를 dyh:openTabs에 주입 후 새로고침 → 탭에서 걸러진다.
+  await page.evaluate((id) => {
+    localStorage.setItem('dyh:openTabs', JSON.stringify([id, '00000000-0000-4000-8000-00000000dead']));
+  }, pid);
+  await page.reload();
+  await idle(page);
+  expect((await hook(page, 'homeState')).tabs).toEqual([pid]);
+
+  // 기기 B(u1): R1 실패 시 띠 + 다시 시도(로컬 카드는 유지, 원격 카드만 빠짐) → 다시 시도로 복구
+  let failR1 = true;
+  cloud.hooks.push((req) => (failR1 && req.method === 'GET' && req.path === '/projects' ? 'drop-before' : undefined));
+  const devB = await device(browser, cloud, 'u1');
+  const b = devB.page;
+  try {
+    await openHome(b);
+    await expect(b.getByText(/클라우드 목록을 새로 불러오지 못했어요/)).toBeVisible();
+    await expect(homeCard(b, '기본 프로젝트')).toHaveCount(1);
+    await expect(remoteCard(b, pid)).toHaveCount(0);
+
+    failR1 = false;
+    await b.getByRole('button', { name: '다시 시도' }).click();
+    await expect(remoteCard(b, pid)).toBeVisible();
+
+    // 원격 열기(R8) 보류 중 Esc 취소 → 설치 0건, 카드 상태 복귀, 다시 열면 성공
+    const r8 = hold(cloud, (e) => isGet(e, /\/frames\//) && e.path.includes(pid));
+    await remoteCard(b, pid).locator('.home-open').click();
+    await expect.poll(() => r8.hit()).toBe(true);
+    await expect(remoteCard(b, pid).getByText('내려받는 중…')).toBeVisible();
+    await b.keyboard.press('Escape');
+    await expect(remoteCard(b, pid).getByText('내려받는 중…')).toHaveCount(0);
+    r8.release();
+    await expect.poll(() => r8.done()).toBe(true);
+    expect((await readIdb(b)).projects.map((p) => p.id)).not.toContain(pid);
+
+    await remoteCard(b, pid).locator('.home-open').click();
+    await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+    await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
+  } finally {
+    await devB.ctx.close();
+  }
+});
+
+for (const sharedStorage of [true, false]) {
+  test(`Home 목록 갱신 뒤 ${sharedStorage ? '다른 탭' : '다른 기기'}에서 삭제한 프로젝트는 다시 열리지 않는다`, async ({
+    page, context,
+  }) => {
+    const cloud = await installFakeCloud(page);
+    const pid = await loginAndUpload(page);
+    await createProject(page, '남은 프로젝트');
+    await expect(projectTab(page, '남은 프로젝트')).toHaveAttribute('aria-selected', 'true');
+    const tab = page.locator(`#project-tab-${pid}`);
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    const listRefresh = page.waitForResponse('http://cloud.test/api/v1/projects');
+    await openHome(page);
+    expect((await listRefresh).ok()).toBe(true);
+    const target = homeCard(page, '기본 프로젝트');
+    await expect(target).toBeVisible();
+
+    if (sharedStorage) {
+      const other = await context.newPage();
+      try {
+        await installFakeCloud(other, cloud);
+        await other.goto('/');
+        await idle(other);
+        await openHome(other);
+        await homeCard(other, '기본 프로젝트').getByRole('button', { name: '기본 프로젝트 메뉴' }).click();
+        other.once('dialog', (d) => d.accept());
+        await other.getByRole('menuitem', { name: '삭제' }).click();
+        await expect(homeCard(other, '기본 프로젝트')).toHaveCount(0);
+      } finally {
+        await other.close();
+      }
+    } else {
+      cloud.projects.delete(pid);
+      expect((await readIdb(page)).projects.map((p) => p.id)).toContain(pid);
+    }
+    expect(cloud.projects.has(pid)).toBe(false);
+    await expect(target).toBeVisible();
+
+    if (sharedStorage) await target.locator('.home-open').click();
+    else await tab.click();
+    await idle(page);
+    expect((await hook(page, 'homeState')).view).toBe('home');
+    await expect(target).toHaveCount(0);
+    await expect(tab).toHaveCount(0);
+    expect(await page.evaluate((id) => navigator.locks.request('dyh-edit:' + id, { ifAvailable: true }, (lock) => !!lock), pid)).toBe(true);
+
+    await homeCard(page, '남은 프로젝트').locator('.home-open').click();
+    await expect(projectTab(page, '남은 프로젝트')).toHaveAttribute('aria-selected', 'true');
+  });
+}
+
+test('F6-1 T10(DEF-028): 삭제 경합 — flush 실패, 다른 탭 편집 잠금, HTML 404, R5 성공 후 IDB 오류', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  await createProject(page, '둘째');
+  await idle(page);
+  await page.locator(`#project-tab-${pid}`).click();
+  await idle(page);
+
+  const r5Calls = () => cloud.log.filter((l) => l.method === 'DELETE' && l.path === `/projects/${pid}`).length;
+
+  // ① 삭제 확인 직후 flush 실패 → R5 0건, 프로젝트·탭 유지
+  await hook(page, 'saveDelay', 60000);
+  await hook(page, 'holdSave');
+  await nudge(page);
+  page.once('dialog', (d) => d.accept());
+  await deleteProject(page);
+  await expect.poll(() => hook(page, 'heldSave')).toBe(1);
+  await hook(page, 'releaseSave', true);
+  await expect(page.getByRole('alert')).toContainText('먼저 저장하지 못해 삭제하지 않았어요');
+  expect(r5Calls()).toBe(0);
+  expect(cloud.projects.has(pid)).toBe(true);
+  await expect(page.locator(`#project-tab-${pid}`)).toBeVisible();
+  await hook(page, 'saveDelay', 300);
+  await page.getByRole('alert').getByRole('button', { name: '닫기' }).click();
+
+  // 정상 저장 후 둘째 탭으로 이동해 pid를 비활성으로 둔다.
+  await nudge(page);
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  await projectTab(page, '둘째').click();
+  await idle(page);
+
+  // ② 다른 탭(배타 잠금) 편집 중 삭제 시도 → R5 0건, 안내, 프로젝트·탭 유지
+  await page.evaluate(
+    (id) =>
+      new Promise((resolve) => {
+        navigator.locks.request('dyh-edit:' + id, { mode: 'exclusive' }, () => {
+          resolve();
+          return new Promise((rel) => {
+            window.__releaseEditLock = rel;
+          });
+        });
+      }),
+    pid
+  );
+  await openHome(page);
+  page.once('dialog', (d) => d.accept());
+  await homeCard(page, '기본 프로젝트').getByRole('button', { name: '기본 프로젝트 메뉴' }).click();
+  await page.getByRole('menuitem', { name: '삭제' }).click();
+  await expect(page.getByRole('alert')).toContainText('다른 탭에서 이 프로젝트를 편집하고 있어 삭제하지 못했어요');
+  expect(r5Calls()).toBe(0);
+  await expect(homeCard(page, '기본 프로젝트')).toBeVisible();
+  await page.getByRole('alert').getByRole('button', { name: '닫기' }).click();
+  await page.evaluate(() => window.__releaseEditLock());
+
+  // ③ R5 프록시 HTML 404 → R3 재확인 200이면 프로젝트·탭·링크 보존
+  let html404 = true;
+  await page.route(`http://cloud.test/api/v1/projects/${pid}`, (route) => {
+    if (html404 && route.request().method() === 'DELETE') {
+      return route.fulfill({ status: 404, contentType: 'text/html', body: '<h1>Not Found</h1>', headers: { 'Access-Control-Allow-Origin': '*' } });
+    }
+    return route.fallback();
+  });
+  page.once('dialog', (d) => d.accept());
+  await homeCard(page, '기본 프로젝트').getByRole('button', { name: '기본 프로젝트 메뉴' }).click();
+  await page.getByRole('menuitem', { name: '삭제' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(cloud.projects.has(pid)).toBe(true);
+  await expect(homeCard(page, '기본 프로젝트')).toBeVisible();
+  await page.getByRole('alert').getByRole('button', { name: '닫기' }).click();
+  html404 = false;
+
+  // ④ R5 204 성공 후 IDB deleteProject 오류 → 에러 안내, 재시도 시 R5 404→R3 404 확인 후 로컬·탭 정리
+  await page.evaluate(() => {
+    window.__origIdbDel = IDBObjectStore.prototype.delete;
+    window.__failProjectDel = true;
+    IDBObjectStore.prototype.delete = function (...args) {
+      if (window.__failProjectDel && this.name === 'projects') {
+        const tx = this.transaction;
+        tx.abort();
+        throw new DOMException('IDB delete fail', 'UnknownError');
+      }
+      return window.__origIdbDel.apply(this, args);
+    };
+  });
+  page.once('dialog', (d) => d.accept());
+  await homeCard(page, '기본 프로젝트').getByRole('button', { name: '기본 프로젝트 메뉴' }).click();
+  await page.getByRole('menuitem', { name: '삭제' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(cloud.projects.has(pid)).toBe(false);
+  await expect(homeCard(page, '기본 프로젝트')).toBeVisible();
+
+  await page.evaluate(() => {
+    window.__failProjectDel = false;
+    IDBObjectStore.prototype.delete = window.__origIdbDel;
+  });
+  page.once('dialog', (d) => d.accept());
+  await homeCard(page, '기본 프로젝트').getByRole('button', { name: '기본 프로젝트 메뉴' }).click();
+  await page.getByRole('menuitem', { name: '삭제' }).click();
+  await expect(homeCard(page, '기본 프로젝트')).toHaveCount(0);
+  await expect(page.locator(`#project-tab-${pid}`)).toHaveCount(0);
+});
+
+test('F6-1 T12(DEF-028): D1 spec/base·overlay 기기별 활성 상태 및 D3 원격 읽기 중 로컬 다른 탭 쓰기 보존', async ({
+  page,
+  browser,
+}) => {
+  const cloud = await installFakeCloud(page);
+  const specHtml =
+    '<!doctype html><html><head><style>body{margin:0;padding:48px;display:flex;flex-direction:column;gap:48px;background:#F2F2F0}[data-dyh-state]{position:relative;width:390px;min-height:844px;overflow:hidden;background:#FFFFFF}' +
+    'button{position:absolute;left:20px;top:20px;width:80px;height:40px}</style></head>' +
+    '<body data-dyh-spec="1" data-dyh-width="390"><section data-dyh-variant="A" data-dyh-label="기본" data-dyh-recommended>' +
+    '<div data-dyh-state="default" data-dyh-state-label="기본"><button>기본</button></div>' +
+    '<div data-dyh-state="modal" data-dyh-state-label="모달" data-dyh-kind="overlay" data-dyh-base="default"><button>모달</button></div>' +
+    '</section>' +
+    '<section data-dyh-variant="B" data-dyh-label="대안"><div data-dyh-state="default" data-dyh-state-label="기본"><button>대안</button></div></section>' +
+    '<section data-dyh-variant="C" data-dyh-label="셋째"><div data-dyh-state="default" data-dyh-state-label="기본"><button>셋째</button></div></section>' +
+    '</body></html>';
+  await page.goto('/');
+  await idle(page);
+  await page.locator('input[type=file]').setInputFiles({ name: 'spec.html', mimeType: 'text/html', buffer: Buffer.from(specHtml) });
+  await expect.poll(async () => (await hook(page, 'frameState'))?.kind).toBe('spec');
+  // 기기 A에서 A/modal을 활성 상태로 선택하고 로그인·업로드
+  await page.getByLabel('상태').selectOption('modal');
+  await expect.poll(async () => (await hook(page, 'frameState'))?.active).toEqual({ variantId: 'A', stateId: 'modal' });
+  await page.getByRole('button', { name: '이 기기에만 저장 ▾' }).click();
+  await page.getByRole('dialog', { name: '로컬 모드' }).getByRole('button', { name: 'Google로 계속' }).click();
+  const dlg = page.getByRole('dialog', { name: /클라우드에 올릴까요/ });
+  await dlg.getByRole('button', { name: '올리기' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  const pid = await hook(page, 'activeProject');
+
+  // 기기 B에서 열기: base(A/default)와 overlay(A/modal) 프레임 모두 복원되고 각 기기 활성 키는 독립 유지
+  const devB = await device(browser, cloud, 'u1');
+  const b = devB.page;
+  try {
+    await openHome(b);
+    await remoteCard(b, pid).locator('.home-open').click();
+    await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
+    expect((await hook(b, 'frameState')).active).toEqual({ variantId: 'A', stateId: 'default' });
+    expect((await hook(page, 'frameState')).active).toEqual({ variantId: 'A', stateId: 'modal' });
+    const bFrames = (await readIdb(b)).frames.filter((f) => f.projectId === pid);
+    expect(bFrames.map((f) => `${f.variantId}/${f.stateId}:${f.kind}`).sort()).toEqual([
+      'A/default:screen',
+      'A/modal:overlay',
+      'B/default:screen',
+      'C/default:screen',
+    ]);
+
+    // D3: 원격 R8 읽기 보류 중 다른 탭의 로컬 쓰기(revision+1, x=777)가 먼저 커밋되면 늦은 R8이 덮어쓰지 않는다.
+    cloud.bump(pid, 'A/default');
+    const r8Gate = hold(cloud, (l) => isGet(l, /\/frames\//));
+    await b.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect.poll(() => r8Gate.hit()).toBe(true);
+    await b.evaluate(async (id) => {
+      const db = await new Promise((res, rej) => {
+        const r = indexedDB.open('drawyourhtml_v1');
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      const tx = db.transaction(['frames'], 'readwrite');
+      const store = tx.objectStore('frames');
+      const all = await new Promise((res) => {
+        const g = store.index('projectId').getAll(id);
+        g.onsuccess = () => res(g.result);
+      });
+      const def = all.find((f) => f.variantId === 'A' && f.stateId === 'default');
+      def.revision += 1;
+      def.nodes[0].x = 777;
+      store.put(def);
+      await new Promise((res) => (tx.oncomplete = res));
+      db.close();
+    }, pid);
+    r8Gate.release();
+    await expect.poll(() => r8Gate.done()).toBe(true);
+    await idle(b);
+    const afterDef = (await readIdb(b)).frames.find((f) => f.projectId === pid && f.variantId === 'A' && f.stateId === 'default');
+    expect(afterDef.nodes[0].x).toBe(777);
+  } finally {
+    await devB.ctx.close();
+  }
 });

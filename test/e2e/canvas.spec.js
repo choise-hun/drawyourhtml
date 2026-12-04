@@ -1,10 +1,11 @@
 const { test, expect } = require('@playwright/test');
+const { setRenderWidth } = require('./support/project-ui');
 const source =
   '<style>body{margin:0;height:390px;background:#aec0d2}button{position:absolute;left:40px;top:40px;width:120px;height:60px}p{position:absolute;left:200px;top:50px;margin:0}</style><button>버튼</button><p>본문</p>';
 const read = (p) => p.evaluate(() => window.__DYH_TEST__.getScene());
 async function setup(page, html = source) {
   await page.goto('/');
-  await page.getByLabel('렌더 폭').selectOption('390');
+  await setRenderWidth(page, 390);
   await page
     .locator('input[type=file]')
     .setInputFiles({

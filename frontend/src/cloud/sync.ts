@@ -209,6 +209,7 @@ export class CloudSync {
     clearTimeout(this.timers.get(projectId));
     this.timers.delete(projectId);
     this.attempts.delete(projectId);
+    if (this.remote) this.remote = this.remote.filter((r) => r.id !== projectId);
   }
   status(projectId: string): SyncStatus {
     if (!this.links.has(projectId)) return 'local';

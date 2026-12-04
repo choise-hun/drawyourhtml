@@ -25,6 +25,9 @@ import {
   useTimer,
   type CompareCard,
 } from './FrameViews';
+import { PANEL_ID, Icon, Svg, TopTabBar, tabId } from './TopTabBar';
+import { MenuButton, NAME_MAX, NameDialog, type MenuEntry } from './ProjectMenu';
+import { HomeView, type HomeItem } from './HomeView';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -59,7 +62,7 @@ function nextTab(key: string, index: number, count: number) {
   if (key === 'End') return count - 1;
   return -1;
 }
-const NAME_MAX = 40;
+/** 파츠 이름(프로젝트 이름은 앱 안 이름 창, F6-1 D8) */
 function askName(question: string, initial: string) {
   const name = prompt(question, initial)?.trim().slice(0, NAME_MAX);
   return name || null;
@@ -74,6 +77,32 @@ const TABS: Tab[] = ['layers', 'parts'];
 /** 토스트 표시 시간(F4-3 §1, 약 3.5초) */
 const TOAST_MS = 3500;
 type Compare = { seq: number; title: string; documentId: string; cards: CompareCard[] };
+/** F6-1 열린 탭(D2): 프로젝트 ID 배열, 최대 8개 */
+const TABS_KEY = 'dyh:openTabs';
+const TAB_MAX = 8;
+const WIDTHS = [390, 768, 1280, 1440, 1920];
+type View = 'home' | 'editor';
+type NameAsk = {
+  kind: 'create' | 'rename';
+  id?: string;
+  title: string;
+  initial: string;
+  returnTo: HTMLElement | null;
+  /** 연 계정: 계정이 바뀌면 창을 숨긴다(§4.1) */
+  account: string;
+};
+/** 저장된 열린 탭. 키가 없거나 손상됐으면 null(기존 최근 프로젝트로 시작). */
+function readTabs(): string[] | null {
+  try {
+    const raw = localStorage.getItem(TABS_KEY);
+    if (raw === null) return null;
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** 보이는 클라우드 프로젝트 중 하나라도 동기화가 끝나지 않았는가(E22) */
 function cloudDirty(ps: ProjectSession) {
@@ -163,6 +192,38 @@ export function App() {
     [conflict, setConflict] = useState<Conflict | null>(null);
   const conflictJob = useRef<AbortController | null>(null);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
+  // F6-1: Home/편집기 화면과 열린 탭. 탭은 화면 상태일 뿐 프로젝트 데이터와 별개다(닫아도 데이터 유지).
+  const [view, setView] = useState<View>('editor'),
+    [tabs, setTabs] = useState<string[]>([]),
+    [tabsReady, setTabsReady] = useState(false),
+    [nameAsk, setNameAsk] = useState<NameAsk | null>(null);
+  /** 마지막으로 활성화한 순서(상한 초과 시 가장 오래 비활성인 탭을 닫는다) */
+  const used = useRef(new Map<string, number>()),
+    clock = useRef(0),
+    /** 화면 이동 요청 순번: 더 새 이동이 있으면 늦게 끝난 이동은 화면을 바꾸지 않는다 */
+    navSeq = useRef(0),
+    viewRef = useRef<View>('editor'),
+    tabsRef = useRef<string[]>([]),
+    shortcut = useRef<(ev: KeyboardEvent) => void>(() => undefined);
+  const sideHead = useRef<HTMLDivElement>(null);
+  viewRef.current = view;
+  tabsRef.current = tabs;
+  function touch(id: string) {
+    used.current.set(id, ++clock.current);
+  }
+  /** 탭을 더한다. 8개를 넘으면 새 탭이 아닌 것 중 가장 오래 비활성인 탭을 목록에서 닫는다(D2). */
+  function withTab(list: string[], id: string) {
+    if (list.includes(id)) return list;
+    const next = [...list, id];
+    while (next.length > TAB_MAX) {
+      let old = -1;
+      next.forEach((x, i) => {
+        if (x !== id && (old < 0 || (used.current.get(x) ?? 0) < (used.current.get(next[old]) ?? 0))) old = i;
+      });
+      next.splice(old, 1);
+    }
+    return next;
+  }
   useEffect(() => {
     const e = new Editor(canvas.current!, stage.current!, refresh);
     editor.current = e;
@@ -243,6 +304,35 @@ export function App() {
       .then(() => {
         requestedUser = s.cloud?.user.id ?? null;
         booted = true;
+        // 열린 탭 복원(§4.1): 중복·무효·다른 계정 ID를 빼고 8개까지. 비었으면 Home, 최근 프로젝트가 탭에 있으면 그 탭.
+        const saved = readTabs();
+        const visible = new Set(s.projects.map((p) => p.id));
+        const active = s.active?.id;
+        if (saved === null) {
+          if (active) {
+            touch(active);
+            setTabs([active]);
+          }
+        } else {
+          const list = [...new Set(saved)].filter((id) => visible.has(id)).slice(0, TAB_MAX);
+          list.forEach(touch);
+          setTabs(list);
+          if (!list.length) {
+            setView('home');
+            s.park();
+          } else if (!active || !list.includes(active)) {
+            setView('home');
+            s.park();
+            const seq = ++navSeq.current;
+            void s.enter(list[0]).then((ok) => {
+              if (ok && seq === navSeq.current) {
+                touch(list[0]);
+                setView('editor');
+              }
+            });
+          } else touch(active);
+        }
+        setTabsReady(true);
         const text = a.takeError();
         if (text) setError(text);
         return reconcile();
@@ -263,8 +353,11 @@ export function App() {
     const escape = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && s.opening) s.cancelOpen();
     };
+    // 내보내기 단축키(§3.3): 조건은 렌더마다 새로 만든 `shortcut`이 본다.
+    const exportKey = (ev: KeyboardEvent) => shortcut.current(ev);
     window.addEventListener('beforeunload', leave);
     window.addEventListener('keydown', escape);
+    window.addEventListener('keydown', exportKey);
     document.addEventListener('visibilitychange', hide);
     const glassHeld: (() => void)[] = [];
     const docHeld: ((fail: boolean) => void)[] = [];
@@ -436,6 +529,16 @@ export function App() {
           pendingRetries: () => s.cloud?.sync.pendingRetries() ?? [],
           partRows: () => s.partRows.map(({ id, name, cached }) => ({ id, name, cached })),
           activeProject: () => s.active?.id ?? null,
+          // F6-1: 화면(Home/편집기)·열린 탭(화면에 보이는 순서)·끝난 썸네일 작업 수
+          homeState: () => ({ view: viewRef.current, tabs: tabsRef.current }),
+          thumbsSettled: () => s.thumbsSettled,
+          projectList: () =>
+            s.projects.map(({ id, name, updatedAt, thumbnailDataUrl }) => ({
+              id,
+              name,
+              updatedAt,
+              thumb: thumbnailDataUrl ? thumbnailDataUrl.length : 0,
+            })),
           getParts: () =>
             s.parts.map((p) => ({
               id: p.id,
@@ -461,6 +564,7 @@ export function App() {
       e.dispose();
       window.removeEventListener('beforeunload', leave);
       window.removeEventListener('keydown', escape);
+      window.removeEventListener('keydown', exportKey);
       document.removeEventListener('visibilitychange', hide);
       dropJob.current?.abort();
       conflictJob.current?.abort();
@@ -884,33 +988,153 @@ export function App() {
     if (s && (s.unsaved || cloudDirty(s))) setUpload({ phase: 'logout' });
     else void auth.current?.signOut();
   }
+  // ---------- F6-1 화면 이동(§4.1): 세션 명령이 지금 계정·최신 요청에서 성공했을 때만 화면·탭을 함께 바꾼다 ----------
+  const homeButton = () => document.querySelector<HTMLElement>('.tabbar [aria-label="홈"]');
+  /** 편집기 → Home: 지금 편집을 flush하고(실패면 편집기 유지) 잠금을 내려놓는다. 진입 때 R1을 다시 읽는다. */
+  async function goHome() {
+    const ps = session.current;
+    if (!ps || viewRef.current === 'home' || ps.busy || ps.switching) return;
+    const seq = ++navSeq.current;
+    if (!(await ps.leave()) || seq !== navSeq.current) return;
+    setView('home');
+    if (ps.cloud) void ps.refreshList();
+  }
+  /** 탭·카드로 편집기에 들어간다. 이미 열린 탭이면 탭을 새로 만들지 않고 활성화만. */
+  async function enterProject(id: string, seq = ++navSeq.current) {
+    const ps = session.current;
+    if (!ps || !(await ps.enter(id)) || seq !== navSeq.current) return false;
+    touch(id);
+    setTabs((t) => withTab(t, id));
+    setView('editor');
+    return true;
+  }
+  function selectTab(id: string) {
+    const ps = session.current;
+    if (!ps || ps.busy || ps.switching) return;
+    if (viewRef.current === 'editor' && ps.active?.id === id) return;
+    void enterProject(id);
+  }
+  /**
+   * 탭 닫기(목록에서만, 데이터 유지). 편집 중인 탭이면 오른쪽 → 왼쪽 인접 탭을 열고 없으면 Home. 인접 탭이 안 열리면 그대로 둔다.
+   * 닫은 뒤 초점은 인접 탭(없으면 Home 버튼)으로 간다.
+   */
+  async function closeTab(id: string) {
+    const ps = session.current;
+    if (!ps) return;
+    const list = tabsRef.current.filter((x) => ps.projects.some((p) => p.id === x));
+    const i = list.indexOf(id);
+    if (i < 0) return;
+    const neighbor = list[i + 1] ?? list[i - 1] ?? null;
+    const refocus = () =>
+      requestAnimationFrame(() => (neighbor ? document.getElementById(tabId(neighbor)) : homeButton())?.focus());
+    if (!(viewRef.current === 'editor' && ps.active?.id === id)) {
+      setTabs((t) => t.filter((x) => x !== id));
+      refocus();
+      return;
+    }
+    if (ps.busy || ps.switching) return;
+    const seq = ++navSeq.current;
+    if (neighbor) {
+      if (!(await enterProject(neighbor, seq))) return;
+    } else {
+      if (!(await ps.leave()) || seq !== navSeq.current) return;
+      setView('home');
+      if (ps.cloud) void ps.refreshList();
+    }
+    setTabs((t) => t.filter((x) => x !== id));
+    refocus();
+  }
+  /**
+   * Home 카드 열기(§3.5). 원격 전용은 Home에 머문 채 받고(카드 안 진행·실패·Esc 취소), 설치하고 실제로 연 뒤에만 탭·편집기를 바꾼다.
+   */
+  async function openItem(id: string) {
+    const ps = session.current;
+    if (!ps || ps.busy) return;
+    const item = ps.listing.find((x) => x.id === id);
+    if (!item || item.kind === 'blocked') return;
+    const seq = ++navSeq.current,
+      cloud = ps.cloud;
+    if (item.kind === 'remote') {
+      await ps.openRemote(id);
+      if (seq !== navSeq.current || cloud !== ps.cloud || ps.active?.id !== id) return;
+    }
+    await enterProject(id, seq);
+  }
   function newProject() {
-    if (!s) return;
-    const name = askName('새 프로젝트 이름', '새 프로젝트 ' + (s.projects.length + 1));
-    if (name) void s.create(name);
+    const ps = session.current;
+    if (!ps || ps.busy || ps.switching) return;
+    setNameAsk({
+      kind: 'create',
+      title: '새 프로젝트',
+      initial: '새 프로젝트 ' + (ps.projects.length + 1),
+      returnTo: document.activeElement as HTMLElement | null,
+      account: ps.cloud?.user.id ?? '',
+    });
   }
-  function renameProject() {
-    if (!s?.active) return;
-    const name = askName('프로젝트 이름', s.active.name);
-    if (name && name !== s.active.name) void s.rename(name);
+  function renameProject(id: string, returnTo: HTMLElement | null) {
+    const ps = session.current;
+    const p = ps?.projects.find((x) => x.id === id);
+    if (!ps || !p || ps.busy || ps.switching) return;
+    setNameAsk({ kind: 'rename', id, title: '이름 변경', initial: p.name, returnTo, account: ps.cloud?.user.id ?? '' });
   }
-  async function deleteProject() {
-    if (!s?.active || s.projects.length < 2) return;
-    const { id, name } = s.active;
+  /** 이름 창 확인: 실패 문구(없으면 '')를 돌려주면 창에 남는다. 성공이면 null. */
+  async function submitName(ask: NameAsk, name: string): Promise<string | null> {
+    const ps = session.current;
+    if (!ps) return '';
+    if (ask.kind === 'rename') {
+      const p = ps.projects.find((x) => x.id === ask.id);
+      if (!p) return '프로젝트를 찾을 수 없어요.';
+      if (p.name === name) return null;
+      const out = await ps.renameById(p.id, name);
+      return out.ok ? null : out.error;
+    }
+    const seq = ++navSeq.current;
+    const id = await ps.create(name);
+    if (!id) return '프로젝트를 만들지 못했어요. 다시 시도해 주세요.';
+    if (seq === navSeq.current) await enterProject(id, seq);
+    return null;
+  }
+  /** 삭제(확인 후). 편집 중인 프로젝트면 오른쪽 → 왼쪽 인접 탭, 없으면 Home. Home에서는 그 카드·탭만 사라진다. */
+  async function deleteProject(id: string) {
+    const ps = session.current;
+    const p = ps?.projects.find((x) => x.id === id);
+    if (!ps || !p || ps.busy || ps.switching || ps.projects.length < 2) return;
     let parts = 0;
     try {
-      parts = await s.countParts();
+      parts = await ps.countParts(id);
     } catch {
       // 개수를 못 세도 확인 문구만 달라질 뿐 삭제 판단은 사용자에게 맡긴다.
     }
     if (
-      s.active?.id === id &&
-      confirm(
-        `'${name}' 프로젝트를 삭제할까요?\n이 프로젝트의 파츠 ${parts}개와 저장된 작업이 함께 삭제됩니다.` +
-          (s.linkOf(id) ? '\n클라우드에서도 삭제돼요.' : '')
+      !ps.projects.some((x) => x.id === id) ||
+      !confirm(
+        `'${p.name}' 프로젝트를 삭제할까요?\n이 프로젝트의 파츠 ${parts}개와 저장된 작업이 함께 삭제됩니다.` +
+          (ps.linkOf(id) ? '\n클라우드에서도 삭제돼요.' : '')
       )
     )
-      void s.remove();
+      return;
+    const editing = viewRef.current === 'editor' && ps.active?.id === id;
+    const list = tabsRef.current.filter((x) => ps.projects.some((q) => q.id === x));
+    const at = list.indexOf(id);
+    const next = editing && at >= 0 ? (list[at + 1] ?? list[at - 1] ?? null) : null;
+    const seq = ++navSeq.current;
+    const out = await ps.removeById(id, next);
+    if (!out.ok) {
+      if (out.error) setError(out.error);
+      return;
+    }
+    setTabs((t) => t.filter((x) => x !== id));
+    if (!editing || seq !== navSeq.current) return;
+    if (next && ps.active?.id === next) touch(next);
+    else if (!next) {
+      // 남은 탭이 없으면 Home으로 간다(세션은 최근 프로젝트를 열어 두고 잠금을 내려놓는다).
+      if (!(await ps.leave())) ps.park();
+      if (seq === navSeq.current) setView('home');
+    }
+  }
+  function uploadOne(id: string) {
+    rememberAsked();
+    void runUpload([id], false);
   }
   function toggleGroup(id: string) {
     setFolded((prev) => {
@@ -952,7 +1176,7 @@ export function App() {
           ref={conflictButton}
           className="save-state conflict"
           aria-haspopup="dialog"
-          data-align-group="header:center-y@1150"
+          data-align-group="tbRow:center-y@1150"
           onClick={() => void openConflict()}
         >
           {text}
@@ -965,17 +1189,17 @@ export function App() {
           role="status"
           tabIndex={-1}
           title={sync === 'error' || sync === 'offline' ? ps.cloud!.sync.errorText(id!) || undefined : undefined}
-          data-align-group="header:center-y@1150"
+          data-align-group="tbRow:center-y@1150"
         >
           {text}
         </span>
         {useSync && (sync === 'error' || sync === 'offline') && (
-          <button data-align-group="header:center-y@1150" onClick={() => ps.cloud?.sync.retry(id!)}>
+          <button data-align-group="tbRow:center-y@1150" onClick={() => ps.cloud?.sync.retry(id!)}>
             다시 시도
           </button>
         )}
         {useSync && sync === 'expired' && (
-          <button data-align-group="header:center-y@1150" onClick={relogin}>
+          <button data-align-group="tbRow:center-y@1150" onClick={relogin}>
             다시 로그인
           </button>
         )}
@@ -1009,21 +1233,140 @@ export function App() {
       setSaving(false);
     }
   }
+  // ---------- 렌더 때 정규화(F6-1 §4.1): 탭·이름 창은 지금 계정의 보이는 프로젝트로만 본다 ----------
+  const account = s?.cloud?.user.id ?? '';
+  const shownTabs = s ? tabs.filter((id) => s.projects.some((p) => p.id === id)) : [];
+  const home = view === 'home';
+  const active = s?.active ?? null;
+  const selectedTab = !home && active && shownTabs.includes(active.id) ? active.id : null;
+  const navLocked = !!s?.busy || !!switching;
+  const exportOff = !board || busy || saving || !!switching || !!compare;
+  const shownAsk = nameAsk && nameAsk.account === account ? nameAsk : null;
+  // 저장할 키: 렌더마다 같은 값이면 쓰지 않는다.
+  const tabsKey = shownTabs.join('\n');
+  useEffect(() => {
+    if (!tabsReady) return;
+    try {
+      localStorage.setItem(TABS_KEY, JSON.stringify(tabsKey ? tabsKey.split('\n') : []));
+    } catch {
+      // 저장 못 해도 이 세션에서는 탭을 그대로 쓴다.
+    }
+  }, [tabsReady, tabsKey]);
+  useEffect(() => {
+    // 편집기에 열린 프로젝트는 탭에 있어야 한다(외부 삭제 정리·계정 전환으로 다른 프로젝트가 열린 경우 포함).
+    if (tabsReady && !home && active && !tabs.includes(active.id)) {
+      touch(active.id);
+      setTabs((t) => withTab(t, active.id));
+    }
+  });
+  useEffect(() => {
+    // Home에서는 캔버스 단축키를 받지 않는다(편집기 키 처리기가 `data-canvas-keys=off` 조상을 건너뛴다).
+    if (!home) return;
+    document.body.dataset.canvasKeys = 'off';
+    return () => {
+      delete document.body.dataset.canvasKeys;
+    };
+  }, [home]);
+  shortcut.current = (ev) => {
+    // Ctrl/Cmd+Shift+E 내보내기: 편집기에서, 메뉴·창·입력 칸·IME 조합 밖에서만. 처리하면 기본 동작을 막는다.
+    if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey || ev.code !== 'KeyE') return;
+    if (ev.isComposing || home || shownAsk || upload || conflict || compare) return;
+    const t = ev.target as HTMLElement | null;
+    if (t?.closest?.('input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]')) return;
+    ev.preventDefault();
+    if (!exportOff) void save();
+  };
+  const menuEntries: MenuEntry[] =
+    !s || !active
+      ? []
+      : [
+          {
+            type: 'item',
+            label: 'HTML 가져오기…',
+            disabled: !!switching || s.busy || busy,
+            onSelect: () => file.current?.click(),
+          },
+          {
+            type: 'radio',
+            label: '렌더 폭',
+            hint: width + 'px',
+            options: WIDTHS.map((v) => ({ label: v + 'px', checked: v === width, onSelect: () => setWidth(v) })),
+          },
+          {
+            type: 'item',
+            label: '내보내기…',
+            hint: IS_MAC ? '⌘⇧E' : 'Ctrl+Shift+E',
+            disabled: exportOff,
+            onSelect: () => void save(),
+          },
+          { type: 'separator' },
+          ...(s.cloud && !s.linkOf(active.id)
+            ? [
+                {
+                  type: 'item' as const,
+                  label: uploading ? '올리는 중…' : '클라우드에 올리기',
+                  disabled: s.busy || !!switching || uploading,
+                  onSelect: () => uploadOne(active.id),
+                },
+                { type: 'separator' as const },
+              ]
+            : []),
+          {
+            type: 'item',
+            label: '이름 변경',
+            disabled: s.busy || !!switching,
+            onSelect: () => renameProject(active.id, document.activeElement as HTMLElement | null),
+          },
+          {
+            type: 'item',
+            label: '프로젝트 삭제',
+            disabled: s.busy || !!switching || s.projects.length < 2,
+            title: s.projects.length < 2 ? '마지막 프로젝트는 삭제할 수 없어요' : undefined,
+            onSelect: () => void deleteProject(active.id),
+          },
+        ];
+  const where = active ? (s?.linkOf(active.id) ? '클라우드' : '이 기기') : '';
+  const fileName = board?.source.fileName;
+  function togglePanel(open: boolean) {
+    setLayers(open);
+    // 접기·펴기 버튼이 바뀌므로 반대쪽 버튼으로 초점을 옮긴다.
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>((open ? '.side-head' : '.float-btns') + ' [aria-label="좌측 패널"]')?.focus()
+    );
+  }
+  const homeItems: HomeItem[] = [];
+  if (s && home) {
+    const remote = new Map((s.cloud?.sync.remote ?? []).map((r) => [r.id, r]));
+    for (const l of s.listing) {
+      const p = s.projects.find((x) => x.id === l.id),
+        r = remote.get(l.id);
+      homeItems.push({
+        id: l.id,
+        name: l.name,
+        kind: l.kind,
+        createdAt: p?.createdAt ?? Date.parse(r?.createdAt ?? ''),
+        updatedAt: p?.updatedAt ?? Date.parse(r?.updatedAt ?? ''),
+        thumb: p?.thumbnailDataUrl,
+      });
+    }
+  }
   return (
     <main>
       <div className="mobile">데스크톱(폭 1150px 이상)에서 열어 주세요</div>
       <div
-        className={doc ? 'desktop has-frames' : 'desktop'}
+        className={'desktop' + (doc && !home ? ' has-frames' : '') + (home ? ' at-home' : '')}
         onDragOver={(ev) => {
           ev.preventDefault();
-          // 파츠는 캔버스 위에서만 놓을 수 있다(파일은 화면 어디에 놓아도 가져온다).
-          if (ev.dataTransfer.types.includes(PART_MIME))
+          // Home에서는 파일·파츠를 받지 않는다(§4.1). 파츠는 캔버스 위에서만 놓을 수 있다.
+          if (home) ev.dataTransfer.dropEffect = 'none';
+          else if (ev.dataTransfer.types.includes(PART_MIME))
             ev.dataTransfer.dropEffect = stage.current?.contains(ev.target as Node)
               ? 'copy'
               : 'none';
         }}
         onDrop={(ev) => {
           ev.preventDefault();
+          if (home) return;
           if (ev.dataTransfer.types.includes(PART_MIME)) {
             const id = ev.dataTransfer.getData(PART_MIME);
             if (id && stage.current?.contains(ev.target as Node))
@@ -1034,153 +1377,36 @@ export function App() {
             void open(ev.dataTransfer.files[0]);
         }}
       >
-        <header>
-          <button
-            aria-label="레이어 패널"
-            aria-expanded={layers}
-            onClick={() => setLayers(!layers)}
-          >
-            ◧
-          </button>
-          {!!s?.projects.length && (
-            <div className="project" role="group" aria-label="프로젝트 관리">
-              <select
-                aria-label="프로젝트"
-                value={s.active?.id ?? ''}
-                disabled={s.busy || !!switching}
-                // 드롭다운을 열 때마다 서버 목록을 다시 읽는다(실시간 폴링 없음, §5-1).
-                onMouseDown={() => s.cloud && s.listState !== 'loading' && void s.refreshList()}
-                onKeyDown={(ev) => {
-                  if ((ev.key === 'ArrowDown' || ev.key === ' ' || ev.key === 'Enter') && s.cloud && s.listState !== 'loading')
-                    void s.refreshList();
-                }}
-                onChange={(ev) => {
-                  const id = ev.target.value;
-                  const item = s.listing.find((x) => x.id === id);
-                  if (item?.kind === 'remote') void s.openRemote(id);
-                  else {
-                    if (s.opening) s.cancelOpen();
-                    void s.switchTo(id);
-                  }
-                }}
-              >
-                {s.listing.map((p) => (
-                  <option key={p.id} value={p.id} disabled={p.kind === 'blocked'}>
-                    {!s.cloud
-                      ? p.name
-                      : p.kind === 'device'
-                        ? p.name + ' · 이 기기'
-                        : p.kind === 'remote'
-                          ? p.name + ' · 클라우드'
-                          : p.kind === 'blocked'
-                            ? p.name + ' · 클라우드(이 기기의 다른 프로젝트와 겹쳐 열 수 없어요)'
-                            : p.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                aria-label="새 프로젝트"
-                title="새 프로젝트"
-                disabled={s.busy || !!switching}
-                onClick={newProject}
-              >
-                +
-              </button>
-              <button
-                title="프로젝트 이름 바꾸기"
-                disabled={s.busy || !!switching || !s.active}
-                onClick={renameProject}
-              >
-                이름
-              </button>
-              <button
-                title={
-                  s.projects.length < 2
-                    ? '마지막 프로젝트는 삭제할 수 없어요'
-                    : '프로젝트 삭제'
-                }
-                disabled={s.busy || !!switching || !s.active || s.projects.length < 2}
-                onClick={() => void deleteProject()}
-              >
-                삭제
-              </button>
-              {s.cloud && s.active && !s.linkOf(s.active.id) && (
-                <button
-                  title="클라우드에 올리기"
-                  disabled={s.busy || !!switching || uploading}
-                  onClick={() => {
-                    rememberAsked();
-                    void runUpload([s.active!.id], false);
-                  }}
-                >
-                  {uploading ? '올리는 중…' : '올리기'}
-                </button>
-              )}
-              {s.cloud && (s.opening || s.openFailed || s.listState !== 'idle') && (
-                <span className="project-status" role="status">
-                  {s.opening ? (
-                    '프로젝트를 불러오는 중…'
-                  ) : s.openFailed ? (
-                    <>
-                      <span title={s.openError || undefined}>프로젝트를 열지 못했어요</span>
-                      <button onClick={() => s.openFailed && void s.openRemote(s.openFailed)}>다시 시도</button>
-                    </>
-                  ) : s.listState === 'loading' ? (
-                    '클라우드 프로젝트 불러오는 중…'
-                  ) : (
-                    <>
-                      클라우드 프로젝트를 불러오지 못했어요
-                      <button onClick={() => void s.refreshList()}>다시 시도</button>
-                    </>
-                  )}
-                </span>
-              )}
-              <span className="crumb" aria-hidden="true">
-                /
-              </span>
-            </div>
-          )}
-          <span
-            className="filename"
-            title={board?.source.fileName}
-            data-layout-ignore="G3: 상단 바 한 줄 유지를 위한 파일명 말줄임(전체 이름은 title)"
-          >
-            {board?.source.fileName || 'Draw your HTML'}
-          </span>
-          <select
-            aria-label="렌더 폭"
-            value={width}
-            onChange={(ev) => setWidth(+ev.target.value)}
-          >
-            {[390, 768, 1280, 1440, 1920].map((v) => (
-              <option key={v} value={v}>
-                {v}px
-              </option>
-            ))}
-          </select>
-          <input
-            type="file"
-            hidden
-            ref={file}
-            accept=".html,.htm"
-            onChange={(ev) => {
-              void open(ev.target.files?.[0]);
-              ev.target.value = '';
-            }}
-          />
-          <button disabled={!!switching} onClick={() => file.current?.click()}>
-            가져오기
-          </button>
-          <span className="spacer" />
-          {!!board?.warnings.length && (
+        <TopTabBar
+          tabs={shownTabs.map((id) => ({
+            id,
+            name: s!.projects.find((p) => p.id === id)!.name,
+            cloud: !!s!.linkOf(id),
+          }))}
+          selected={selectedTab}
+          home={home}
+          locked={navLocked}
+          onHome={() => void goHome()}
+          onSelect={selectTab}
+          onClose={(id) => void closeTab(id)}
+          onNew={newProject}
+        >
+          {!home && !!board?.warnings.length && (
             <button
+              className="tb-chip"
               aria-expanded={warnings}
+              data-align-group="tbRow:center-y@1150"
               onClick={() => setWarnings(!warnings)}
             >
               경고 {board.warnings.length}
             </button>
           )}
-          {s && s.status !== 'off' && saveBadge(s)}
+          {!home && s && s.status !== 'off' && saveBadge(s)}
+          {!home && (
+            <output className="tb-zoom" data-align-group="tbRow:center-y@1150">
+              {Math.round((e?.canvas.getZoom() || 1) * 100)}%
+            </output>
+          )}
           {auth.current && (
             <AccountControl
               state={auth.current.state}
@@ -1190,16 +1416,42 @@ export function App() {
               onSignOut={signOut}
             />
           )}
-          <output>{Math.round((e?.canvas.getZoom() || 1) * 100)}%</output>
-          <button
-            className="primary"
-            data-align-group="header:center-y@1150"
-            disabled={!board || busy || saving || !!switching || !!compare}
-            onClick={save}
-          >
-            내보내기
-          </button>
-        </header>
+        </TopTabBar>
+        {s?.notice && (
+          <div className="notice" role="status">
+            {s.notice}{' '}
+            <button
+              onClick={() => {
+                s.notice = '';
+                refresh();
+              }}
+            >
+              닫기
+            </button>
+          </div>
+        )}
+        {error && (
+          <div className="notice" role="alert">
+            {error} <button onClick={() => setError('')}>닫기</button>
+          </div>
+        )}
+        <input
+          type="file"
+          hidden
+          ref={file}
+          accept=".html,.htm"
+          onChange={(ev) => {
+            void open(ev.target.files?.[0]);
+            ev.target.value = '';
+          }}
+        />
+        <div
+          className="editor-area"
+          role="tabpanel"
+          id={PANEL_ID}
+          aria-labelledby={selectedTab ? tabId(selectedTab) : undefined}
+          inert={home}
+        >
         {doc && frame && s && (
           <div className="frames" data-canvas-keys="off">
             <div
@@ -1310,24 +1562,6 @@ export function App() {
             <button onClick={() => setWarnings(false)}>닫기</button>
           </div>
         )}
-        {s?.notice && (
-          <div className="notice" role="status">
-            {s.notice}{' '}
-            <button
-              onClick={() => {
-                s.notice = '';
-                refresh();
-              }}
-            >
-              닫기
-            </button>
-          </div>
-        )}
-        {error && (
-          <div className="notice" role="alert">
-            {error} <button onClick={() => setError('')}>닫기</button>
-          </div>
-        )}
         <div
           className="workspace"
           {...(doc && frame
@@ -1344,6 +1578,49 @@ export function App() {
               data-align-group="panels:top"
               data-layout-ignore="G1: 사이드바 내부 세로 스크롤 영역(overflow: auto)"
             >
+              {active && (
+                <div className="side-head" key={account} ref={sideHead}>
+                  <div className="side-row">
+                    <span
+                      className="side-title"
+                      title={active.name}
+                      data-align-group="sideHead:center-y@1150;sideLeft:left"
+                      data-layout-ignore="G3: 사이드바 폭 안 프로젝트 이름 말줄임(전체 이름은 title)"
+                    >
+                      {active.name}
+                    </span>
+                    <MenuButton
+                      label="프로젝트 메뉴"
+                      menuLabel="프로젝트 메뉴"
+                      className="tb-icon"
+                      alignGroup="sideHead:center-y@1150"
+                      anchor={sideHead}
+                      entries={menuEntries}
+                    >
+                      <Svg small>{Icon.down}</Svg>
+                    </MenuButton>
+                    <button
+                      className="tb-icon"
+                      aria-label="좌측 패널"
+                      title="좌측 패널 접기"
+                      aria-expanded={true}
+                      data-align-group="sideHead:center-y@1150"
+                      onClick={() => togglePanel(false)}
+                    >
+                      <Svg>{Icon.panel}</Svg>
+                    </button>
+                  </div>
+                  <div
+                    className="side-sub"
+                    title={fileName || undefined}
+                    data-align-group="sideLeft:left"
+                    data-layout-ignore="G3: 파일명 한 줄 말줄임(전체 이름은 title)"
+                  >
+                    {where}
+                    {fileName && ' · ' + fileName}
+                  </div>
+                </div>
+              )}
               <div className="tabs" role="tablist" aria-label="좌측 패널">
                 {TABS.map((t, i) => (
                   <button
@@ -1437,6 +1714,31 @@ export function App() {
           )}
           <section className="stage" ref={stage}>
             <canvas ref={canvas} />
+            {!layers && !previewing && active && (
+              <div className="float-btns" data-canvas-keys="off">
+                <button
+                  className="float-btn"
+                  aria-label="좌측 패널"
+                  title="좌측 패널 펴기"
+                  aria-expanded={false}
+                  data-align-group="floatBtns:top,height"
+                  onClick={() => togglePanel(true)}
+                >
+                  <Svg>{Icon.panel}</Svg>
+                </button>
+                <MenuButton
+                  key={account}
+                  label={'프로젝트 메뉴: ' + active.name}
+                  menuLabel="프로젝트 메뉴"
+                  className="float-btn name"
+                  alignGroup="floatBtns:top,height"
+                  entries={menuEntries}
+                >
+                  <span className="float-name" data-layout-ignore="G3: 플로팅 버튼 최대 폭 안 이름 말줄임(전체 이름은 aria-label)">{active.name}</span>
+                  <Svg small>{Icon.down}</Svg>
+                </MenuButton>
+              </div>
+            )}
             {previewing && e && s && doc && frame && (
               <>
                 <PreviewLayer
@@ -1452,6 +1754,12 @@ export function App() {
                 />
                 <Toast text={toast} />
               </>
+            )}
+            {/* 미리보기 프레임 뒤에 두어 Tab 순서가 프레임 동작 → 내보내기가 되게 한다 */}
+            {previewing && (
+              <button className="primary main export-float" disabled={exportOff} onClick={save}>
+                내보내기
+              </button>
             )}
             {inline && !previewing && (
               <input
@@ -1586,8 +1894,20 @@ export function App() {
               data-align-group="panels:top"
               data-layout-ignore="G1: 사이드바 내부 세로 스크롤 영역(overflow: auto)"
             >
+              <div className="export-head">
+                <button
+                  className="primary main"
+                  data-align-group="xCol:left,right"
+                  disabled={exportOff}
+                  onClick={save}
+                >
+                  내보내기
+                </button>
+              </div>
               <div className="section-title">속성</div>
-              <Inspector editor={e} />
+              <div data-align-group="xCol:left,right">
+                <Inspector editor={e} />
+              </div>
             </aside>
           )}
         </div>
@@ -1605,6 +1925,36 @@ export function App() {
                 hidden
               />
             ))}
+        </div>
+        {home && s && (
+          <HomeView
+            key={account}
+            items={homeItems}
+            signedIn={!!s.cloud}
+            listFailed={s.listState === 'error'}
+            opening={s.opening}
+            failed={s.openFailed ? { id: s.openFailed, error: s.openError } : null}
+            locked={s.busy}
+            canDelete={s.projects.length > 1}
+            uploading={uploading}
+            onNew={newProject}
+            onOpen={(id) => void openItem(id)}
+            onRename={renameProject}
+            onUpload={uploadOne}
+            onDelete={(id) => void deleteProject(id)}
+            onRetryList={() => void s.refreshList()}
+          />
+        )}
+        {shownAsk && (
+          <NameDialog
+            title={shownAsk.title}
+            initial={shownAsk.initial}
+            submitLabel={shownAsk.kind === 'create' ? '만들기' : '변경'}
+            returnTo={shownAsk.returnTo}
+            onSubmit={(name) => submitName(shownAsk, name)}
+            onClose={() => setNameAsk(null)}
+          />
+        )}
         {compare && (
           <CompareDialog title={compare.title} cards={compare.cards} onClose={closeCompare} />
         )}

@@ -1,6 +1,7 @@
 // F3-3: 글래스 재질(FR-GLS-01) — 재질 구역(일반 | 글래스 · 프리셋 3 · 막대 3)·실행 취소 단계·저장 복구,
 // 흐림 생성 요청 순번 가드(옮김·삭제·프로젝트 전환 뒤 늦게 끝난 결과 버림), 실패 시 반투명 채움 + 알림 1줄
 const { test, expect } = require('@playwright/test');
+const { setRenderWidth, createProject, projectTab } = require('./support/project-ui');
 const source =
   '<style>body{margin:0;height:390px;background:repeating-linear-gradient(90deg,#1d1d1f 0 10px,#fb5102 10px 20px)}' +
   'button{position:absolute;margin:0;border:0;background:#E6E6E4}</style>' +
@@ -22,7 +23,7 @@ async function setup(page) {
   await page.goto('/');
   await page.waitForFunction(() => window.__DYH_TEST__);
   await hook(page, 'projectsIdle');
-  await page.getByLabel('렌더 폭').selectOption('390');
+  await setRenderWidth(page, 390);
   await page.locator('input[type=file]').setInputFiles({
     name: 'glass.html',
     mimeType: 'text/html',
@@ -161,8 +162,7 @@ test('늦은 흐림 결과 버림: 옮김(새 요청이 먼저 끝남)·삭제·
   await expect.poll(() => hook(page, 'heldGlass')).toBe(1);
   const other = (await node(page, '나')).id;
   await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
-  page.once('dialog', (d) => d.accept('두번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '두번째');
   await hook(page, 'projectsIdle');
   expect(await read(page)).toBeNull();
   const before = await hook(page, 'glassSettled');
@@ -170,7 +170,7 @@ test('늦은 흐림 결과 버림: 옮김(새 요청이 먼저 끝남)·삭제·
   await expect.poll(() => hook(page, 'glassSettled')).toBe(before + 1);
   expect(await hook(page, 'glassStatus', other)).toEqual({ state: 'none', want: null, applied: null });
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await page.getByRole('combobox', { name: '프로젝트' }).selectOption({ label: '기본 프로젝트' });
+  await projectTab(page, '기본 프로젝트').click();
   await hook(page, 'projectsIdle');
   await ready(page, '나');
   await ready(page, '가');

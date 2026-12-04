@@ -1,6 +1,9 @@
 :root {
   --bg: #cdcdcb;
   --relief: color-mix(in srgb, var(--strong) 15%, var(--surface));
+  /* DESIGN.md 파생 색(F6-1): panelLit = mix(paper, cream, .84), panelFrosted = mix(paper, bg, .58) */
+  --lit: color-mix(in srgb, var(--paper) 84%, var(--cream));
+  --frost: color-mix(in srgb, var(--paper) 58%, var(--bg));
   --surface: #bdbdba;
   --paper: #e6e6e4;
   --cream: #e9e9e6;

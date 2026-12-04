@@ -61,7 +61,7 @@ export function AccountControl({
   if (state.status === 'signed-in' || state.status === 'expired') {
     const { user } = state;
     return (
-      <div className="account" ref={box} data-align-group="header:center-y@1150" onKeyDown={escape}>
+      <div className="account" ref={box} data-align-group="tbRow:center-y@1150" onKeyDown={escape}>
         <button
           ref={trigger}
           className={state.status === 'expired' ? 'account-avatar dim' : 'account-avatar'}
@@ -114,7 +114,7 @@ export function AccountControl({
   }
   const off = state.status === 'off';
   return (
-    <div className="account" ref={box} data-align-group="header:center-y@1150" onKeyDown={escape}>
+    <div className="account" ref={box} data-align-group="tbRow:center-y@1150" onKeyDown={escape}>
       <button
         ref={trigger}
         className="account-chip"

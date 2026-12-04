@@ -1,5 +1,6 @@
 // F2-3: 좌측 파츠 카드 드래그 앤 드롭 → 캔버스 배치(origin: 'library')·실행 취소·scene/v1·파일 드롭 공존
 const { test, expect } = require('@playwright/test');
+const { createProject } = require('./support/project-ui');
 
 const sample =
   '<style>*{box-sizing:border-box}body{margin:0;background:#abcdee;height:400px}button{position:absolute;left:30px;top:20px;width:120px;height:48px;background:#fafafa}p{position:absolute;top:100px;left:30px}</style><button>담기</button><p>설명</p>';
@@ -102,7 +103,7 @@ test('파츠 드롭: 드롭 지점 배치·library/added·실행 취소/다시 �
 
   // 파츠 목록 위에 놓으면 처리하지 않는다(캔버스 위에서만 놓는다, drop 처리는 동기).
   const ignored = await hook(page, 'dropsSettled');
-  await card(page).dragTo(page.getByRole('tabpanel'));
+  await card(page).dragTo(page.locator('.layers').getByRole('tabpanel'));
   expect(await hook(page, 'dropsSettled')).toBe(ignored);
   expect((await scene(page)).nodes).toHaveLength(3);
 
@@ -198,8 +199,7 @@ test('드롭 이미지 해석 실패가 프로젝트 전환 뒤에 도착해도 
   await card(page).dragTo(upper(page), { targetPosition: { x: 240, y: 120 } });
   await page.waitForFunction(() => window.__rejectDecode);
 
-  page.once('dialog', (d) => d.accept('두번째'));
-  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await createProject(page, '두번째');
   await hook(page, 'projectsIdle');
   await page.evaluate(() => window.__rejectDecode());
   await expect.poll(() => hook(page, 'dropsSettled')).toBeGreaterThan(settled);
