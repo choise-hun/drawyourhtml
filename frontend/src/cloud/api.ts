@@ -104,6 +104,10 @@ export type HistoryList = {
   items: HistoryItem[];
 };
 export type HistoryFrame = Omit<HistoryItem, 'contentBytes'> & { content: unknown };
+// F6-3 §3.2 MCP 토큰·셋업 티켓(T1~T4). 토큰 원문은 T1 응답에만 있다.
+export type McpToken = { id: string; name: string; tokenHint: string; createdAt: string; lastUsedAt: string | null };
+export type McpCreatedToken = Omit<McpToken, 'lastUsedAt'> & { token: string };
+export type McpTicket = { ticket: string; expiresAt: string; mcpUrl: string; skillUrl: string };
 export type PartPutBody = Omit<PartSummary, 'id' | 'createdAt' | 'createdBy'> & { nodes: unknown[] };
 
 const HEX_RE = /^[0-9a-f]{64}$/;
@@ -203,6 +207,26 @@ export class CloudApi {
     }
     if (!res.ok) throw await failure(res);
     return res;
+  }
+
+  /** T2: 폐기 제외, 최신순 */
+  async listTokens(signal?: AbortSignal): Promise<McpToken[]> {
+    const res = await this.call({ method: 'GET', path: '/mcp/tokens', signal });
+    return ((await res.json()) as { tokens: McpToken[] }).tokens;
+  }
+  /** T1: 원문은 이 응답에서만 */
+  async createToken(name: string, signal?: AbortSignal): Promise<McpCreatedToken> {
+    const res = await this.call({ method: 'POST', path: '/mcp/tokens', json: { name }, signal });
+    return (await res.json()) as McpCreatedToken;
+  }
+  /** T3: 멱등 204 */
+  async revokeToken(id: string, signal?: AbortSignal): Promise<void> {
+    await this.call({ method: 'DELETE', path: '/mcp/tokens/' + seg(id), signal });
+  }
+  /** T4: 5분·1회 셋업 티켓 */
+  async createTicket(signal?: AbortSignal): Promise<McpTicket> {
+    const res = await this.call({ method: 'POST', path: '/mcp/setup-tickets', json: {}, signal });
+    return (await res.json()) as McpTicket;
   }
 
   async me(): Promise<CloudUser> {

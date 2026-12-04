@@ -1,6 +1,6 @@
 // 상단 바 계정 자리(F5 시안 1-B·5-D, F5-3 §4.1): 비로그인 칩 "이 기기에만 저장 ▾" → 로컬 모드 팝오버(Google·GitHub),
 // 로그인 뒤 아바타 → 메뉴(이름·이메일, 로그아웃). 올리기·로그아웃 확인에 쓰는 모달 창도 여기 둔다.
-// `계정 설정`·`MCP AI 설정`·`공유`는 기능이 생기는 Step(F6·F7)에서 넣는다(눌러도 아무 일 없는 버튼 금지).
+// F6-3: 메뉴에 `MCP AI 설정`(로그아웃 위). `계정 설정`·`공유`는 기능이 생기는 Step(F7)에서 넣는다(눌러도 아무 일 없는 버튼 금지).
 import React, { useEffect, useRef, useState } from 'react';
 import type { AuthState, Provider } from './cloud/auth';
 
@@ -22,6 +22,7 @@ export function AccountControl({
   setOpen,
   onSignIn,
   onSignOut,
+  onMcp,
 }: {
   state: AuthState;
   /** 로컬 모드 팝오버 열림(다시 로그인에서도 연다) */
@@ -29,6 +30,8 @@ export function AccountControl({
   setOpen: (open: boolean) => void;
   onSignIn: (provider: Provider) => Promise<void>;
   onSignOut: () => void;
+  /** F6-3 `MCP AI 설정` 창 열기. 로그인 만료 중에는 이유를 보이고 막는다(aria-disabled) */
+  onMcp: () => void;
 }) {
   const [going, setGoing] = useState<Provider | null>(null),
     [menu, setMenu] = useState(false);
@@ -48,6 +51,20 @@ export function AccountControl({
     setOpen(false);
     setMenu(false);
     trigger.current?.focus();
+  };
+  /** 메뉴 항목 사이 ↑↓·Home·End 이동(APG 메뉴 버튼, S-09) */
+  const menuKeys = (ev: React.KeyboardEvent<HTMLButtonElement>) => {
+    const items = [...(ev.currentTarget.closest('[role=menu]')?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])];
+    const at = items.indexOf(ev.currentTarget);
+    const to =
+      ev.key === 'ArrowDown' ? (at + 1) % items.length
+      : ev.key === 'ArrowUp' ? (at - 1 + items.length) % items.length
+      : ev.key === 'Home' ? 0
+      : ev.key === 'End' ? items.length - 1
+      : -1;
+    if (to < 0) return;
+    ev.preventDefault();
+    items[to].focus();
   };
   async function signIn(provider: Provider) {
     if (going) return;
@@ -95,10 +112,22 @@ export function AccountControl({
               <button
                 ref={first}
                 role="menuitem"
-                onKeyDown={(ev) => {
-                  // 항목이 하나라 ↑↓는 제자리(APG 메뉴 버튼, S-09)
-                  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') ev.preventDefault();
+                aria-disabled={state.status === 'expired' || undefined}
+                title={state.status === 'expired' ? '로그인이 만료됐어요. 다시 로그인하면 쓸 수 있어요' : undefined}
+                onKeyDown={menuKeys}
+                onClick={() => {
+                  if (state.status === 'expired') return;
+                  setMenu(false);
+                  onMcp();
                 }}
+              >
+                MCP AI 설정
+              </button>
+            </li>
+            <li role="none">
+              <button
+                role="menuitem"
+                onKeyDown={menuKeys}
                 onClick={() => {
                   setMenu(false);
                   onSignOut();
