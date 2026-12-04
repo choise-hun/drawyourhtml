@@ -13,10 +13,12 @@ import dyh.db.ProjectAssetsTable
 import dyh.db.ProjectMembersTable
 import dyh.db.ProjectsTable
 import dyh.db.UsersTable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.jetbrains.exposed.sql.*
@@ -37,6 +39,7 @@ import java.util.UUID
 
 const val PROJECT_NOT_FOUND = "프로젝트를 찾을 수 없습니다."
 const val FRAME_NOT_FOUND = "프레임을 찾을 수 없습니다."
+const val HISTORY_NOT_FOUND = "이력을 찾을 수 없습니다."
 
 /** 비멤버·미존재·형식 틀린 id 모두 같은 404(불변식 7) */
 fun projectNotFound() = NotFoundException(PROJECT_NOT_FOUND)
@@ -424,6 +427,21 @@ class WorkspaceService(
         (FrameHistoryTable.projectId eq projectId) and (FrameHistoryTable.documentId eq documentId) and
             (FrameHistoryTable.variantId eq key.variantId) and (FrameHistoryTable.stateId eq key.stateId)
 
+    /** R9·R19 409. `f`에는 revision·updatedAt·updatedBy·writeSource가 있어야 한다 */
+    private fun revisionConflict(f: ResultRow): Conflict {
+        val by = f[FramesTable.updatedBy]?.let { userRefs(listOf(it))[it] }
+        return Conflict(
+            "REVISION_CONFLICT",
+            "다른 사람이 먼저 저장했습니다.",
+            buildJsonObject {
+                put("currentRevision", f[FramesTable.revision])
+                put("updatedAt", iso(f[FramesTable.updatedAt]))
+                put("updatedBy", userJson(by) ?: JsonNull)
+                put("source", f[FramesTable.writeSource])
+            }
+        )
+    }
+
     /** R8. 본문은 gzip 그대로 돌려준다(해제는 호출자가 트랜잭션 밖에서) */
     suspend fun getFrame(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey): FrameRow = dbQuery(database()) {
         requireMember(projectId, userId)
@@ -446,7 +464,9 @@ class WorkspaceService(
 
     /**
      * R9 프레임 저장(W8·W9·W12, §6). 잠금 순서: 프로젝트 → 프레임.
-     * 재생(같은 saveId, revision = base+1)은 새 쓰기 없이 같은 결과를 준다
+     * 재생(같은 saveId, revision = base+1)은 새 쓰기 없이 같은 결과를 준다.
+     * F6-2 §3.1-④: 복원(R19)·AI 쓰기(F6-3)도 이 함수만 쓴다. `source` = 새 본문을 쓴 쪽,
+     * `forceSnapshot` = W12 조건과 무관하게 덮어쓰이기 직전 본문을 남긴다(복원도 되돌릴 수 있게)
      */
     suspend fun saveFrame(
         userId: UUID,
@@ -455,7 +475,9 @@ class WorkspaceService(
         key: FrameKey,
         req: FramePutRequest,
         contentGz: ByteArray,
-        refs: Set<String>
+        refs: Set<String>,
+        source: String = SOURCE_USER,
+        forceSnapshot: Boolean = false
     ): FrameSaveDto = dbQuery(database()) {
         requireWriter(projectId, userId)
         val current = lockProject(projectId)[ProjectsTable.documentId]
@@ -470,32 +492,24 @@ class WorkspaceService(
             if (revision == req.baseRevision + 1 && f[FramesTable.lastSaveId] == req.saveId) {
                 return@dbQuery FrameSaveDto(revision, iso(f[FramesTable.updatedAt]))
             }
-            val by = f[FramesTable.updatedBy]?.let { userRefs(listOf(it))[it] }
-            throw Conflict(
-                "REVISION_CONFLICT",
-                "다른 사람이 먼저 저장했습니다.",
-                buildJsonObject {
-                    put("currentRevision", revision)
-                    put("updatedAt", iso(f[FramesTable.updatedAt]))
-                    put("updatedBy", userJson(by) ?: JsonNull)
-                    put("source", f[FramesTable.writeSource])
-                }
-            )
+            throw revisionConflict(f)
         }
         requireAssets(projectId, refs)
 
         val nowInstant = clock.nowMicros()
         val now = ts(nowInstant)
-        // W12: 덮어쓰이기 직전 상태를 남길지 — 이력 없음 / 최근 스냅샷이 10분 이상 / 직전 저장자가 다름 / 직전 source가 다름
+        // W12: 덮어쓰이기 직전 상태를 남길지 — 강제(복원) / 이력 없음 / 최근 스냅샷이 10분 이상 / 직전 저장자가 다름 /
+        // 직전 source가 이번 source와 다름
         val history = FrameHistoryTable.select(FrameHistoryTable.revision, FrameHistoryTable.contentBytes, FrameHistoryTable.createdAt)
             .where { historyWhere(projectId, documentId, key) }
             .orderBy(FrameHistoryTable.revision to SortOrder.DESC)
             .toList()
         val last = history.maxOfOrNull { it[FrameHistoryTable.createdAt].toInstant() }
-        val snapshot = last == null ||
+        val snapshot = forceSnapshot ||
+            last == null ||
             !last.isAfter(nowInstant.minus(SNAPSHOT_INTERVAL)) ||
             f[FramesTable.updatedBy] != userId ||
-            f[FramesTable.writeSource] != SOURCE_USER
+            f[FramesTable.writeSource] != source
         // 스냅샷을 넣으면 최근 HISTORY_KEEP개 밖으로 밀리는 것들
         val evicted = if (snapshot) history.drop(HISTORY_KEEP - 1) else emptyList()
         val oldBytes = f[FramesTable.contentBytes].toLong()
@@ -534,11 +548,121 @@ class WorkspaceService(
             it[lastSaveId] = req.saveId
             it[updatedAt] = now
             it[updatedBy] = userId
-            it[writeSource] = SOURCE_USER
+            it[writeSource] = source
         }
         // 프로젝트 행 잠금 아래에서 revision을 확인했으므로 항상 1행이다(조건부 WHERE는 이중 방어)
         check(updated == 1) { "프레임 revision 갱신 0행" }
         ProjectsTable.update({ ProjectsTable.id eq projectId }) { it[updatedAt] = now }
         FrameSaveDto(req.baseRevision + 1, iso(now))
+    }
+
+    // ── 이력(F6-2 §3.1 R17~R19) ──
+
+    private fun historyNotFound() = NotFoundException(HISTORY_NOT_FOUND)
+
+    private sealed interface RestoreRead {
+        class Replay(val saved: FrameSaveDto) : RestoreRead
+        class Snapshot(val contentGz: ByteArray) : RestoreRead
+    }
+
+    /** 멤버·현재 문서·프레임 존재 확인(같은 dbQuery 안). 프레임 행을 돌려준다 */
+    private fun frameHead(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, writer: Boolean): ResultRow {
+        if (writer) requireWriter(projectId, userId) else requireMember(projectId, userId)
+        val current = projectRow(projectId, ForUpdateOption.PostgreSQL.ForShare())[ProjectsTable.documentId]
+        if (current != documentId) throw documentReplaced(current)
+        return FramesTable.select(
+            FramesTable.revision, FramesTable.updatedAt, FramesTable.updatedBy, FramesTable.writeSource, FramesTable.lastSaveId
+        ).where { frameWhere(projectId, documentId, key) }.singleOrNull() ?: throw NotFoundException(FRAME_NOT_FOUND)
+    }
+
+    /** R17. 최근 [HISTORY_KEEP]개, revision 내림차순 */
+    suspend fun listHistory(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey): HistoryListDto = dbQuery(database()) {
+        val f = frameHead(userId, projectId, documentId, key, writer = false)
+        val rows = FrameHistoryTable.select(
+            FrameHistoryTable.revision, FrameHistoryTable.createdAt, FrameHistoryTable.authorId,
+            FrameHistoryTable.writeSource, FrameHistoryTable.contentBytes
+        )
+            .where { historyWhere(projectId, documentId, key) }
+            .orderBy(FrameHistoryTable.revision to SortOrder.DESC)
+            .limit(HISTORY_KEEP)
+            .toList()
+        val users = userRefs(rows.mapNotNull { it[FrameHistoryTable.authorId] } + listOfNotNull(f[FramesTable.updatedBy]))
+        HistoryListDto(
+            current = HistoryCurrent(
+                revision = f[FramesTable.revision],
+                updatedAt = iso(f[FramesTable.updatedAt]),
+                updatedBy = f[FramesTable.updatedBy]?.let { users[it] },
+                source = f[FramesTable.writeSource]
+            ),
+            items = rows.map {
+                HistoryItem(
+                    revision = it[FrameHistoryTable.revision],
+                    createdAt = iso(it[FrameHistoryTable.createdAt]),
+                    author = it[FrameHistoryTable.authorId]?.let { id -> users[id] },
+                    source = it[FrameHistoryTable.writeSource],
+                    contentBytes = it[FrameHistoryTable.contentBytes]
+                )
+            }
+        )
+    }
+
+    /** R18. 본문은 gzip 그대로(해제는 호출자가 트랜잭션 밖에서) */
+    suspend fun getHistory(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, revision: Long): HistoryRow =
+        dbQuery(database()) {
+            frameHead(userId, projectId, documentId, key, writer = false)
+            val h = FrameHistoryTable.selectAll()
+                .where { historyWhere(projectId, documentId, key) and (FrameHistoryTable.revision eq revision) }
+                .singleOrNull() ?: throw historyNotFound()
+            val author = h[FrameHistoryTable.authorId]
+            HistoryRow(
+                item = HistoryItem(
+                    revision = revision,
+                    createdAt = iso(h[FrameHistoryTable.createdAt]),
+                    author = author?.let { userRefs(listOf(it))[it] },
+                    source = h[FrameHistoryTable.writeSource],
+                    contentBytes = h[FrameHistoryTable.contentBytes]
+                ),
+                contentGz = h[FrameHistoryTable.content]
+            )
+        }
+
+    /**
+     * R19 복원: 스냅샷 본문을 새 revision으로 쓴다(클라이언트는 본문을 보내지 않는다).
+     * ① 읽기 트랜잭션: 권한·문서·프레임·같은 saveId 재생(이미 밀려난 이력이어도 200)·base 확인 후 스냅샷 gzip을 읽는다.
+     * ② 트랜잭션 밖: 해제·구조 검증으로 참조 자산을 얻는다(requireAssets 이중 방어).
+     * ③ [saveFrame] 하나로 쓴다 — 잠금 순서·base 확인·W9 재생·W18 상한을 그대로 물려받고, 직전 본문은 강제 스냅샷
+     */
+    suspend fun restoreHistory(
+        userId: UUID,
+        projectId: UUID,
+        documentId: UUID,
+        key: FrameKey,
+        revision: Long,
+        baseRevision: Long,
+        saveId: UUID
+    ): FrameSaveDto {
+        val read = dbQuery(database()) {
+            val f = frameHead(userId, projectId, documentId, key, writer = true)
+            if (f[FramesTable.revision] == baseRevision + 1 && f[FramesTable.lastSaveId] == saveId) {
+                return@dbQuery RestoreRead.Replay(FrameSaveDto(f[FramesTable.revision], iso(f[FramesTable.updatedAt])))
+            }
+            // 이력 조회보다 먼저: 동시 저장이 이 revision을 밀어냈어도 404가 아니라 R9와 같은 409를 준다
+            if (f[FramesTable.revision] != baseRevision) throw revisionConflict(f)
+            val gz = FrameHistoryTable.select(FrameHistoryTable.content)
+                .where { historyWhere(projectId, documentId, key) and (FrameHistoryTable.revision eq revision) }
+                .singleOrNull()?.get(FrameHistoryTable.content) ?: throw historyNotFound()
+            RestoreRead.Snapshot(gz)
+        }
+        val gz = when (read) {
+            is RestoreRead.Replay -> return read.saved
+            is RestoreRead.Snapshot -> read.contentGz
+        }
+        val content = Json.parseToJsonElement(FrameContent.gunzip(gz)).jsonObject
+        val refs = FrameContent.validateFrame(content, "content")
+        return saveFrame(
+            userId, projectId, documentId, key,
+            FramePutRequest(baseRevision, saveId, content), gz, refs,
+            source = SOURCE_USER, forceSnapshot = true
+        )
     }
 }

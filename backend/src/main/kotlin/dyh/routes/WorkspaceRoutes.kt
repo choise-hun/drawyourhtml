@@ -49,6 +49,12 @@ private fun ApplicationCall.pathFrameKey(): FrameKey {
     return FrameKey(v, s)
 }
 
+/** 이력 revision(양의 정수). 형식이 틀리면 미존재와 같은 404 */
+private fun ApplicationCall.pathRevision(): Long =
+    parameters["rev"]?.takeIf { REVISION_RE.matches(it) }?.toLongOrNull() ?: throw projectNotFound()
+
+private val REVISION_RE = Regex("^[1-9][0-9]{0,17}$")
+
 private fun ApplicationCall.noStore() = response.headers.append(HttpHeaders.CacheControl, "no-store")
 
 /** 앞부분 JSON 객체 뒤에 저장된 본문 문자열을 다시 파싱하지 않고 잇는다(W15) */
@@ -59,7 +65,7 @@ private suspend fun ApplicationCall.respondSpliced(head: String, key: String, ra
 }
 
 /**
- * `/api/v1/projects/…` 작업공간 API(§4.2 R1~R16). 전부 JWT 전용(W19). 소유자·사용자 id는 `requireAuth()`에서만 얻는다(불변식 7).
+ * `/api/v1/projects/…` 작업공간 API(§4.2 R1~R16, F6-2 R17~R19). 전부 JWT 전용(W19). 소유자·사용자 id는 `requireAuth()`에서만 얻는다(불변식 7).
  * 본문 파싱·검증·재직렬화·gzip·해시는 여기(트랜잭션 밖)에서 끝내고 서비스에 넘긴다(불변식 6).
  */
 fun Route.registerWorkspaceRoutes(
@@ -171,6 +177,49 @@ fun Route.registerWorkspaceRoutes(
                     val saved = ws().saveFrame(auth.userId, pid, did, key, req, gz, refs)
                     call.noStore()
                     call.respond(saved)
+                }
+
+                route("history") {
+                    // R17
+                    get {
+                        val auth = call.requireAuth()
+                        val pid = call.pathUuid("pid")
+                        val did = call.pathUuid("did")
+                        val key = call.pathFrameKey()
+                        call.noStore()
+                        call.respond(ws().listHistory(auth.userId, pid, did, key))
+                    }
+                    route("{rev}") {
+                        // R18
+                        get {
+                            val auth = call.requireAuth()
+                            val pid = call.pathUuid("pid")
+                            val did = call.pathUuid("did")
+                            val key = call.pathFrameKey()
+                            val rev = call.pathRevision()
+                            val row = ws().getHistory(auth.userId, pid, did, key, rev)
+                            val content = FrameContent.gunzip(row.contentGz)
+                            val head = buildJsonObject {
+                                put("revision", row.item.revision)
+                                put("createdAt", row.item.createdAt)
+                                put("author", userJson(row.item.author) ?: JsonNull)
+                                put("source", row.item.source)
+                            }.toString()
+                            call.respondSpliced(head, "content", content)
+                        }
+                        // R19
+                        post("restore") {
+                            val auth = call.requireAuth()
+                            val pid = call.pathUuid("pid")
+                            val did = call.pathUuid("did")
+                            val key = call.pathFrameKey()
+                            val rev = call.pathRevision()
+                            val (base, saveId) = Requests.restore(call.receiveJsonLimited(JSON_BODY_LIMIT))
+                            val saved = ws().restoreHistory(auth.userId, pid, did, key, rev, base, saveId)
+                            call.noStore()
+                            call.respond(saved)
+                        }
+                    }
                 }
             }
 

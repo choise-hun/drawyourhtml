@@ -91,6 +91,26 @@ data class DocumentDto(
 @Serializable
 data class FrameSaveDto(val revision: Long, val updatedAt: String)
 
+/** R17 `current`: 지금 프레임 머리 */
+@Serializable
+data class HistoryCurrent(val revision: Long, val updatedAt: String, val updatedBy: UserRef?, val source: String)
+
+/** R17 `items[]`: 덮어쓰이기 직전 본문 스냅샷(본문 제외) */
+@Serializable
+data class HistoryItem(
+    val revision: Long,
+    val createdAt: String,
+    val author: UserRef?,
+    val source: String,
+    val contentBytes: Int
+)
+
+@Serializable
+data class HistoryListDto(val current: HistoryCurrent, val items: List<HistoryItem>)
+
+/** R18 머리. 본문은 해제한 문자열을 다시 파싱하지 않고 잇는다(W15) */
+data class HistoryRow(val item: HistoryItem, val contentGz: ByteArray)
+
 @Serializable
 data class MissingResponse(val missing: List<String>)
 
@@ -269,6 +289,13 @@ object Requests {
         val base = Fields.long(o, "baseRevision")
         if (base < 1) rule("baseRevision", "1 이상이어야 합니다")
         return FramePutRequest(baseRevision = base, saveId = Fields.uuid(o, "saveId"), content = Fields.obj(o, "content"))
+    }
+
+    /** R19: 본문은 받지 않는다(서버가 스냅샷에서 복사) */
+    fun restore(o: JsonObject): Pair<Long, UUID> {
+        val base = Fields.long(o, "baseRevision")
+        if (base < 1) rule("baseRevision", "1 이상이어야 합니다")
+        return base to Fields.uuid(o, "saveId")
     }
 
     fun partPut(o: JsonObject): PartPutRequest {
