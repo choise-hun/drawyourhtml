@@ -642,6 +642,8 @@ nav svg {
 .account-pop {
   width: 250px;
   padding: 12px;
+  /* 탭 바의 nowrap을 이어받지 않고 줄바꿈 */
+  white-space: normal;
 }
 .account-pop p {
   margin: 6px 0 12px;

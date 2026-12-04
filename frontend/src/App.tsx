@@ -1739,11 +1739,6 @@ export function App() {
                 </MenuButton>
               </div>
             )}
-            {previewing && (
-              <button className="primary main export-float" disabled={exportOff} onClick={save}>
-                내보내기
-              </button>
-            )}
             {previewing && e && s && doc && frame && (
               <>
                 <PreviewLayer
@@ -1759,6 +1754,12 @@ export function App() {
                 />
                 <Toast text={toast} />
               </>
+            )}
+            {/* 미리보기 프레임 뒤에 두어 Tab 순서가 프레임 동작 → 내보내기가 되게 한다 */}
+            {previewing && (
+              <button className="primary main export-float" disabled={exportOff} onClick={save}>
+                내보내기
+              </button>
             )}
             {inline && !previewing && (
               <input
