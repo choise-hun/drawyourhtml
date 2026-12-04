@@ -277,3 +277,22 @@ test('U4: signal이 취소되면 토큰 갱신·재시도 없이 즉시 중단�
   assert.equal(calls.refresh, 0);
   assert.equal(calls.expire, 0);
 });
+
+for (const abortOn of [1, 2]) {
+  test(`U4: ${abortOn}번째 401 응답과 취소가 겹치면 인증 상태를 바꾸지 않는다`, async () => {
+    const { CloudApi } = await load();
+    const { auth, calls } = makeAuth();
+    const ac = new AbortController();
+    let fetches = 0;
+    const fetchImpl = async () => {
+      if (++fetches === abortOn) ac.abort();
+      return jsonRes(401, { error: { code: 'UNAUTHORIZED', message: 'expired', detail: null } });
+    };
+
+    const api = new CloudApi('http://cloud.test/api/v1', auth, fetchImpl);
+    await assert.rejects(api.listProjects(ac.signal), { name: 'AbortError' });
+    assert.equal(fetches, abortOn);
+    assert.equal(calls.refresh, abortOn - 1);
+    assert.equal(calls.expire, 0);
+  });
+}

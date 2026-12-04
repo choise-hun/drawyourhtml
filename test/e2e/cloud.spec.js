@@ -1223,58 +1223,42 @@ test('D1 다른 기기에서 열기: single·파츠 전용 프로젝트 선택 �
   }
 });
 
-test('D3 깨끗한 프레임 오판 방지: R8 대기 중 다른 탭 로컬 쓰기 보존 및 read CAS 실패 시 갱신 폐기', async ({
+test('D3: R8 응답 대기 중 문서가 바뀌면 오래된 프레임을 폐기하고 새 문서를 읽는다', async ({
   page,
   browser,
-  context,
 }) => {
-  test.setTimeout(120_000);
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
   const devB = await device(browser, cloud, 'u1');
   const b = devB.page;
   try {
-    // ① 기기 A에서 편집(revision 2) → 기기 B에서 열기
-    await nudge(page);
-    await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
-
-    // R8 보류 중 기기 B의 같은 브라우저 컨텍스트 다른 탭에서 로컬에 먼저 저장
-    const r8Gate = hold(cloud, (l) => isGet(l, /\/frames\//));
     const sel = b.getByRole('combobox', { name: '프로젝트' });
     await sel.click();
     await sel.selectOption(pid);
-    await expect.poll(() => r8Gate.hit()).toBe(true);
-
-    // 기기 B의 다른 탭을 열기 전에 먼저 R8 실패/교차 테스트를 위해 read CAS(두 번째 GET /document에서 문서 교체) 확인
-    r8Gate.release();
+    await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
-
-    // ② read CAS: 기기 A가 편집(rev 3) → 기기 B가 refreshProject(목록 다시 열기 후 선택 또는 재연결) 중
-    //    첫 R6 이후 두 번째 R6(재조회) 시점에 서버 문서 교체 → 잘못된 documentId 설치 0
-    await nudge(page);
-    await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
     const beforeDoc = (await readIdb(b)).workspaces.find((w) => w.projectId === pid).documentId;
-    let r6Count = 0;
-    const prevBefore = cloud.beforeResponse;
-    cloud.beforeResponse = async (e) => {
-      if (isGet(e, /\/document$/)) {
-        r6Count++;
-        if (r6Count === 2) {
-          cloud.beforeResponse = prevBefore;
-          cloud.replaceDocument(pid);
-        }
-      }
-      await prevBefore?.(e);
-    };
-    await b.evaluate(() => window.dispatchEvent(new Event('online')));
-    // 잠시 대기 후 잘못된 documentId가 설치되지 않았는지 확인
-    await b.evaluate(() => new Promise((r) => setTimeout(r, 400)));
+    cloud.bump(pid);
+    const r8Gate = hold(cloud, (l) => isGet(l, /\/frames\//));
+    let replacement;
+    try {
+      await b.evaluate(() => window.dispatchEvent(new Event('online')));
+      await expect.poll(r8Gate.hit).toBe(true);
+      replacement = cloud.replaceDocument(pid);
+      expect(replacement).not.toBe(beforeDoc);
+    } finally {
+      r8Gate.release();
+    }
+
+    await expect.poll(async () =>
+      (await readIdb(b)).workspaces.find((w) => w.projectId === pid).documentId
+    ).toBe(replacement);
     const afterDb = await readIdb(b);
-    expect(afterDb.workspaces.find((w) => w.projectId === pid).documentId).toBe(beforeDoc);
+    expect(afterDb.frames.filter((f) => f.projectId === pid).map((f) => f.documentId)).toEqual([replacement]);
+    expect(afterDb.sync.find((r) => r.projectId === pid).serverRevision).toBe(1);
   } finally {
     await devB.ctx.close();
   }
-  void context;
 });
 
 test('D5 오프라인·지수 백오프·자동 재시도: 1·2·4·8·16·32·60 상한, 원문 재생, 동시 실행 1, 로그아웃 뒤 타이머 0', async ({
@@ -1328,18 +1312,70 @@ test('D5 오프라인·지수 백오프·자동 재시도: 1·2·4·8·16·32·6
   void pid;
 });
 
-test('D6 서버에서 사라진 프로젝트: 하위 404 과삭제 금지, clean 삭제 vs dirty 사본 보존, A 복구본 B/비로그인 0건', async ({
+test('D6: 프록시의 R3 HTML 404 뒤에도 기기의 사본과 연결을 보존한다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const before = await readIdb(page);
+  const base = 'http://cloud.test/api/v1/projects';
+  let checks = 0;
+  await page.route(base, (route) => route.fulfill({
+    json: { projects: [] },
+    headers: { 'Access-Control-Allow-Origin': '*' },
+  }));
+  await page.route(`${base}/${pid}`, (route) => {
+    if (++checks > 1) return route.fallback();
+    return route.fulfill({
+      status: 404,
+      contentType: 'text/html',
+      body: '<h1>Not Found</h1>',
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  });
+
+  const select = page.getByRole('combobox', { name: '프로젝트' });
+  await expect.poll(async () => {
+    await select.dispatchEvent('mousedown');
+    return checks >= 2 && cloud.log.some((r) => r.method === 'GET' && r.path === `/projects/${pid}` && r.status === 200);
+  }).toBe(true);
+  expect(await hook(page, 'activeProject')).toBe(pid);
+  const after = await readIdb(page);
+  expect(after.projects.find((p) => p.id === pid)).toEqual(before.projects.find((p) => p.id === pid));
+  expect(after.links.find((l) => l.projectId === pid)).toEqual(before.links.find((l) => l.projectId === pid));
+  expect(after.frames.filter((f) => f.projectId === pid)).toEqual(before.frames.filter((f) => f.projectId === pid));
+});
+
+test('D6: 프레임 R8만 404면 R3로 확인하고 프로젝트를 보존한다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const before = (await readIdb(page)).frames.filter((f) => f.projectId === pid);
+  cloud.bump(pid);
+  let missingFrames = 0;
+  await page.route(`http://cloud.test/api/v1/projects/${pid}/documents/**/frames/**`, (route) => {
+    missingFrames++;
+    return route.fulfill({
+      status: 404,
+      json: { error: { code: 'NOT_FOUND', message: '프레임이 없습니다.', detail: null } },
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  });
+
+  const start = cloud.log.length;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => cloud.log.slice(start).some(
+    (r) => r.method === 'GET' && r.path === `/projects/${pid}` && r.status === 200
+  )).toBe(true);
+  expect(missingFrames).toBeGreaterThan(0);
+  expect(await hook(page, 'activeProject')).toBe(pid);
+  expect((await readIdb(page)).frames.filter((f) => f.projectId === pid)).toEqual(before);
+});
+
+test('D6 서버에서 사라진 프로젝트: clean 삭제 vs dirty 사본 보존, A 복구본 B 목록에 0건', async ({
   page,
   context,
 }) => {
   test.setTimeout(120_000);
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
-
-  // ① 하위 리소스(R8/R12/R14)만 404일 때 R3가 200이면 프로젝트 전체를 정리하지 않는다
-  cloud.hooks.push((req) => (isGet(req, /\/frames\//) ? undefined : undefined));
-  await page.getByRole('combobox', { name: '프로젝트' }).click();
-  expect(await optionIds(page)).toContain(pid);
 
   // ② dirty 프로젝트(미반영 편집 보류 중)에서 서버 프로젝트 삭제 → 연결 해제 + 로컬 사본 보존 + R2 0건
   let blockR9 = true;
