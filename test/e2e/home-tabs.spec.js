@@ -163,6 +163,24 @@ test('사이드바 ▾ 메뉴(가져오기·렌더 폭·내보내기·이름·�
   await expect(menu.getByRole('menuitem', { name: '클라우드에 올리기' })).toBeVisible();
 });
 
+test('프로젝트 메뉴의 Delete·Backspace는 레이어를 보존하고 Space는 항목을 실행한다', async ({ page }) => {
+  await page.locator('input[type=file]').setInputFiles({ name: 'menu-keys.html', mimeType: 'text/html', buffer: Buffer.from(sample) });
+  const layer = page.locator('.layer');
+  await layer.click();
+  await expect(layer).toHaveAttribute('aria-pressed', 'true');
+  const before = (await hook(page, 'getScene')).nodes;
+  const menu = await openProjectMenu(page);
+  const rename = menu.getByRole('menuitem', { name: '이름 변경' });
+  await rename.focus();
+
+  for (const key of ['Delete', 'Backspace']) {
+    await page.keyboard.press(key);
+    expect.soft((await hook(page, 'getScene')).nodes).toEqual(before);
+  }
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('dialog', { name: '이름 변경' })).toBeVisible();
+});
+
 test('사이드바 접힘 플로팅 복귀 버튼에서 메뉴·HTML 가져오기·패널 재열기(T4)', async ({ page }) => {
   await page.getByRole('button', { name: '좌측 패널' }).click();
   await expect(page.locator('.layers')).toHaveCount(0);

@@ -563,17 +563,60 @@ export class ProjectSession {
     return this.run(async (gen) => {
       const target = this.projects.find((p) => p.id === id);
       if (!target) return false;
+      if (this.parked) return this.enterParked(id, gen);
       if (target.id !== this.active?.id) {
         this.interrupt();
         if (!(await this.flush()) || gen !== this.gen) return false;
         await this.open(target, gen);
         if (gen !== this.gen || this.active?.id !== id) return false;
       }
-      this.parked = false;
-      if (this.linkOf(id)) await this.holdEdit(id);
       return gen === this.gen && this.active?.id === id;
     }).then((ok) => ok === true);
   }
+
+  /** Home에서는 잠금을 풀었으므로 이전 활성 ID도 잠금 아래 저장소에서 다시 확인한다. */
+  private async enterParked(id: string, gen: number) {
+    const cloud = this.cloud;
+    this.interrupt();
+    if (!(await this.flush()) || gen !== this.gen || this.disposed) return false;
+    try {
+      // 다른 탭이 로컬 프로젝트를 클라우드에 연결했을 수도 있다. 연결 여부를 다시 읽기 전에 잠근다.
+      if (cloud) await this.holdEdit(id);
+      if (gen !== this.gen || this.disposed) return false;
+      const projects = await this.reload(gen);
+      if (gen !== this.gen || this.disposed) return false;
+      const target = projects.find((p) => p.id === id);
+      if (!target) {
+        if (!this.allIds.has(id)) cloud?.sync.forget(id);
+        throw new StorageError(OPEN_FAILED + '. 프로젝트를 찾을 수 없어요.');
+      }
+
+      const link = this.linkOf(id);
+      if (cloud && link && !cloud.sync.isLinked(id)) cloud.sync.linked(link);
+      if (cloud && link && navigator.onLine) {
+        try {
+          await cloud.api.getProject(id, cloud.sync.signal);
+        } catch (err) {
+          if (gen !== this.gen || this.disposed) return false;
+          if (notFound(err)) {
+            // 정리 작업은 이 명령이 공유 잠금을 놓은 뒤 배타 잠금을 얻는다.
+            this.notice = GONE_TEXT;
+            void this.gone(id, cloud);
+            return false;
+          }
+          // 서버의 존재 여부를 확정할 수 없으면 F5 캐시 열기와 후속 갱신 경로를 유지한다.
+        }
+      }
+      if (gen !== this.gen || this.disposed) return false;
+      await this.open(target, gen);
+      if (gen !== this.gen || this.disposed || this.active?.id !== id) return false;
+      this.parked = false;
+      return true;
+    } finally {
+      if (this.parked) await this.releaseEdit();
+    }
+  }
+
   /**
    * Home으로 나간다(F6-1 §4.1): 원격 열기·가져오기 등을 취소하고 지금 편집을 flush한다. 저장에 실패하면 `false`(편집기 유지).
    * 성공하면 편집 공유 잠금을 내려놓는다.
@@ -1010,8 +1053,8 @@ export class ProjectSession {
       this.thumbs.clear();
       this.partsState = null;
     }
-    // Home에 있는 동안(parked)은 잠금 없이 열어 둔다. 편집기로 돌아갈 때 `enter`가 잡는다.
-    if (linked && !this.parked) await this.holdEdit(project.id);
+    // Home에서는 편집기로 돌아가는 명령이 선점한 잠금만 유지한다.
+    if (linked && (!this.parked || this.editLock?.pid === project.id)) await this.holdEdit(project.id);
     else this.releaseEdit();
     const [doc, parts, rows] = await Promise.all([
       store.getWorkspace(project.id),
@@ -1020,7 +1063,10 @@ export class ProjectSession {
     ]);
     let slot: Slot | null = null,
       failure: unknown = null;
-    const slots = new Map<string, Slot>();
+    const sameParkedDocument = this.parked && this.active?.id === project.id && this.doc?.documentId === doc?.documentId;
+    const slots = sameParkedDocument ? new Map(this.slots) : new Map<string, Slot>();
+    const memo = sameParkedDocument && this.frame ? { ...this.frame, state: this.editor.snapshot() } : null;
+    if (memo) slots.set(keyOf(memo.meta), memo);
     if (doc) {
       try {
         slot = await this.resolve(doc, doc.activeFrame, slots);
@@ -1036,7 +1082,9 @@ export class ProjectSession {
     this.doc = doc;
     this.slots = slots;
     remember(project.id);
-    this.show(slot);
+    // 같은 리비전을 다시 읽었으면 선택과 실행 취소 이력을 그대로 둔다.
+    if (memo && slot === memo) this.frame = memo;
+    else this.show(slot);
     if (failure)
       // 깨진 저장본을 빈 캔버스로 덮어쓰지 않도록 프레임을 열지 않는다(저장 대상 없음, §2.6).
       this.onError(RESTORE_FAILED + ': ' + message(failure));

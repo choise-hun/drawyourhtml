@@ -121,6 +121,7 @@ export function Menu({
         ref={box}
         className="menu"
         role="menu"
+        data-canvas-keys="off"
         aria-label={label}
         style={pos}
         onKeyDown={(ev) => {
@@ -183,6 +184,7 @@ export function Menu({
           ref={subBox}
           className="menu"
           role="menu"
+          data-canvas-keys="off"
           aria-label={subEntry.label}
           style={subPos}
           onKeyDown={(ev) => {

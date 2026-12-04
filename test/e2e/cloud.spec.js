@@ -1328,8 +1328,11 @@ test('D5 오프라인·지수 백오프·자동 재시도: 1·2·4·8·16·32·6
 });
 
 test('D6: 프록시의 R3 HTML 404 뒤에도 기기의 사본과 연결을 보존한다', async ({ page }) => {
-  const cloud = await installFakeCloud(page);
+  await installFakeCloud(page);
   const pid = await loginAndUpload(page);
+  // 재진입 시에도 R13이 돌아가므로 초기 파츠 목록의 정상 커밋까지 기다린 뒤 보존 여부를 비교한다.
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
+  await expect.poll(async () => (await readIdb(page)).links.find((l) => l.projectId === pid)?.remoteParts).toEqual([]);
   const before = await readIdb(page);
   const base = 'http://cloud.test/api/v1/projects';
   let checks = 0;
@@ -1347,11 +1350,14 @@ test('D6: 프록시의 R3 HTML 404 뒤에도 기기의 사본과 연결을 보�
     });
   });
 
-  await expect.poll(async () => {
-    await openHome(page);
-    await page.locator(`#project-tab-${pid}`).click();
-    return checks >= 2 && cloud.log.some((r) => r.method === 'GET' && r.path === `/projects/${pid}` && r.status === 200);
-  }).toBe(true);
+  const proxy404 = page.waitForResponse((r) => r.url() === `${base}/${pid}` && r.status() === 404);
+  await openHome(page);
+  expect((await proxy404).headers()['content-type']).toContain('text/html');
+  const reopened = page.waitForResponse((r) => r.url() === `${base}/${pid}` && r.status() === 200);
+  const tab = page.locator(`#project-tab-${pid}`);
+  await tab.click();
+  await reopened;
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
   expect(await hook(page, 'activeProject')).toBe(pid);
   const after = await readIdb(page);
   expect(after.projects.find((p) => p.id === pid)).toEqual(before.projects.find((p) => p.id === pid));
@@ -1695,6 +1701,57 @@ test('F6-1 T9: Home R1 실패 띠·다시 시도, 원격 열기 Esc 취소, dyh:
     await devB.ctx.close();
   }
 });
+
+for (const sharedStorage of [true, false]) {
+  test(`Home 목록 갱신 뒤 ${sharedStorage ? '다른 탭' : '다른 기기'}에서 삭제한 프로젝트는 다시 열리지 않는다`, async ({
+    page, context,
+  }) => {
+    const cloud = await installFakeCloud(page);
+    const pid = await loginAndUpload(page);
+    await createProject(page, '남은 프로젝트');
+    await expect(projectTab(page, '남은 프로젝트')).toHaveAttribute('aria-selected', 'true');
+    const tab = page.locator(`#project-tab-${pid}`);
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    const listRefresh = page.waitForResponse('http://cloud.test/api/v1/projects');
+    await openHome(page);
+    expect((await listRefresh).ok()).toBe(true);
+    const target = homeCard(page, '기본 프로젝트');
+    await expect(target).toBeVisible();
+
+    if (sharedStorage) {
+      const other = await context.newPage();
+      try {
+        await installFakeCloud(other, cloud);
+        await other.goto('/');
+        await idle(other);
+        await openHome(other);
+        await homeCard(other, '기본 프로젝트').getByRole('button', { name: '기본 프로젝트 메뉴' }).click();
+        other.once('dialog', (d) => d.accept());
+        await other.getByRole('menuitem', { name: '삭제' }).click();
+        await expect(homeCard(other, '기본 프로젝트')).toHaveCount(0);
+      } finally {
+        await other.close();
+      }
+    } else {
+      cloud.projects.delete(pid);
+      expect((await readIdb(page)).projects.map((p) => p.id)).toContain(pid);
+    }
+    expect(cloud.projects.has(pid)).toBe(false);
+    await expect(target).toBeVisible();
+
+    if (sharedStorage) await target.locator('.home-open').click();
+    else await tab.click();
+    await idle(page);
+    expect((await hook(page, 'homeState')).view).toBe('home');
+    await expect(target).toHaveCount(0);
+    await expect(tab).toHaveCount(0);
+    expect(await page.evaluate((id) => navigator.locks.request('dyh-edit:' + id, { ifAvailable: true }, (lock) => !!lock), pid)).toBe(true);
+
+    await homeCard(page, '남은 프로젝트').locator('.home-open').click();
+    await expect(projectTab(page, '남은 프로젝트')).toHaveAttribute('aria-selected', 'true');
+  });
+}
 
 test('F6-1 T10(DEF-028): 삭제 경합 — flush 실패, 다른 탭 편집 잠금, HTML 404, R5 성공 후 IDB 오류', async ({
   page,
