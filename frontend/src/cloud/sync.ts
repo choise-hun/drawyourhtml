@@ -838,7 +838,11 @@ export class CloudSync {
     try {
       await this.api.getProject(pid, this.ctl.signal);
     } catch (err) {
-      if (!this.ctl.signal.aborted && notFound(err) && this.links.has(pid)) {
+      if (
+        !this.ctl.signal.aborted &&
+        err instanceof CloudError && err.status === 404 && err.code === 'NOT_FOUND' &&
+        this.links.has(pid)
+      ) {
         this.onGone(pid);
         return;
       }
@@ -924,6 +928,14 @@ export class CloudSync {
     if (own.aborted) return false;
     this.settle(pid, pushed);
     if (pushed instanceof Error && !notFound(pushed) && !this.isPartFailure(pid, pushed)) return false;
+    for (let round = 0; round < 2; round++) {
+      const result = await this.refreshDocument(pid, own, apply);
+      if (result !== 'changed') return result;
+    }
+    throw new CloudError(0, 'CHANGED', '서버 내용이 계속 바뀌고 있어요. 잠시 뒤 다시 시도해 주세요.', null);
+  }
+
+  private async refreshDocument(pid: string, own: AbortSignal, apply: (commit: () => Promise<boolean>) => Promise<boolean>) {
     let dto: DocumentDto;
     try {
       dto = await this.api.getDocument(pid, own);
@@ -939,35 +951,66 @@ export class CloudSync {
       const did = dto.documentId;
       const rows = new Map((await this.store.listSync(pid, did)).map((r) => [frameKeyString(r), r]));
       const read = this.reader(pid);
+      const updates: {
+        sum: FrameSummary;
+        localRevision: number;
+        remote: { revision: number; updatedAt: string; content: Awaited<ReturnType<typeof fromServerContent>> };
+      }[] = [];
+      const conflicts: FrameSummary[] = [];
       for (const sum of dto.frames) {
         const row = rows.get(frameKeyString(sum));
         if (!row || sum.revision <= row.serverRevision) continue;
         const local = await this.store.getFrame(pid, did, sum);
-        if (frameDirty(local ?? undefined, row)) {
+        if (!local) continue;
+        if (frameDirty(local, row)) {
           // 로컬 변경과 서버의 새 revision이 겹친다: 본문은 그대로 두고 그 프레임만 막는다.
-          if (!row.blocked && !row.pending)
-            await this.store.setBlocked(
-              { projectId: pid, documentId: did, ...sum },
-              { code: 'REVISION_CONFLICT', detail: { currentRevision: sum.revision, updatedAt: sum.updatedAt, updatedBy: sum.updatedBy, source: sum.source } }
-            );
+          if (!row.blocked && !row.pending) conflicts.push(sum);
           continue;
         }
-        const f = await this.api.getFrame(pid, did, sum, own);
-        if (f?.documentId !== did || !sameKey(f, sum) || f.revision < sum.revision) continue;
+        const f = await this.api.getFrame(pid, did, sum, own).catch((err) => {
+          if (notFound(err) && !own.aborted) {
+            void this.checkGone(pid);
+            return null;
+          }
+          throw err;
+        });
+        if (f?.documentId !== did || !sameKey(f, sum) || f.revision !== sum.revision) return 'changed';
         const content = await fromServerContent(f.content, read, own);
-        own.throwIfAborted();
+        updates.push({ sum, localRevision: local.revision, remote: { ...f, content } });
+      }
+      if (updates.length || conflicts.length) {
+        const confirmed = await this.api.getDocument(pid, own);
+        checkDocument(confirmed);
+        if (!sameDocument(dto, confirmed)) return 'changed';
+      }
+      own.throwIfAborted();
+      for (const sum of conflicts) {
+        await this.store.atomic(pid, (s, w) => {
+          const fr = s.frames.find((x) => x.documentId === did && sameKey(x, sum));
+          const sr = s.sync.find((x) => x.documentId === did && sameKey(x, sum));
+          if (s.link?.userId !== this.user.id || s.link.hiddenAt || s.link.serverDocumentId !== did || s.link.blocked) return;
+          if (s.meta?.documentId !== did || !fr || !sr || sr.blocked || sr.pending || sr.serverRevision >= sum.revision) return;
+          if (!frameDirty(fr, sr)) return;
+          w.put('sync', {
+            ...sr,
+            blocked: 'conflict',
+            conflictInfo: { code: 'REVISION_CONFLICT', detail: { currentRevision: sum.revision, updatedAt: sum.updatedAt, updatedBy: sum.updatedBy, source: sum.source } },
+          });
+        }, own);
+      }
+      for (const { sum, localRevision, remote } of updates) {
         const ok = await apply(() =>
           this.store.atomic(
             pid,
             (s, w) => {
               const fr = s.frames.find((x) => x.documentId === did && sameKey(x, sum));
               const sr = s.sync.find((x) => x.documentId === did && sameKey(x, sum));
-              if (!s.link || s.link.userId !== this.user.id || s.link.serverDocumentId !== did || s.link.blocked) return false;
-              if (s.meta?.documentId !== did || !fr || !sr || fr.revision !== local!.revision || frameDirty(fr, sr)) return false;
-              if (sr.serverRevision >= f.revision) return false; // 이미 확정한 revision보다 오래된 읽기로 되돌리지 않는다
+              if (!s.link || s.link.userId !== this.user.id || s.link.hiddenAt || s.link.serverDocumentId !== did || s.link.blocked) return false;
+              if (s.meta?.documentId !== did || !fr || !sr || fr.revision !== localRevision || frameDirty(fr, sr)) return false;
+              if (sr.serverRevision >= remote.revision) return false; // 이미 확정한 revision보다 오래된 읽기로 되돌리지 않는다
               const revision = fr.revision + 1;
-              w.put('frames', { ...fr, ...content, revision, updatedAt: ms(f.updatedAt) });
-              w.put('sync', { ...sr, serverRevision: f.revision, syncedLocalRevision: revision, pending: null, blocked: null, conflictInfo: null });
+              w.put('frames', { ...fr, ...remote.content, revision, updatedAt: ms(remote.updatedAt) });
+              w.put('sync', { ...sr, serverRevision: remote.revision, syncedLocalRevision: revision, pending: null, blocked: null, conflictInfo: null });
               return true;
             },
             own
@@ -1259,7 +1302,8 @@ function snapDirtyDoc(s: Snap) {
 }
 
 function sameDocument(a: DocumentDto, b: DocumentDto) {
-  if (a.documentId !== b.documentId || a.frames.length !== b.frames.length) return false;
+  if (a.documentId !== b.documentId || a.kind !== b.kind || a.specVersion !== b.specVersion || a.updatedAt !== b.updatedAt) return false;
+  if (a.frames.length !== b.frames.length || JSON.stringify(a.variants) !== JSON.stringify(b.variants)) return false;
   const rev = new Map(a.frames.map((f) => [frameKeyString(f), f.revision]));
   return b.frames.every((f) => rev.get(frameKeyString(f)) === f.revision);
 }
