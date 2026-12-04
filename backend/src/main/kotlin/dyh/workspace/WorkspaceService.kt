@@ -172,8 +172,16 @@ class WorkspaceService(
         documentId = row[ProjectsTable.documentId]?.toString()
     )
 
-    private fun projectRow(projectId: UUID): ResultRow =
-        ProjectsTable.selectAll().where { ProjectsTable.id eq projectId }.singleOrNull() ?: throw projectNotFound()
+    private fun projectRow(projectId: UUID, lock: ForUpdateOption? = null): ResultRow {
+        val query = ProjectsTable.selectAll().where { ProjectsTable.id eq projectId }
+        return (lock?.let { query.forUpdate(it) } ?: query).singleOrNull() ?: throw projectNotFound()
+    }
+
+    private fun projectReplay(userId: UUID, projectId: UUID): ProjectDto? {
+        val existing = ProjectsTable.selectAll().where { ProjectsTable.id eq projectId }.singleOrNull() ?: return null
+        val role = roleOf(projectId, userId) ?: throw Conflict("ID_CONFLICT", "이미 쓰인 프로젝트 id입니다.")
+        return projectDto(existing, role)
+    }
 
     suspend fun listProjects(userId: UUID): List<ProjectDto> = dbQuery(database()) {
         ProjectsTable.join(ProjectMembersTable, JoinType.INNER, ProjectsTable.id, ProjectMembersTable.projectId)
@@ -186,17 +194,16 @@ class WorkspaceService(
     /** `true` = 새로 만듦(201), `false` = 같은 id에 이미 멤버(200 재생, 이름 안 바꿈). 재생은 개수 상한보다 먼저 */
     suspend fun createProject(userId: UUID, req: ProjectCreateRequest): Pair<ProjectDto, Boolean> = dbQuery(database()) {
         val now = ts(clock.nowMicros())
+        projectReplay(userId, req.id)?.let { return@dbQuery it to false }
+
+        // 같은 사용자의 동시 생성이 개수 상한을 함께 넘지 않게 사용자 행으로 직렬화한다
+        val plan = UsersTable.select(UsersTable.plan).where { UsersTable.id eq userId }
+            .forUpdate(ForUpdateOption.PostgreSQL.ForNoKeyUpdate())
+            .single()[UsersTable.plan]
+        val max = limitsOf(Plan.fromDb(plan)).maxOwnedProjects
         repeat(2) {
-            val existing = ProjectsTable.selectAll().where { ProjectsTable.id eq req.id }.singleOrNull()
-            if (existing != null) {
-                val role = roleOf(req.id, userId) ?: throw Conflict("ID_CONFLICT", "이미 쓰인 프로젝트 id입니다.")
-                return@dbQuery projectDto(existing, role) to false
-            }
-            // 같은 사용자의 동시 생성이 개수 상한을 함께 넘지 않게 사용자 행으로 직렬화한다
-            val plan = UsersTable.select(UsersTable.plan).where { UsersTable.id eq userId }
-                .forUpdate(ForUpdateOption.PostgreSQL.ForNoKeyUpdate())
-                .single()[UsersTable.plan]
-            val max = limitsOf(Plan.fromDb(plan)).maxOwnedProjects
+            // 잠금을 기다리는 동안 먼저 커밋된 생성은 상한 검사 전에 재생한다
+            projectReplay(userId, req.id)?.let { return@dbQuery it to false }
             if (max != null) {
                 val owned = ProjectMembersTable.selectAll()
                     .where { (ProjectMembersTable.userId eq userId) and (ProjectMembersTable.role eq Role.OWNER.db) }
@@ -273,8 +280,7 @@ class WorkspaceService(
         val frames: List<FrameRaw>
     )
 
-    private fun readDocument(projectId: UUID): DocumentRaw {
-        val p = projectRow(projectId)
+    private fun readDocument(projectId: UUID, p: ResultRow = projectRow(projectId)): DocumentRaw {
         val documentId = p[ProjectsTable.documentId] ?: return DocumentRaw(null, null, null, "[]", null, emptyList())
         val rows = FramesTable.select(
             FramesTable.variantId, FramesTable.stateId, FramesTable.label, FramesTable.kind, FramesTable.baseStateId,
@@ -332,7 +338,9 @@ class WorkspaceService(
 
     suspend fun getDocument(userId: UUID, projectId: UUID): DocumentDto = dbQuery(database()) {
         requireMember(projectId, userId)
-        readDocument(projectId)
+        // 프레임 조회까지 교체를 막되 같은 문서의 다른 조회는 허용한다
+        val project = projectRow(projectId, ForUpdateOption.PostgreSQL.ForShare())
+        readDocument(projectId, project)
     }.toDto()
 
     /**

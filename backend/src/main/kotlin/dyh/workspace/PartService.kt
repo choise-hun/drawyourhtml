@@ -75,6 +75,8 @@ class PartService(
     /** R15. `true` = 새로 만듦(201). 재생은 개수 상한보다 먼저 판정한다 */
     suspend fun put(userId: UUID, projectId: UUID, partId: UUID, part: PreparedPart): Pair<PartSummary, Boolean> = dbQuery(database()) {
         requireWriter(projectId, userId)
+        // 프로젝트별로 재생 판정·개수 검사·삽입을 직렬화한다
+        lockProject(projectId)
         val now = ts(clock.nowMicros())
         repeat(2) {
             val owner = ProjectPartsTable.select(ProjectPartsTable.projectId)
