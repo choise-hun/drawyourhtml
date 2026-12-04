@@ -5,6 +5,8 @@
 // - `token`은 편집기에 열린 프레임이 바뀔 때마다 는다(A→B→A 구별). 늦은 저장 결과는 같은 token일 때만 반영한다.
 // - 클라우드(F5-3): 로그인 중에는 로컬 프로젝트 + 이 사용자의 클라우드 프로젝트만 보인다(E2). 로컬 저장이 끝난 뒤
 //   반영 줄에 신호만 준다(E1). 클라우드 프로젝트의 생성·이름·삭제는 서버 먼저(E16), 로그인 전환은 프로젝트 작업 줄로(E18).
+// - 버전 이력(F6-2 §5.1): 미리보기는 지금 편집 상태를 보관하고 이력 본문을 읽기 전용으로 띄운다(그동안 저장·서버 반영 0).
+//   프레임·프로젝트를 바꾸기 전에는 늘 보관한 상태로 되돌린다. 복원은 R19 뒤 기존 갱신 경로(R6·R8)로 받는다.
 import type { Editor, EditorState } from '../canvas/editor';
 import type { Board, Leaf } from '../model';
 import type { ImportedDocument } from '../import/spec';
@@ -12,6 +14,7 @@ import {
   CONFLICT_MESSAGE,
   Store,
   StorageError,
+  frameDirty,
   type FrameKey,
   type FrameRecord,
   type Part,
@@ -21,7 +24,9 @@ import {
 } from './db';
 import { recompose, restore, serializeBoard, serializeLeaf } from './serialize';
 import { renderStatic } from '../export/download';
-import type { CloudApi, ProjectDto } from '../cloud/api';
+import { CloudError, type CloudApi, type HistoryList, type ProjectDto } from '../cloud/api';
+import { readAsset } from '../cloud/assets';
+import { fromServerContent, type AssetReader } from '../cloud/content';
 import type { CloudUser } from '../cloud/auth';
 import { CloudSync, describe, transient, type ConflictTarget, type PartRow } from '../cloud/sync';
 
@@ -65,6 +70,10 @@ export type CloudLogin = { user: CloudUser; api: CloudApi };
 export type CloudBinding = CloudLogin & { sync: CloudSync };
 /** ID 지정 프로젝트 명령(F6-1 §4.1)의 결과. 취소·숨김 대상은 `error: ''`(따로 알릴 것 없음). */
 export type Outcome = { ok: true } | { ok: false; error: string };
+/** 이력 대상(F6-2): 활성 클라우드 프레임과 이 기기가 아는 서버 revision. `dirty`면 서버에 아직 안 올라간 로컬 변경이 있다 */
+export type HistoryTarget = { projectId: string; documentId: string; key: FrameKey; serverRevision: number; dirty: boolean };
+export const sameHistoryTarget = (a: HistoryTarget | null, b: HistoryTarget | null) =>
+  !!a && !!b && a.projectId === b.projectId && a.documentId === b.documentId && same(a.key, b.key);
 const fail = (error: string): Outcome => ({ ok: false, error });
 /** Home 썸네일 최대 크기(F6-1 §4.2)와 저장 뒤 렌더까지의 디바운스 */
 const THUMB_W = 480,
@@ -161,6 +170,13 @@ export class ProjectSession {
   private thumbTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** 끝난 썸네일 작업 수(성공·버림·실패). E2E 대기용 */
   thumbsSettled = 0;
+  /**
+   * 이력 미리보기 중(F6-2 §5.1): 보던 대상·revision과 되돌아갈 편집 상태. `token`이 바뀌었으면(프레임이 바뀜) 되돌리지 않는다.
+   * 이 동안 `changed`·`write`는 아무것도 쓰지 않고, 서버 반영은 미뤘다가 끝날 때 다시 확인한다.
+   */
+  historyView: { target: HistoryTarget; revision: number; state: EditorState; token: number } | null = null;
+  private historyDeferred = false;
+  private historyAssets = new Map<string, Promise<string>>();
 
   constructor(
     private editor: Editor,
@@ -334,9 +350,9 @@ export class ProjectSession {
   }
 
   /** 열린 클라우드 프로젝트를 서버 최신으로 맞춘다(§5). 깨끗한 프레임·문서만 바꾸고 바뀌면 화면을 다시 연다. */
-  private refreshActive(pid: string) {
+  private refreshActive(pid: string): Promise<void> {
     const cloud = this.cloud;
-    if (!cloud || !this.linkOf(pid)) return;
+    if (!cloud || !this.linkOf(pid)) return Promise.resolve();
     this.refreshCtl?.abort();
     const ctl = new AbortController();
     this.refreshCtl = ctl;
@@ -344,6 +360,11 @@ export class ProjectSession {
       this.serial(async () => {
         if (ctl.signal.aborted || cloud !== this.cloud || this.active?.id !== pid || this.switching || this.busy)
           return false;
+        if (this.historyView) {
+          // 이력 미리보기 중에는 캔버스를 바꾸지 않는다. 미리보기를 끝낼 때 다시 확인한다.
+          this.historyDeferred = true;
+          return false;
+        }
         this.editor.setLocked(true);
         try {
           if (!(await this.flush()) || ctl.signal.aborted) return false;
@@ -356,13 +377,15 @@ export class ProjectSession {
           this.editor.setLocked(false);
         }
       }).then((ok) => ok === true);
-    cloud.sync
+    const job = cloud.sync
       .refresh(pid, ctl.signal, apply)
+      .then(() => undefined)
       .catch((err) => {
         if (ctl.signal.aborted || cloud !== this.cloud || (err as Error)?.name === 'AbortError') return;
         this.onError(message(err));
       });
     void this.refreshParts();
+    return job;
   }
 
   /** 파츠 탭 재진입·재연결·재시도에서 활성 프로젝트의 목록(R13)만 갱신한다. */
@@ -422,8 +445,11 @@ export class ProjectSession {
           this.notify();
         }
       })
-      .catch(() => {
-        if (!signal.aborted) this.thumbs.delete(id);
+      .catch((err) => {
+        if (signal.aborted) return;
+        // 계약된 404(DEF-027)는 같은 썸네일을 다시 묻지 않고(빈 자리 유지) R13으로 목록만 고친다. R3는 반영 줄이 건다.
+        if (notFound(err)) void this.refreshParts();
+        else this.thumbs.delete(id);
       });
   }
   /**
@@ -435,7 +461,11 @@ export class ProjectSession {
     const cloud = this.cloud,
       pid = this.active?.id;
     if (!cloud || !pid || !this.partRows.some((r) => r.id === id)) return null;
-    const part = await cloud.sync.loadPart(pid, id, signal);
+    const part = await cloud.sync.loadPart(pid, id, signal).catch((err) => {
+      // R14·R12 404(DEF-027): R13으로 목록을 고쳐 서버에서 사라진 파츠만 뺀다(R3는 반영 줄이 건다).
+      if (notFound(err) && !signal.aborted && this.active?.id === pid && cloud === this.cloud) void this.refreshParts();
+      throw err;
+    });
     if (this.active?.id === pid && cloud === this.cloud) void this.reloadParts(pid);
     return part;
   }
@@ -476,6 +506,179 @@ export class ProjectSession {
       if (failure) throw failure;
       return out;
     });
+  }
+
+  // ── 버전 이력(F6-2 §5.1) ──
+
+  /** 지금 클라우드 프레임의 이력 대상. 클라우드 연결이 없거나 프레임이 없으면 null */
+  async historyTarget(): Promise<HistoryTarget | null> {
+    const cloud = this.cloud,
+      store = this.store,
+      pid = this.active?.id,
+      key = this.frameKey,
+      did = this.frame?.meta.documentId;
+    if (!cloud || !store || !pid || !key || !did || !this.linkOf(pid)) return null;
+    const target = await store.atomic(pid, (s) => {
+      const link = s.link;
+      if (!link || link.userId !== cloud.user.id || link.hiddenAt || link.serverDocumentId !== did) return null;
+      if (s.meta?.documentId !== did) return null;
+      const fr = s.frames.find((x) => x.documentId === did && same(x, key));
+      const sr = s.sync.find((x) => x.documentId === did && same(x, key));
+      if (!fr || !sr) return null;
+      return {
+        projectId: pid,
+        documentId: did,
+        key,
+        serverRevision: sr.serverRevision,
+        dirty: frameDirty(fr, sr) || !!link.blocked || !!link.pendingDocument,
+      };
+    });
+    if (!target || cloud !== this.cloud || this.active?.id !== pid) return null;
+    return { ...target, dirty: target.dirty || this.unsaved };
+  }
+
+  /** 활성 클라우드 프로젝트를 서버 최신으로 맞춘다(이력 409 뒤 `최신 상태 불러오기`) */
+  refreshHistoryTarget(): Promise<void> {
+    const pid = this.active?.id;
+    return pid && this.linkOf(pid) ? this.refreshActive(pid) : Promise.resolve();
+  }
+
+  /** R17 */
+  loadHistory(target: HistoryTarget, signal: AbortSignal): Promise<HistoryList> {
+    const cloud = this.cloud;
+    if (!cloud) return Promise.reject(new Error('로그인이 필요해요.'));
+    return cloud.api.listHistory(target.projectId, target.documentId, target.key, signal);
+  }
+
+  /** 이력 본문의 자산(R12) 읽기. 같은 프로젝트 안에서 한 번만 받는다 */
+  private historyReader(pid: string, api: CloudApi): AssetReader {
+    return (ref, signal) => {
+      const hex = ref.slice('sha256:'.length);
+      const key = pid + ':' + hex;
+      let job = this.historyAssets.get(key);
+      if (!job) {
+        job = api.getAsset(pid, hex, signal).then((blob) => readAsset(blob, hex));
+        this.historyAssets.set(key, job);
+        job.catch(() => this.historyAssets.get(key) === job && this.historyAssets.delete(key));
+      }
+      return job;
+    };
+  }
+
+  /**
+   * 이력 한 revision을 읽기 전용으로 띄운다(R18). 처음 볼 때 지금 편집을 flush하고 편집 상태를 보관한다.
+   * 대상이 바뀌었거나 취소됐으면 아무것도 바꾸지 않고 false.
+   */
+  async previewHistory(target: HistoryTarget, revision: number, signal: AbortSignal): Promise<boolean> {
+    const cloud = this.cloud;
+    if (!cloud) return false;
+    if (!this.historyView && !(await this.flush())) return false;
+    signal.throwIfAborted();
+    const f = await cloud.api.getHistory(target.projectId, target.documentId, target.key, revision, signal);
+    const content = await fromServerContent(f.content, this.historyReader(target.projectId, cloud.api), signal);
+    // 오버레이 프레임은 지금 참조 화면 위에 합성한다.
+    const base = this.frame?.base;
+    const restored = content.board ? await restore(content.board, content.nodes, signal, base) : null;
+    signal.throwIfAborted();
+    const now = await this.historyTarget();
+    signal.throwIfAborted();
+    if (cloud !== this.cloud || !sameHistoryTarget(now, target)) return false;
+    if (!this.historyView) {
+      // 텍스트박스 편집 중이면 먼저 커밋(exitEditing)되게 readonly 전환 후 저장·보관한다.
+      this.editor.setReadonly(true);
+      // 보관하기 직전에 저장 기준선과 같아야 한다(받는 사이 편집이 이어졌으면 다시 저장한다).
+      if (this.editor.board !== this.saved.board || this.editor.nodes !== this.saved.nodes) {
+        if (!(await this.flush())) {
+          this.editor.setReadonly(false);
+          return false;
+        }
+        if (signal.aborted) {
+          this.editor.setReadonly(false);
+          signal.throwIfAborted();
+        }
+        if (this.editor.board !== this.saved.board || this.editor.nodes !== this.saved.nodes) {
+          this.editor.setReadonly(false);
+          return false;
+        }
+      }
+      this.historyView = { target, revision, state: this.editor.snapshot(), token: this.token };
+    } else {
+      this.historyView = { ...this.historyView, revision };
+      this.editor.setReadonly(true);
+    }
+    if (restored) this.editor.load(restored.board, restored.nodes, content.groups);
+    else this.editor.clear();
+    this.notify();
+    return true;
+  }
+
+  /**
+   * 미리보기를 끝내고 보관한 편집 상태로 돌아간다. 미리보기 동안 미룬 서버 반영이 있으면 `recheck`일 때 다시 확인한다
+   * (`open`은 곧 서버 최신을 다시 확인하므로 false).
+   */
+  endHistoryPreview(recheck = true) {
+    const view = this.historyView;
+    if (!view) return;
+    this.historyView = null;
+    this.editor.setReadonly(false);
+    if (view.token === this.token) {
+      if (view.state.board) this.editor.resume(view.state);
+      else this.editor.clear();
+      // 되돌린 상태는 저장 기준선과 같다(보기 전에 flush했다).
+      this.saved = { board: this.editor.board, nodes: this.editor.nodes };
+    }
+    this.notify();
+    if (this.historyDeferred) {
+      this.historyDeferred = false;
+      const pid = this.active?.id;
+      if (recheck && pid && this.linkOf(pid)) void this.refreshActive(pid);
+    }
+  }
+
+  /**
+   * 이력 revision으로 복원한다(R19). 미리보기를 거두고 flush한 뒤 로컬 미반영 변경이 없을 때만 보낸다.
+   * `req.base`가 있으면 그 base로 다시 보낸다(응답 유실 뒤 같은 saveId 재생). 없으면 이 기기가 아는 서버 revision을 쓰고
+   * 보내기 직전에 `req.base`에 적는다. 성공하면 기존 갱신 경로로 새 revision을 받는다.
+   * 'dirty' = 서버에 아직 안 올라간 로컬 변경이 있어 보내지 않았다.
+   */
+  async restoreHistory(
+    target: HistoryTarget,
+    revision: number,
+    req: { saveId: string; base: number | null },
+    signal: AbortSignal
+  ): Promise<{ ok: true; revision: number } | { ok: false; reason: 'dirty' }> {
+    const cloud = this.cloud;
+    if (!cloud) throw new Error('로그인이 필요해요.');
+    this.endHistoryPreview();
+    if (!(await this.flush())) throw new StorageError('이 기기에 먼저 저장하지 못했어요. 다시 시도해 주세요.');
+    const now = await this.historyTarget();
+    if (!now || !sameHistoryTarget(now, target)) throw new Error('다른 프레임으로 바뀌었어요.');
+    if (now.dirty) return { ok: false, reason: 'dirty' };
+    if (req.base === null) req.base = now.serverRevision;
+    this.editor.setLocked(true);
+    try {
+      const res = await cloud.api.restoreHistory(
+        target.projectId,
+        target.documentId,
+        target.key,
+        revision,
+        { baseRevision: req.base, saveId: req.saveId },
+        signal
+      );
+      if (cloud === this.cloud && this.active?.id === target.projectId) {
+        await this.refreshActive(target.projectId);
+        if (cloud === this.cloud && this.active?.id === target.projectId) {
+          const after = await this.historyTarget();
+          if (!after || !sameHistoryTarget(after, target) || after.serverRevision < res.revision) {
+            throw new CloudError(0, 'NETWORK', '복원된 버전을 불러오지 못했어요. 다시 시도해 주세요.', null);
+          }
+        }
+      }
+      return { ok: true, revision: res.revision };
+    } finally {
+      this.editor.setLocked(false);
+      this.notify();
+    }
   }
 
   /**
@@ -633,6 +836,7 @@ export class ProjectSession {
   }
   /** 부팅 직후 Home으로 시작할 때(저장할 편집 없음): 잠금만 내려놓는다. */
   park() {
+    this.endHistoryPreview();
     this.parked = true;
     void this.serial(() => (this.parked ? this.releaseEdit() : Promise.resolve()));
   }
@@ -1026,6 +1230,11 @@ export class ProjectSession {
 
   /** 편집기에 프레임을 연다. 저장 기준선·상태를 함께 바꾼다. */
   private show(slot: Slot | null) {
+    // 새 프레임을 그린다: 미리보기는 되돌릴 대상 없이 끝낸다(안전망 — 보통은 그 전에 거뒀다).
+    if (this.historyView) {
+      this.historyView = null;
+      this.editor.setReadonly(false);
+    }
     this.token++;
     this.frame = slot;
     if (slot) this.slots.set(keyOf(slot.meta), slot);
@@ -1043,9 +1252,12 @@ export class ProjectSession {
    */
   private async open(project: Project, gen: number, refresh = true) {
     const store = this.need();
+    // 중간에 밀려나도 미리보기 캔버스가 편집 대상으로 남지 않게 먼저 되돌린다(곧 다시 읽으므로 반영 재확인은 생략).
+    this.endHistoryPreview(false);
     const cloud = this.cloud,
       linked = !!this.linkOf(project.id);
     if (this.active?.id !== project.id) {
+      this.historyAssets.clear();
       this.refreshCtl?.abort();
       this.partsCtl?.abort();
       this.thumbCtl.abort();
@@ -1094,7 +1306,7 @@ export class ProjectSession {
 
   /** 편집기 내용이 바뀌었다는 신호. 디바운스 뒤 저장한다. */
   changed() {
-    if (!this.active || !this.store || !this.frame) return;
+    if (!this.active || !this.store || !this.frame || this.historyView) return;
     // 충돌은 새로고침 전까지 유지한다: 재시도로 상대 탭의 저장을 덮어쓰지 않는다(R7).
     if (this.status === 'conflict') return;
     clearTimeout(this.timer);
@@ -1131,6 +1343,8 @@ export class ProjectSession {
       store = this.store,
       slot = this.frame;
     if (!project || !store || !slot) return true;
+    // 이력 미리보기의 캔버스는 저장 대상이 아니다. 보기 전에 flush했으므로 쓸 것이 없다.
+    if (this.historyView) return true;
     const { board, nodes } = this.editor;
     if (board === this.saved.board && nodes === this.saved.nodes) return true;
     if (this.status === 'conflict') return false;
@@ -1201,6 +1415,8 @@ export class ProjectSession {
     if (!doc.variants.some((v) => v.id === variantId && v.stateIds.includes(stateId)))
       return Promise.resolve(false);
     if (this.frame && current && same(current, target)) return Promise.resolve(true);
+    // 떠나는 프레임의 편집 상태를 보관하기 전에 이력 미리보기를 거둔다.
+    this.endHistoryPreview();
     const token = this.token;
     this.switching = { phase: 'saving', target };
     this.editor.setLocked(true);

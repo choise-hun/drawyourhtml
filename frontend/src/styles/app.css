@@ -1371,3 +1371,155 @@ header.tabbar {
 .list .home-state {
   margin: 0 8px 8px;
 }
+
+/* F6-2 버전 이력 패널(시안 후보 A): 속성 패널 자리 288px, 머리 · 부제 · 목록(스크롤) · 아래 고정 발 */
+aside.history {
+  display: flex;
+  flex-direction: column;
+  width: 288px;
+  flex: none;
+  padding: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--seam);
+}
+.history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--seam);
+}
+.history-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.history-sub {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.history-count {
+  padding: 8px 16px 0;
+}
+.history-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-top: 8px;
+}
+.history-rows > div {
+  border-bottom: 1px solid var(--seam);
+}
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+.history-row:hover:not(:disabled),
+.history-row[aria-pressed='true'] {
+  background: var(--lit);
+  color: inherit;
+}
+.history-row[aria-pressed='true'] {
+  box-shadow: inset 3px 0 0 var(--strong);
+}
+.history-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.history-text b {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-text span {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.history-tag {
+  flex: none;
+  padding: 0 8px;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-pill);
+  background: var(--cream);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+.history-tag.ai {
+  border-color: var(--strong);
+  color: var(--ink);
+}
+.history-tag.current {
+  border-color: var(--strong);
+  background: var(--strong);
+  color: var(--cream);
+}
+.history-state {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.history-state p {
+  margin: 0 0 8px;
+}
+.history-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--seam);
+}
+.history-foot button {
+  width: 100%;
+}
+.history-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.history-list > .history-note {
+  padding: 8px 16px;
+}
+.history-note.strong {
+  color: var(--ink);
+}
+/* 미리보기 띠: 캔버스 폭 전체, 맨 위(시안 A) */
+.history-band {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px 0 12px;
+  background: var(--lit);
+  border-bottom: 1px solid var(--seam);
+  box-shadow: inset 3px 0 0 var(--accent);
+  font-size: 13px;
+}
+.history-band b {
+  font-weight: 500;
+}
+.history-band .history-esc {
+  margin-left: auto;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
