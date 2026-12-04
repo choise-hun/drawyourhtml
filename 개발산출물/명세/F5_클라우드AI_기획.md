@@ -1,6 +1,6 @@
 # F5 기획 — 클라우드 저장·협업·MCP(AI 연동)
 
-> **상태:** **D1~D9 확정(2026-12-04, 사용자 결정 — 추천값 전부 승인)**. 구현 단계 아님 — 다음은 F5 시안(§4.3). 처음 기획 초안은 2026-12-03. 처음에는 F4에 편입했다가 사용자 결정(2026-12-03)으로 **F5로 분리**했다(Step 수 §1.2 한도 준수).
+> **상태:** **D1~D9 확정(2026-12-04, 사용자 결정 — 추천값 전부 승인)**. 구현 단계 아님. 시안 확정(§4.0-1) 뒤 [F5-1 명세](F5-1_구현명세.md) 작성(2026-12-04, 검토 대기). 처음 기획 초안은 2026-12-03. 처음에는 F4에 편입했다가 사용자 결정(2026-12-03)으로 **F5로 분리**했다(Step 수 §1.2 한도 준수).
 > **입력 원문:** 사용자 첨부 `ai.md`(요구사항 정의 및 아키텍처 초안). 요지는 §2에 보존한다.
 > **순서·Step 원본:** [상용 서비스 계획](../../계획/상용_서비스_계획.md) F5 행(H-DOC-02). 이 문서는 범위·결정·재사용 평가만 둔다.
 
@@ -75,7 +75,7 @@ flowchart LR
 
 **첫 실행 MCP 안내 기본값 ①②③ — 사용자 확인 완료(2026-12-04, "기본값대로"). F5-4 명세에 그대로 옮긴다:** ① "MCP 미설정 PC" 판정 방식 — 서버는 PC별 클라이언트 설정을 알 수 없으므로 브라우저 로컬 플래그(예: IndexedDB)를 쓰면 "이 브라우저에서 처음"이 되고, 연결 여부는 서버의 PAT 사용 기록으로 보강. ② 로컬 모드(비로그인)에서는 AI 연결이 로그인 전제(D9)라 자동으로 열지 않고 로그인 직후 1회 열기(추천). ③ 건너뛰면 다시 자동으로 열지 않고 프로필 메뉴에서만(추천).
 
-**F5-1 명세에서 풀어야 할 충돌(미결 — 결정 아님):** D5(단일 인스턴스 메모리 레지스트리)와 Cloud Run은 기본이 자동 확장(다중 인스턴스)이라 WebSocket·MCP SSE 브로드캐스트가 인스턴스를 넘지 못한다. 후보 ① Cloud Run `max-instances=1`(추천 — D5 유지, 단순) ② Upstash Redis pub/sub으로 브로드캐스트(D5 변경 필요, 사용자 승인 필요). 추가로 Cloud Run 요청 제한 시간(WS·SSE 연결 최대 60분 → 프런트·MCP 클라이언트 재연결 필수)과 콜드 스타트(min-instances) 비용을 명세에서 확인한다(공식 문서 열람 후 기재 — 현재 미확인).
+**F5-1 명세에서 풀어야 할 충돌 → [F5-1 명세](F5-1_구현명세.md) §1 C2·C3에 해소안 제시(2026-12-04, 사용자 승인 대기). 공식 문서 확인 결과는 같은 명세 §0.1:** D5(단일 인스턴스 메모리 레지스트리)와 Cloud Run은 기본이 자동 확장(다중 인스턴스)이라 WebSocket·MCP SSE 브로드캐스트가 인스턴스를 넘지 못한다. 후보 ① Cloud Run `max-instances=1`(추천 — D5 유지, 단순) ② Upstash Redis pub/sub으로 브로드캐스트(D5 변경 필요, 사용자 승인 필요). 추가로 Cloud Run 요청 제한 시간(WS·SSE 연결 최대 60분 → 프런트·MCP 클라이언트 재연결 필수)과 콜드 스타트(min-instances) 비용을 명세에서 확인한다(공식 문서 열람 후 기재 — 현재 미확인).
 
 ### 4.1 과거 결정 정리 (2026-12-03 반영 완료 — F5가 막히지 않도록 기존 문서를 개정함)
 
@@ -114,7 +114,7 @@ Tavily 온보딩 패턴을 참고해 사용자가 API 키나 MCP 설정 JSON을 
 | doloop 파일 | 줄 수 | 내용 | 판정 | 필요한 수정 |
 | --- | --- | --- | --- | --- |
 | `auth/SupabaseJwtVerifier.kt` | 411 | JWKS(`HttpJwksProvider`, kid 캐시·`lastAttemptAt` 실패 억제)·ES256/RS256 직접 서명 검증·`iss`/`aud`/`exp`/`nbf`/`sub` 검증·`AuthenticatedUser` | **그대로 복사** | 패키지명, 주석의 doloop 문서 참조(`docs/03-api-spec.md`, `KC-D10`) 제거. 의존은 `UnauthorizedException`뿐 |
-| `api/ApiError.kt` | 79 | `ApiErrorResponse`, `ApiException`·`Unauthorized/InvalidInput/NotFound/Conflict`, `respondApiError` | **그대로 복사** | 에러 코드 문자열을 DYH 규격(`{error:{code,message,detail}}`)과 대조(필드 동일 여부는 복사 시 열람 확인 — 미확인) |
+| `api/ApiError.kt` | 79 | `ApiErrorResponse`, `ApiException`·`Unauthorized/InvalidInput/NotFound/Conflict`, `respondApiError` | **수정 복사**(2026-12-04 정정) | 열람 결과 doloop 응답은 평평한 `{ok,source,status,code,message,retryAfter,detail?}`라 DYH 규격 `{error:{code,message,detail}}`과 다르다(`ApiError.kt:15-26`). DTO·`respondApiError`를 고쳐 복사 — F5-1 명세 P3·C8 |
 | `auth/AuthPlugin.kt` | 51 | 라우트 범위 플러그인: 검증 → 프로필 보장 → `requireAuthUser()` | **수정 복사** | `Locales`·`initialLocale` 제거, 프로필 서비스를 DYH용 `ensureUser`로 교체 |
 | `db/DatabaseFactory.kt` | 132 | Hikari·Flyway 기동, `dbQuery`(취소 확인 포함 `newSuspendedTransaction`) | **그대로 복사** | `fromEnvOrNull` 환경변수 이름 대조 |
 | `Main.kt` | 489 | 모듈 배선(null 허용 설정 → 경고 로그), XForwardedHeaders, CORS, ContentNegotiation, StatusPages | **패턴만 참고** | 라우트 등록 수십 줄은 도메인 전용. CORS·StatusPages·설정 null 경고 구조(약 100줄)만 이식 |
@@ -161,4 +161,4 @@ Tavily 온보딩 패턴을 참고해 사용자가 API 키나 MCP 설정 JSON을 
 
 1. ~~사용자가 §4 D1~D9를 확정한다~~ — 완료(2026-12-04, §4.0).
 2. ~~F5 시안 세션~~ — 완료(2026-12-04, §4.0-1). 원 지시: (시니어, F4 관문은 PR #15로 통과): `개발산출물/시안/F5_시안.html` — 로그인·동기화 상태·공유·협업자·AI 연결(`Copy setup prompt`+`OPEN IN`) 중심 요소별 후보 3개·추천 1개·`#spec`·`#except`(비로그인·네트워크 실패·409 충돌·권한 없음). 로컬 전용(D7) 상태 표시 포함.
-3. F5-1 착수 전 명세에서 doloop 파일별 복사 목록(§5.1)과 출처 커밋을 `file:line`로 고정한다.
+3. ~~F5-1 착수 전 명세에서 doloop 파일별 복사 목록(§5.1)과 출처 커밋을 `file:line`로 고정한다~~ — [F5-1 명세](F5-1_구현명세.md) §0·§2에 고정(출처 doloop `ce8fc6b`, 2026-12-04). 의존성은 같은 명세 §1 C4.
