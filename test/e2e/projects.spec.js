@@ -467,6 +467,55 @@ test('S2 현재 후보 재선택(클릭·Home)은 무동작이라 비기본 상�
   expect((await frameState(page)).active).toEqual({ variantId: 'B', stateId: 'default' });
 });
 
+test('DEF-018 활성 키 저장 중단 시 후보 전환과 미리보기 편집 복귀를 확정하지 않는다', async ({ page }) => {
+  await openSpec(page);
+  const abortNextActiveWrite = () => page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
+      if (this.name === 'workspaces' && args[0].activeFrame.variantId === 'B') {
+        IDBObjectStore.prototype.put = put;
+        this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  const active = async () => (await frameState(page)).active.variantId;
+  const persisted = async () => (await dump(page)).workspaces[0].activeFrame.variantId;
+  const error = page.getByText('저장소 오류: 트랜잭션 중단', { exact: false });
+  const views = page.getByRole('group', { name: '보기 도구' });
+
+  await abortNextActiveWrite();
+  await tab(page, 'B').click();
+  await idle(page);
+  expect(await active()).toBe('A');
+  expect(await persisted()).toBe('A');
+  await expect(tab(page, 'A')).toHaveAttribute('aria-selected', 'true');
+  await expect(error).toBeVisible();
+  await page.getByRole('button', { name: '닫기', exact: true }).click();
+
+  await views.getByRole('button', { name: '미리보기' }).click();
+  await tab(page, 'B').click();
+  await idle(page);
+  expect(await active()).toBe('B');
+  expect(await persisted()).toBe('A');
+
+  await abortNextActiveWrite();
+  await views.getByRole('button', { name: '편집', exact: true }).click();
+  await idle(page);
+  await expect(views.getByRole('button', { name: '미리보기' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await active()).toBe('B');
+  expect(await persisted()).toBe('A');
+  await expect(error).toBeVisible();
+
+  await views.getByRole('button', { name: '편집', exact: true }).click();
+  await expect(views.getByRole('button', { name: '편집', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await persisted()).toBe('B');
+  await page.reload();
+  await idle(page);
+  expect(await active()).toBe('B');
+});
+
 test('S3 전환 전 저장이 실패하면 지금 프레임·수정분을 유지하고, 다시 시도는 저장만 하고 자동으로 옮기지 않는다', async ({ page }) => {
   await openSpec(page);
   await setDelay(page, 60000);

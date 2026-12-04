@@ -509,14 +509,20 @@ export class ProjectSession {
           return false;
         }
         if (this.disposed || this.doc !== doc || token !== this.token) return false;
+        // 활성 키가 커밋되기 전에는 캔버스·이력·선택을 바꾸지 않는다.
+        if (persist && this.store) {
+          try {
+            await this.store.putActiveFrame(doc.projectId, doc.documentId, target);
+          } catch (err) {
+            if (!this.disposed && this.doc === doc && token === this.token)
+              this.onError(message(err));
+            return false;
+          }
+        }
+        if (this.disposed || this.doc !== doc || token !== this.token) return false;
         this.editor.setLocked(false);
         this.show(slot);
         this.doc = { ...doc, activeFrame: target };
-        // 활성 키만 기록한다: 리비전·이력·프로젝트 updatedAt 불변(R10). 탭 사이에서는 마지막 쓰기가 이긴다.
-        if (persist)
-          void this.store
-            ?.putActiveFrame(doc.projectId, doc.documentId, target)
-            .catch(() => undefined);
         return true;
       } finally {
         this.switching = null;
@@ -529,11 +535,15 @@ export class ProjectSession {
   }
 
   /** 미리보기 → 편집 복귀 때 지금 활성 키를 한 번 기록한다(F4-3 R11). 리비전·updatedAt 불변. */
-  persistActive() {
+  async persistActive(): Promise<boolean> {
     const doc = this.doc,
       key = this.frameKey;
-    if (!doc || doc.kind !== 'spec' || !this.frame || !key) return;
-    void this.store?.putActiveFrame(doc.projectId, doc.documentId, key).catch(() => undefined);
+    if (!doc || doc.kind !== 'spec' || !this.frame || !key || this.busy || this.switching)
+      return false;
+    return (await this.run(async (gen) => {
+      await this.store?.putActiveFrame(doc.projectId, doc.documentId, key);
+      return !this.disposed && gen === this.gen;
+    })) === true;
   }
 
   /**
