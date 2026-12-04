@@ -125,7 +125,7 @@ class ErrorFormatTest {
         val freshUrl = base.jdbcUrl.substringBeforeLast('/') + "/" + dbName
         DatabaseFactory.createDataSource(base.copy(jdbcUrl = freshUrl, maximumPoolSize = 2)).use { ds ->
             val result = DatabaseFactory.migrate(ds)
-            assertEquals(2, result.migrationsExecuted)
+            assertEquals(3, result.migrationsExecuted)
         }
 
         DriverManager.getConnection(freshUrl, base.username, base.password).use { conn ->
@@ -135,7 +135,20 @@ class ErrorFormatTest {
                 st.setString(1, schema)
                 st.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getString(1)) } }
             }
-            assertEquals(setOf("users", "personal_access_tokens", "flyway_schema_history"), tables("dyh"))
+            assertEquals(
+                setOf(
+                    "users",
+                    "personal_access_tokens",
+                    "projects",
+                    "project_members",
+                    "frames",
+                    "frame_history",
+                    "project_assets",
+                    "project_parts",
+                    "flyway_schema_history"
+                ),
+                tables("dyh")
+            )
             assertEquals(emptySet(), tables("public"), "public(Data API 노출 스키마)에는 표가 없어야 한다")
         }
     }
