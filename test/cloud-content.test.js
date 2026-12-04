@@ -19,13 +19,28 @@ registerHooks({
   },
   load(url, ctx, next) {
     const out = next(url, ctx);
-    return url.startsWith(SRC) && url.endsWith('.ts')
-      ? { ...out, format: 'module-typescript' }
-      : out;
+    const pathname = new URL(url).pathname;
+    if (!url.startsWith(SRC) || !pathname.endsWith('.ts')) return out;
+    if (pathname.endsWith('/cloud/api.ts')) {
+      const src = Buffer.isBuffer(out.source) ? out.source.toString('utf8') : String(out.source);
+      return {
+        ...out,
+        format: 'module-typescript',
+        source: src
+          .replace(
+            /constructor\(\s*readonly status: number,\s*readonly code: string,\s*message: string,\s*readonly detail: unknown\s*\)\s*\{/,
+            'status: number; code: string; detail: unknown;\n  constructor(status: number, code: string, message: string, detail: unknown) {'
+          )
+          .replace("this.name = 'CloudError';", "this.name = 'CloudError'; this.status = status; this.code = code; this.detail = detail;"),
+      };
+    }
+    return { ...out, format: 'module-typescript' };
   },
 });
 
 const load = () => import(SRC + '/cloud/content.ts');
+const loadAssets = () => import(SRC + '/cloud/assets.ts');
+const { createHash } = require('node:crypto');
 
 const BG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==';
 const IMG1 = 'data:image/png;base64,AAAA';
@@ -120,4 +135,154 @@ test('U1: board가 null이면 nodes는 빈 배열로 반환한다', async () => 
     nodes: [],
     groups: [{ id: 'g1', name: '그룹 1' }],
   });
+});
+
+// ── F5-4 U5: fromServerContent·checkDocument·readAsset 수신 보안 검증
+const VALID_REF = 'sha256:' + 'a'.repeat(64);
+const VALID_REF_2 = 'sha256:' + 'b'.repeat(64);
+
+function validServerContent() {
+  return {
+    board: {
+      source: { fileName: 'a.html', viewportWidth: 390, pageHeight: 844 },
+      artboard: { width: 390, height: 844 },
+      backgroundAsset: VALID_REF,
+      warnings: [],
+      original: [],
+    },
+    nodes: [
+      {
+        id: 'n1',
+        kind: 'image',
+        name: '사진',
+        origin: 'imported',
+        bbox: { x: 0, y: 0, w: 40, h: 40, rotation: 0 },
+        style: {},
+        text: null,
+        imageAsset: VALID_REF_2,
+        icons: [{ asset: VALID_REF, bbox: { x: 0, y: 0, w: 10, h: 10 } }],
+      },
+    ],
+    groups: [{ id: 'g1', name: '그룹' }],
+  };
+}
+
+test('U5: fromServerContent는 정상 sha256 참조만 읽고 dataURL 키·외부 URL·잘못된 해시는 거부한다', async () => {
+  const { fromServerContent, ContentError } = await load();
+  const requested = [];
+  const ac = new AbortController();
+  const ok = await fromServerContent(
+    validServerContent(),
+    async (ref) => {
+      requested.push(ref);
+      return ref === VALID_REF ? ICON1 : IMG1;
+    },
+    ac.signal
+  );
+  assert.deepEqual(requested, [VALID_REF, VALID_REF_2]);
+  assert.equal(ok.board.backgroundDataUrl, ICON1);
+  assert.equal(ok.nodes[0].imageDataUrl, IMG1);
+  assert.equal(ok.nodes[0].icons[0].dataUrl, ICON1);
+
+  // 실패 입력 4종: dataURL 키, 외부 URL, 잘못된 해시, board:null + 비어있지 않은 nodes
+  const badCases = [
+    (() => {
+      const c = validServerContent();
+      c.board.backgroundDataUrl = BG;
+      return c;
+    })(),
+    (() => {
+      const c = validServerContent();
+      c.nodes[0].imageDataUrl = IMG1;
+      return c;
+    })(),
+    (() => {
+      const c = validServerContent();
+      c.board.backgroundAsset = 'https://evil.example/a.png';
+      return c;
+    })(),
+    (() => {
+      const c = validServerContent();
+      c.nodes[0].imageAsset = 'sha256:short';
+      return c;
+    })(),
+    { board: null, nodes: validServerContent().nodes, groups: [] },
+  ];
+
+  for (const bad of badCases) {
+    let calls = 0;
+    await assert.rejects(
+      fromServerContent(
+        bad,
+        async () => {
+          calls++;
+          return IMG1;
+        },
+        ac.signal
+      ),
+      (err) => err instanceof ContentError
+    );
+    // 참조 자체가 잘못된 경우 assetOf가 호출되면 안 된다
+    if (bad.board?.backgroundAsset !== VALID_REF) assert.equal(calls, 0);
+  }
+});
+
+test('U5: checkDocument는 순환 overlay·잘못된 action 대상을 거부하고 정상 spec을 통과시킨다', async () => {
+  const { checkDocument, ContentError } = await load();
+  const did = '11111111-1111-4111-8111-111111111111';
+  const now = '2026-12-04T00:00:00Z';
+  const baseDoc = () => ({
+    documentId: did,
+    kind: 'spec',
+    specVersion: 1,
+    updatedAt: now,
+    variants: [{ id: 'A', label: 'A안', recommended: true, stateIds: ['default', 'ov1', 'ov2'], stateLabels: ['기본', '창1', '창2'] }],
+    frames: [
+      { variantId: 'A', stateId: 'default', label: '기본', kind: 'screen', baseStateId: null, actions: [{ leafId: 'b1', goto: 'ov1', toast: null }], revision: 1, updatedAt: now, updatedBy: null, source: 'user' },
+      { variantId: 'A', stateId: 'ov1', label: '창1', kind: 'overlay', baseStateId: 'default', actions: [], revision: 1, updatedAt: now, updatedBy: null, source: 'user' },
+      { variantId: 'A', stateId: 'ov2', label: '창2', kind: 'overlay', baseStateId: 'ov1', actions: [], revision: 1, updatedAt: now, updatedBy: null, source: 'user' },
+    ],
+  });
+
+  assert.doesNotThrow(() => checkDocument(baseDoc()));
+
+  // 순환 overlay (ov1 -> ov2 -> ov1)
+  const cyclic = baseDoc();
+  cyclic.frames[1].baseStateId = 'ov2';
+  assert.throws(() => checkDocument(cyclic), ContentError);
+
+  // 존재하지 않는 action goto 대상
+  const badGoto = baseDoc();
+  badGoto.frames[0].actions[0].goto = 'missing';
+  assert.throws(() => checkDocument(badGoto), ContentError);
+});
+
+test('U5: readAsset은 정상 WebP/PNG/SVG를 복원하고 잘못된 MIME·초과 크기·해시 불일치·디코딩 실패를 거부한다', async () => {
+  const { readAsset, ASSET_LIMIT } = await loadAssets();
+  const bytes = Uint8Array.from([1, 2, 3, 4]);
+  const hex = createHash('sha256').update(bytes).digest('hex');
+
+  for (const mime of ['image/webp', 'image/png', 'image/svg+xml']) {
+    const dataUrl = await readAsset(new Blob([bytes], { type: mime }), hex, {
+      toUrl: async (b) => `data:${b.type};base64,AQIDBA==`,
+      decode: async () => {},
+    });
+    assert.ok(dataUrl.startsWith('data:' + mime));
+  }
+
+  await assert.rejects(readAsset(new Blob([bytes], { type: 'text/html' }), hex), /지원하지 않는 이미지/);
+  await assert.rejects(
+    readAsset(new Blob([new Uint8Array(ASSET_LIMIT + 1)], { type: 'image/png' }), hex),
+    /너무 커요/
+  );
+  await assert.rejects(readAsset(new Blob([bytes], { type: 'image/png' }), '0'.repeat(64)), /주소와 달라요/);
+  await assert.rejects(
+    readAsset(new Blob([bytes], { type: 'image/png' }), hex, {
+      toUrl: async () => 'data:image/png;base64,AQIDBA==',
+      decode: async () => {
+        throw new Error('broken');
+      },
+    }),
+    /해석하지 못했어요/
+  );
 });

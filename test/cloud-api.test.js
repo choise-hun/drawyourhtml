@@ -164,3 +164,116 @@ test('U3: missingAssets는 중복을 빼고 1,000개씩 나누어 요청한다',
   assert.deepEqual(chunks, [1000, 200]);
   assert.deepEqual(missing, [hashes[0], hashes[1000]]);
 });
+
+const PID = '11111111-1111-4111-8111-111111111111';
+const DID = '22222222-2222-4222-8222-222222222222';
+const PART_ID = '33333333-3333-4333-8333-333333333333';
+const HEX = 'a'.repeat(64);
+
+test('U4: R1/R3/R6/R8/R13~R15 경로·JWT·JSON 해석과 R16 204 무파싱을 검증한다', async () => {
+  const { CloudApi } = await load();
+  const { auth } = makeAuth({ token: 'jwt-u1' });
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const path = new URL(url).pathname;
+    calls.push({ method: init.method, path, auth: init.headers.Authorization });
+    if (init.method === 'DELETE' && path.endsWith('/parts/' + PART_ID)) {
+      return new Response(null, { status: 204 });
+    }
+    if (path === '/api/v1/projects') return jsonRes(200, { projects: [{ id: PID, name: 'P1' }] });
+    if (path === `/api/v1/projects/${PID}`) return jsonRes(200, { id: PID, name: 'P1' });
+    if (path === `/api/v1/projects/${PID}/document`) return jsonRes(200, { documentId: DID, frames: [], variants: [] });
+    if (path === `/api/v1/projects/${PID}/documents/${DID}/frames/single/default`)
+      return jsonRes(200, { documentId: DID, variantId: 'single', stateId: 'default', revision: 1 });
+    if (path === `/api/v1/projects/${PID}/parts`) return jsonRes(200, { parts: [] });
+    if (path === `/api/v1/projects/${PID}/parts/${PART_ID}`) {
+      if (init.method === 'GET') return jsonRes(200, { id: PART_ID, nodes: [] });
+      return jsonRes(201, { id: PART_ID, name: '파츠' });
+    }
+    throw new Error('unexpected ' + path);
+  };
+
+  const api = new CloudApi('http://cloud.test/api/v1', auth, fetchImpl);
+  assert.equal((await api.listProjects()).length, 1);
+  assert.equal((await api.getProject(PID)).id, PID);
+  assert.equal((await api.getDocument(PID)).documentId, DID);
+  assert.equal((await api.getFrame(PID, DID, { variantId: 'single', stateId: 'default' })).revision, 1);
+  assert.deepEqual(await api.listParts(PID), []);
+  assert.equal((await api.getPart(PID, PART_ID)).id, PART_ID);
+  assert.equal((await api.putPart(PID, PART_ID, '{"name":"파츠"}')).id, PART_ID);
+  await api.deletePart(PID, PART_ID);
+
+  assert.equal(calls.length, 8);
+  for (const c of calls) assert.equal(c.auth, 'Bearer jwt-u1');
+});
+
+test('U4: 잘못된 경로 식별자(seg)는 요청 전에 400 INVALID_INPUT으로 막는다', async () => {
+  const { CloudApi, CloudError } = await load();
+  const { auth } = makeAuth();
+  let fetched = 0;
+  const api = new CloudApi('http://cloud.test/api/v1', auth, async () => {
+    fetched++;
+    return jsonRes(200, {});
+  });
+
+  await assert.rejects(api.getProject('../other'), (e) => e instanceof CloudError && e.code === 'INVALID_INPUT');
+  await assert.rejects(api.getAsset(PID, 'not-hex'), (e) => e instanceof CloudError && e.code === 'INVALID_INPUT');
+  await assert.rejects(
+    api.getFrame(PID, DID, { variantId: 'single', stateId: 'bad/state' }),
+    (e) => e instanceof CloudError && e.code === 'INVALID_INPUT'
+  );
+  assert.equal(fetched, 0);
+});
+
+test('U4: R12 getAsset은 binary Blob을 반환하고 limit 초과 스트림은 즉시 중단한다', async () => {
+  const { CloudApi, CloudError } = await load();
+  const { auth } = makeAuth();
+  let cancelled = false;
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/' + HEX)) {
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/webp; charset=utf-8' },
+      });
+    }
+    const stream = new ReadableStream({
+      pull(ctrl) {
+        ctrl.enqueue(new Uint8Array(60));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'image/png' } });
+  };
+
+  const api = new CloudApi('http://cloud.test/api/v1', auth, fetchImpl);
+  const blob = await api.getAsset(PID, HEX);
+  assert.equal(blob.type, 'image/webp');
+  assert.equal(blob.size, 4);
+
+  const bigHex = 'b'.repeat(64);
+  await assert.rejects(api.getAsset(PID, bigHex, undefined, 100), (err) => {
+    assert.ok(err instanceof CloudError);
+    assert.equal(err.status, 413);
+    assert.equal(err.code, 'PAYLOAD_TOO_LARGE');
+    return true;
+  });
+  assert.equal(cancelled, true);
+});
+
+test('U4: signal이 취소되면 토큰 갱신·재시도 없이 즉시 중단된다', async () => {
+  const { CloudApi } = await load();
+  const { auth, calls } = makeAuth();
+  const ac = new AbortController();
+  const fetchImpl = async (_url, init) => {
+    ac.abort();
+    init.signal.throwIfAborted();
+    return jsonRes(200, { projects: [] });
+  };
+
+  const api = new CloudApi('http://cloud.test/api/v1', auth, fetchImpl);
+  await assert.rejects(api.listProjects(ac.signal), (err) => err.name === 'AbortError');
+  assert.equal(calls.refresh, 0);
+  assert.equal(calls.expire, 0);
+});

@@ -3,6 +3,7 @@
 import type { SerializedBoard, SerializedLeaf } from './serialize';
 import type { GroupInfo } from '../model';
 import type { FrameAction } from '../import/spec';
+import type { PartSummary } from '../cloud/api';
 
 export const DB_NAME = 'drawyourhtml_v1';
 export const DB_VERSION = 3;
@@ -16,6 +17,11 @@ export type Project = {
   name: string;
   createdAt: number;
   updatedAt: number;
+  /**
+   * 충돌 사본·사라진 클라우드 작업을 원래 계정에 귀속한다(F5-4 §4). 연결 없이 로컬에 두되 이 계정으로 로그인했을 때만
+   * 목록·직접 선택·파츠·올리기 후보에 보인다. 일반 로컬 프로젝트는 키 없음.
+   */
+  recoveredForUserId?: string;
 };
 export type Part = {
   id: string;
@@ -86,7 +92,29 @@ export type Link = {
   uploadedAt: number;
   hiddenAt: number | null;
   blocked: null | 'conflict';
+  /** 문서 차단 사유(F5-4 §4). 문구에만 쓰고 조치 기준은 R6·R8로 다시 읽는다. 없으면 기존 blocked 행 */
+  conflictInfo?: ConflictInfo | null;
+  /** 없으면(과거 v3 연결) 첫 스캔에서 기존 로컬 파츠를 업로드 대기로 표시한다 */
+  partsInitialized?: boolean;
+  /** 파츠 작업 큐(§8). 없으면 빈 맵 */
+  partOps?: Record<string, PartOp>;
+  /** R13 요청 중 완료되어 큐에서 사라진 파츠 변경까지 감지한다. 기존 연결은 0부터 시작한다. */
+  partsRevision?: number;
+  /** 마지막 전체 R13 성공 요약(이 프로젝트에만 표시) */
+  remoteParts?: PartSummary[];
 };
+export type ConflictInfo = {
+  code: 'REVISION_CONFLICT' | 'DOCUMENT_CONFLICT' | 'DOCUMENT_REPLACED';
+  detail: null | {
+    currentRevision?: number;
+    currentDocumentId?: string | null;
+    updatedAt?: string | null;
+    updatedBy?: { id: string; displayName: string } | null;
+    source?: 'user' | 'ai' | null;
+  };
+};
+/** 미전송 put의 body는 null. 최초 R15 전에 자산 준비가 끝난 JSON 원문을 커밋하고 같은 원문만 재생한다. */
+export type PartOp = { kind: 'put'; body: string | null; deleteAfterPut: boolean } | { kind: 'delete' };
 /** 보낸 적 있거나 보내는 중인 R9 본문 원문(E9: 한 saveId에는 평생 한 본문) */
 export type Pending = { saveId: string; baseRevision: number; localRevision: number; body: string };
 export type SyncRecord = FrameKey & {
@@ -96,6 +124,7 @@ export type SyncRecord = FrameKey & {
   syncedLocalRevision: number;
   pending: Pending | null;
   blocked: null | 'conflict';
+  conflictInfo?: ConflictInfo | null;
 };
 export const frameKeyString = (k: FrameKey) => k.variantId + '/' + k.stateId;
 export const frameKeyPath = (f: { projectId: string; documentId: string } & FrameKey) => [
@@ -258,10 +287,21 @@ export class Store {
     await done(tx);
     if (missing) throw new StorageError('프로젝트를 찾을 수 없어요.');
   }
-  async deletePart(id: string) {
+  /** 파츠 기본 키는 전역 id라 소속 프로젝트를 같은 트랜잭션에서 다시 확인한다(F5-4 P4). */
+  async deletePart(id: string, projectId?: string) {
     const tx = this.db.transaction('parts', 'readwrite');
-    tx.objectStore('parts').delete(id);
+    const store = tx.objectStore('parts');
+    const req = store.get(id);
+    req.onsuccess = () => {
+      const part = req.result as Part | undefined;
+      if (part && (projectId === undefined || part.projectId === projectId)) store.delete(id);
+    };
     await done(tx);
+  }
+  async getPart(id: string, projectId: string) {
+    const tx = this.db.transaction('parts');
+    const part = await request<Part | undefined>(tx.objectStore('parts').get(id));
+    return part?.projectId === projectId ? part : null;
   }
   async getWorkspace(projectId: string) {
     const tx = this.db.transaction('workspaces');
@@ -612,9 +652,9 @@ export class Store {
     return ok;
   }
   /** 409 충돌: 프레임(키) 또는 문서·프로젝트 전체(프로젝트 id)를 막는다. 자동 재시도 금지(K4) */
-  async setBlocked(target: SyncKey | string) {
+  async setBlocked(target: SyncKey | string, conflictInfo: ConflictInfo | null = null) {
     if (typeof target === 'string') {
-      await this.updateLink(target, (l) => ({ ...l, blocked: 'conflict' }));
+      await this.updateLink(target, (l) => ({ ...l, blocked: 'conflict', conflictInfo }));
       return;
     }
     const tx = this.db.transaction('sync', 'readwrite');
@@ -622,10 +662,119 @@ export class Store {
     const req = sync.get(frameKeyPath(target));
     req.onsuccess = () => {
       const rec = req.result as SyncRecord | undefined;
-      if (rec) sync.put({ ...rec, blocked: 'conflict' });
+      if (rec) sync.put({ ...rec, blocked: 'conflict', conflictInfo });
     };
     await done(tx);
   }
+
+  /**
+   * 한 프로젝트의 행 전체(프로젝트·메타·연결·프레임·동기화·파츠)를 한 쓰기 트랜잭션에서 읽고 `decide`가 조건을 확인한 뒤
+   * 같은 트랜잭션에 쓴다(F5-4 §4 커밋 경계). `decide`가 던지면 트랜잭션을 중단하고 그 오류를 던진다.
+   * `decide` 안에서는 이미 만든 값만 쓴다(HTTP·해시·디코딩 금지). `signal`이 커밋 전에 취소되면 중단한다.
+   */
+  async atomic<R>(projectId: string, decide: (snap: Snap, w: Writer) => R, signal?: AbortSignal): Promise<R> {
+    signal?.throwIfAborted();
+    const tx = this.db.transaction(PROJECT_STORES, 'readwrite');
+    let failure: unknown = null,
+      result: R | undefined;
+    const fail = (err: unknown) => {
+      failure ??= err;
+      try {
+        tx.abort();
+      } catch {
+        // 이미 끝난 트랜잭션
+      }
+    };
+    const stop = () => fail(signal!.reason);
+    signal?.addEventListener('abort', stop, { once: true });
+    const snap: Snap = { frames: [], sync: [], parts: [] };
+    let left = 6;
+    const got = () => {
+      if (--left) return;
+      try {
+        result = decide(snap, writer(tx));
+      } catch (err) {
+        fail(err);
+      }
+    };
+    const one = <K extends 'project' | 'meta' | 'link'>(name: string, key: K) => {
+      const req = tx.objectStore(name).get(projectId);
+      req.onsuccess = () => {
+        (snap as Record<string, unknown>)[key] = req.result ?? undefined;
+        got();
+      };
+    };
+    const all = <K extends 'frames' | 'sync' | 'parts'>(name: string, key: K) => {
+      const req = tx.objectStore(name).index('projectId').getAll(projectId);
+      req.onsuccess = () => {
+        (snap as Record<string, unknown>)[key] = req.result;
+        got();
+      };
+    };
+    one('projects', 'project');
+    one('workspaces', 'meta');
+    one('links', 'link');
+    all('frames', 'frames');
+    all('sync', 'sync');
+    all('parts', 'parts');
+    try {
+      await done(tx);
+    } catch (err) {
+      throw failure ?? err;
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
+    if (failure) throw failure;
+    return result as R;
+  }
+}
+
+/** `atomic`이 읽은 한 프로젝트의 행 */
+export type Snap = {
+  project?: Project;
+  meta?: Workspace;
+  link?: Link;
+  frames: FrameRecord[];
+  sync: SyncRecord[];
+  parts: Part[];
+};
+export type StoreName = 'projects' | 'parts' | 'workspaces' | 'frames' | 'links' | 'sync';
+/** `atomic` 안에서 쓰는 도구. `removeProject`는 그 프로젝트의 모든 행을 지운다 */
+export type Writer = {
+  put(store: StoreName, value: unknown): void;
+  add(store: StoreName, value: unknown): void;
+  delete(store: StoreName, key: IDBValidKey): void;
+  removeProject(id: string): void;
+};
+function writer(tx: IDBTransaction): Writer {
+  return {
+    put: (name, value) => void tx.objectStore(name).put(value),
+    add: (name, value) => void tx.objectStore(name).add(value),
+    delete: (name, key) => void tx.objectStore(name).delete(key),
+    removeProject: (id) => removeProject(tx, id),
+  };
+}
+
+/** 프레임 한 장이 서버와 맞지 않는가(로컬 변경·pending·차단·대응 행 없음) */
+export function frameDirty(frame: FrameRecord | undefined, row: SyncRecord | undefined) {
+  if (!frame) return false;
+  return !row || !!row.pending || !!row.blocked || frame.revision > row.syncedLocalRevision;
+}
+/**
+ * 서버에 아직 반영되지 않은 로컬 작업이 있는가(F5-4 §4 더러움 판정 중 저장소 부분). 디바운스·저장 중·flush 실패는
+ * 세션이 따로 본다. 연결이 없으면 로컬 프로젝트라 false.
+ */
+export function snapDirty(s: Snap) {
+  const link = s.link;
+  if (!link) return false;
+  if (link.blocked || link.pendingDocument) return true;
+  if (s.meta && s.meta.documentId !== link.serverDocumentId) return true;
+  if (Object.keys(link.partOps ?? {}).length) return true;
+  if (!link.partsInitialized && s.parts.length) return true;
+  const did = s.meta?.documentId;
+  const rows = new Map(s.sync.filter((r) => r.documentId === did).map((r) => [frameKeyString(r), r]));
+  if (s.sync.some((r) => r.pending || r.blocked)) return true;
+  return s.frames.some((f) => f.documentId === did && frameDirty(f, rows.get(frameKeyString(f))));
 }
 
 export type SyncKey = { projectId: string; documentId: string } & FrameKey;

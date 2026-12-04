@@ -735,3 +735,31 @@ nav svg {
   justify-content: flex-end;
   gap: 8px;
 }
+/* F5-4: 충돌 표찰 버튼·목록 상태·충돌 창 실패 문구·원격 파츠 썸네일 대기 */
+button.save-state {
+  color: var(--strong);
+  cursor: pointer;
+}
+.project-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cloud-dialog {
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+.cloud-dialog-actions {
+  flex-wrap: wrap;
+}
+.cloud-dialog p.cloud-dialog-error {
+  color: var(--strong);
+}
+.part-thumb-wait {
+  width: 100%;
+  height: 100%;
+  background: var(--seam);
+}
