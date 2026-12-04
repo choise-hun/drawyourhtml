@@ -82,6 +82,17 @@ export function toScene(nodes, meta) {
       fileName: meta.fileName,
       pixelRatio: pixelRatio(meta.artboard.width, meta.artboard.height),
     },
+    // F4-3 §3(R13): 표준 문서의 현재 후보·상태. 명시적으로 받은 경우에만 쓴다(일반 HTML·이관 작업은 키 없음).
+    ...(meta.frame
+      ? {
+          frame: {
+            variantId: meta.frame.variantId,
+            stateId: meta.frame.stateId,
+            kind: meta.frame.kind,
+            baseStateId: meta.frame.baseStateId ?? null,
+          },
+        }
+      : {}),
     nodes: nodes.map(
       ({ id, kind, name, origin, source, bbox, style, text, icons, groupId }, z) => {
         const prior = original.get(id);

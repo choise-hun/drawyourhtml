@@ -131,3 +131,34 @@ test('파츠에서 놓은 리프(F2-3): origin library·source null·added, 원�
   // 파츠를 원본 아래로 보내도 원본의 상대 순서는 그대로다.
   assert.equal(toScene([part, original], meta).nodes[1].change.status, 'unchanged');
 });
+
+// F4-3 §3(R13): 표준 문서 프레임 메타는 명시적으로 받은 경우에만 최상위 `frame`으로 쓴다.
+test('scene/v1 frame: 받으면 variantId·stateId·kind·baseStateId, 없으면 키 자체가 없다', () => {
+  const legacy = toScene([original], meta);
+  assert.equal('frame' in legacy, false);
+  assert.equal('frame' in toScene([original], { ...meta, frame: undefined }), false);
+  const screen = toScene([original], {
+    ...meta,
+    frame: { variantId: 'A', stateId: 'default', kind: 'screen', baseStateId: null },
+  });
+  assert.deepEqual(screen.frame, {
+    variantId: 'A',
+    stateId: 'default',
+    kind: 'screen',
+    baseStateId: null,
+  });
+  const overlay = toScene([original], {
+    ...meta,
+    frame: { variantId: 'B', stateId: 'delete-modal', kind: 'overlay', baseStateId: 'default' },
+  });
+  assert.deepEqual(overlay.frame, {
+    variantId: 'B',
+    stateId: 'delete-modal',
+    kind: 'overlay',
+    baseStateId: 'default',
+  });
+  // 기존 키·순서·값은 그대로(프레임 키만 추가)
+  const { frame, ...rest } = overlay;
+  assert.deepEqual(rest, legacy);
+  assert.deepEqual(Object.keys(overlay).filter((k) => k !== 'frame'), Object.keys(legacy));
+});

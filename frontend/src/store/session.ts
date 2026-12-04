@@ -29,7 +29,7 @@ const DELAY = 500;
  */
 export type SaveStatus = 'off' | 'saved' | 'pending' | 'saving' | 'error' | 'conflict';
 /** 프레임 레코드에서 편집 상태를 뺀 값 */
-type FrameMeta = Omit<FrameRecord, 'board' | 'nodes' | 'groups' | 'revision' | 'updatedAt'>;
+export type FrameMeta = Omit<FrameRecord, 'board' | 'nodes' | 'groups' | 'revision' | 'updatedAt'>;
 /**
  * 세션 메모리의 프레임 한 장. 지금 프레임이 아니면 `state`는 떠날 때의 편집 상태(이력 포함)다.
  * `revision`은 이 상태가 대응하는 커밋 리비전, `base`는 오버레이 합성에 쓴 참조 화면(바뀌면 재합성).
@@ -115,6 +115,11 @@ export class ProjectSession {
   get frameKey(): FrameKey | null {
     if (this.frame) return { variantId: this.frame.meta.variantId, stateId: this.frame.meta.stateId };
     return this.doc?.activeFrame ?? null;
+  }
+  /** 편집기에 열린 표준 문서 프레임의 메타(동작·종류·base). 일반 HTML·이관 작업·미열림이면 null(F4-3) */
+  get frameMeta(): FrameMeta | null {
+    if (this.doc?.kind !== 'spec' || !this.frame) return null;
+    return this.frame.meta;
   }
   /** 테스트·진단용 요약 */
   frameState() {
@@ -270,12 +275,11 @@ export class ProjectSession {
   private async resolve(
     doc: Workspace,
     key: FrameKey,
-    slots = this.slots
+    slots = this.slots,
+    read = (k: FrameKey) => this.store!.getFrame(doc.projectId, doc.documentId, k)
   ): Promise<Slot> {
     const memo = slots.get(keyOf(key));
-    const record = this.store
-      ? await this.store.getFrame(doc.projectId, doc.documentId, key)
-      : null;
+    const record = this.store ? await read(key) : null;
     if (this.store && !record) throw new StorageError('프레임을 찾을 수 없어요.');
     const meta: FrameMeta = record
       ? {
@@ -295,7 +299,8 @@ export class ProjectSession {
       const parent = await this.resolve(
         doc,
         { variantId: meta.variantId, stateId: meta.baseStateId },
-        slots
+        slots,
+        read
       );
       if (!parent.state.board) throw new StorageError('참조 화면이 비어 있어요.');
       base = { board: parent.state.board, nodes: parent.state.nodes };
@@ -465,7 +470,12 @@ export class ProjectSession {
    * 후보·상태를 바꾼다(F4-2 §2.2·§2.3). 잠금 → 지금 프레임 flush → 타깃(필요하면 base) 복원 → 함께 반영.
    * 저장·복원에 실패하면 지금 프레임·이력·수정분을 그대로 두고 `false`. 같은 항목 재선택은 무동작(`true`).
    */
-  switchFrame(variantId: FrameKey['variantId'], stateId: string): Promise<boolean> {
+  switchFrame(
+    variantId: FrameKey['variantId'],
+    stateId: string,
+    /** false면 활성 키를 저장하지 않는다(미리보기 이동은 메모리만, F4-3 R11) */
+    persist = true
+  ): Promise<boolean> {
     const doc = this.doc,
       current = this.frameKey,
       target: FrameKey = { variantId, stateId };
@@ -503,9 +513,10 @@ export class ProjectSession {
         this.show(slot);
         this.doc = { ...doc, activeFrame: target };
         // 활성 키만 기록한다: 리비전·이력·프로젝트 updatedAt 불변(R10). 탭 사이에서는 마지막 쓰기가 이긴다.
-        void this.store
-          ?.putActiveFrame(doc.projectId, doc.documentId, target)
-          .catch(() => undefined);
+        if (persist)
+          void this.store
+            ?.putActiveFrame(doc.projectId, doc.documentId, target)
+            .catch(() => undefined);
         return true;
       } finally {
         this.switching = null;
@@ -515,6 +526,42 @@ export class ProjectSession {
     });
     this.queue = job.catch(() => undefined);
     return job;
+  }
+
+  /** 미리보기 → 편집 복귀 때 지금 활성 키를 한 번 기록한다(F4-3 R11). 리비전·updatedAt 불변. */
+  persistActive() {
+    const doc = this.doc,
+      key = this.frameKey;
+    if (!doc || doc.kind !== 'spec' || !this.frame || !key) return;
+    void this.store?.putActiveFrame(doc.projectId, doc.documentId, key).catch(() => undefined);
+  }
+
+  /**
+   * 비교 모달용 읽기(F4-3 §2). 지금 후보(`skip`)를 뺀, `stateId`를 가진 후보마다 카드 로더를 돌려준다.
+   * 해당 후보의 프레임을 한 읽기 트랜잭션에서 모두 읽고, 세션 메모리 사본으로 복원·합성한다(저장소·메모리 쓰기 없음).
+   * 로더 실패는 그 카드만의 실패다.
+   */
+  async compareSources(stateId: string, skip: FrameKey['variantId']) {
+    const doc = this.doc;
+    if (!doc || doc.kind !== 'spec') return [];
+    const targets = doc.variants.filter((v) => v.id !== skip && v.stateIds.includes(stateId));
+    const keys = targets.flatMap((v) =>
+      v.stateIds.map((id): FrameKey => ({ variantId: v.id, stateId: id }))
+    );
+    const records = this.store
+      ? await this.store.getFrames(doc.projectId, doc.documentId, keys)
+      : [];
+    const byKey = new Map(records.map((r) => [keyOf(r), r]));
+    const slots = new Map(this.slots);
+    const read = async (k: FrameKey) => byKey.get(keyOf(k)) ?? null;
+    return targets.map((v) => ({
+      variantId: v.id,
+      load: async () => {
+        const slot = await this.resolve(doc, { variantId: v.id, stateId }, slots, read);
+        if (!slot.state.board) throw new StorageError('비어 있는 프레임이에요.');
+        return { board: slot.state.board, nodes: slot.state.nodes };
+      },
+    }));
   }
 
   /**

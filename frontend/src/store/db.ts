@@ -257,6 +257,19 @@ export class Store {
       )) ?? null
     );
   }
+  /** 여러 프레임을 한 읽기 트랜잭션에서 읽는다(비교 모달, F4-3 §2). 없는 키는 결과에서 빠진다. */
+  async getFrames(projectId: string, documentId: string, keys: FrameKey[]) {
+    const tx = this.db.transaction('frames');
+    const store = tx.objectStore('frames');
+    const found = await Promise.all(
+      keys.map((key) =>
+        request<FrameRecord | undefined>(
+          store.get(frameKeyPath({ projectId, documentId, ...key }))
+        )
+      )
+    );
+    return found.filter((r): r is FrameRecord => !!r);
+  }
   /**
    * 프레임을 쓴다(F4-2 §2 저장소). 프로젝트가 있고, 작업 공간의 지금 문서가 이 프레임의 문서이고,
    * 저장된 같은 프레임의 리비전이 `expectedRevision`일 때만 `revision + 1`로 쓰고 그 값을 돌려준다.

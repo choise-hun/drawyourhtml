@@ -36,6 +36,11 @@ export class Editor {
   tool: 'select' | 'mask' | 'pan' = 'select';
   /** 전환·문서 교체 중 편집 잠금(F4-2 §2.3). 잠긴 동안 리프 변경·실행 취소·단축키를 받지 않는다. */
   locked = false;
+  /**
+   * 미리보기 읽기 전용(F4-3 §1). 전환 잠금(`locked`)과 따로 둔다: 전환이 끝나 잠금을 풀어도 미리보기는 계속 읽기 전용이다.
+   * 리프 변경·실행 취소·단축키·대상 찾기를 막고, 맞춤은 아트보드 전체를 가운데에 둔다.
+   */
+  readonly = false;
   /** 보드를 열거나 비울 때마다 1씩 는다. 늦게 끝난 비동기 작업(파츠 놓기)이 같은 보드 재진입(A→B→A)도 구별한다. */
   epoch = 0;
   private past: Leaf[][] = [];
@@ -81,6 +86,11 @@ export class Editor {
     }));
     this.observer = new ResizeObserver(() => {
       c.setDimensions({ width: host.clientWidth, height: host.clientHeight });
+      // 미리보기는 패널이 접혀 무대 크기가 바뀌므로 다시 가운데 맞춘다. 편집 복귀 직후 한 번도 맞춘다.
+      if (this.readonly || this.refit) {
+        this.refit = false;
+        this.fit();
+      }
     });
     this.observer.observe(host);
     // 스냅 맞춤선(FR-SNP-01): 끌기·크기 조절 중 다른 리프와 아트보드의 가장자리·가운데에 붙는다.
@@ -122,6 +132,7 @@ export class Editor {
         this.update(n.id, { text: { ...n.text, content: target.text } });
     });
     c.on('mouse:dblclick', ({ e, target }) => {
+      if (this.locked || this.readonly) return;
       // 묶음 안 요소 더블클릭 = 그 요소만 선택. 이미 그 요소만 골랐으면 기존 글자 편집으로 넘어간다.
       const hit = this.leafAt(e);
       if (hit?.groupId && this.solo !== hit.id) {
@@ -245,10 +256,10 @@ export class Editor {
       : undefined;
   }
   get canUndo() {
-    return !this.locked && this.past.length > 0;
+    return !this.locked && !this.readonly && this.past.length > 0;
   }
   get canRedo() {
-    return !this.locked && this.future.length > 0;
+    return !this.locked && !this.readonly && this.future.length > 0;
   }
   get dirty() {
     return !!this.board && this.nodes !== this.board.original;
@@ -347,6 +358,25 @@ export class Editor {
     this.onChange?.();
   }
   fit() {
+    if (this.readonly && this.board) {
+      // 미리보기: 아트보드 전체가 보이게 축소하고 무대 가운데에 둔다(확대는 100%까지).
+      // 수동 줌 최소치(0.1)는 적용하지 않는다: 초장형 프레임도 잘리지 않게 한다(양수 하한만 둔다).
+      const { width, height } = this.board.artboard;
+      const z = Math.max(
+        0.001,
+        Math.min(1, (this.canvas.width - 32) / width, (this.canvas.height - 32) / height)
+      );
+      this.canvas.setViewportTransform([
+        z,
+        0,
+        0,
+        z,
+        (this.canvas.width - width * z) / 2,
+        (this.canvas.height - height * z) / 2,
+      ]);
+      this.notify();
+      return;
+    }
     const z = Math.max(
       0.1,
       Math.min(
@@ -488,8 +518,32 @@ export class Editor {
     this.locked = locked;
     this.setTool(this.tool);
   }
+  private refit = false;
+  /**
+   * 미리보기 읽기 전용을 켜고 끈다(F4-3 §1). 켤 때는 진행 중인 글자 편집을 먼저 확정한 뒤(저장 대상 편집 1건)
+   * 선택·핸들·그리던 마스킹을 지운다. 모드 전환 자체는 리프·이력을 바꾸지 않는다.
+   */
+  setReadonly(on: boolean) {
+    if (this.readonly === on) return;
+    if (on) {
+      const active = this.canvas.getActiveObject();
+      if (active instanceof Textbox && active.isEditing) active.exitEditing();
+      this.endPan();
+      this.pan = undefined;
+      this.canvas.discardActiveObject();
+      this.solo = undefined;
+      this.readonly = true;
+      this.tool = 'select';
+    } else {
+      this.readonly = false;
+      this.refit = true;
+    }
+    this.setTool(this.tool);
+    this.canvas.requestRenderAll();
+    this.fit();
+  }
   private commit(next: Leaf[], ids = this.ids) {
-    if (this.locked) return;
+    if (this.locked || this.readonly) return;
     this.past.push(this.nodes);
     if (this.past.length > 50) this.past.shift();
     this.future = [];
@@ -507,7 +561,7 @@ export class Editor {
   }
   /** 새 리프를 맨 위에 추가하고 선택한다. 실행 취소 한 단계로 묶인다. */
   insert(leaves: Leaf[]) {
-    if (!this.board || !leaves.length) return;
+    if (!this.board || !leaves.length || this.locked || this.readonly) return;
     this.setTool('select');
     this.nameGroups(leaves);
     this.commit(
@@ -563,6 +617,7 @@ export class Editor {
    * 이미 그 묶음 하나뿐이면 기록하지 않는다.
    */
   group() {
+    if (this.locked || this.readonly) return;
     const ids = this.ids;
     const id = crypto.randomUUID();
     const next = groupNodes(this.nodes, ids, id);
@@ -610,7 +665,7 @@ export class Editor {
     );
   }
   undo(redo = false) {
-    if (this.locked) return;
+    if (this.locked || this.readonly) return;
     const from = redo ? this.future : this.past,
       to = redo ? this.past : this.future;
     if (from.length) {
@@ -625,7 +680,8 @@ export class Editor {
     this.start = undefined;
     this.end = undefined;
     this.tool = tool;
-    this.canvas.skipTargetFind = tool !== 'select' || this.space || this.locked;
+    this.canvas.skipTargetFind =
+      tool !== 'select' || this.space || this.locked || this.readonly;
     this.canvas.selection = !this.canvas.skipTargetFind;
     this.canvas.defaultCursor =
       tool === 'mask'
@@ -664,7 +720,7 @@ export class Editor {
     }
   }
   private key = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || window.innerWidth < 1150 || this.locked) return;
+    if (e.defaultPrevented || window.innerWidth < 1150 || this.locked || this.readonly) return;
     // 입력 칸·시안 전환 줄(`data-canvas-keys="off"`)의 키는 캔버스 단축키로 보내지 않는다(F4-2 §3).
     if (
       (e.target as HTMLElement)?.closest?.(

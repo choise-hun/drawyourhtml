@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useReducer } from 'react';
 import { Editor } from './canvas/editor';
-import { download, sceneFor } from './export/download';
+import { download, sceneFor, type ExportFrame } from './export/download';
 import { Inspector } from './Inspector';
 import { ProjectSession, type SaveStatus } from './store/session';
 import { StorageError, saveGate, type FrameKey, type Part } from './store/db';
@@ -9,8 +9,17 @@ import { restoreLeaves } from './store/serialize';
 import { PartsPanel, PART_MIME } from './PartsPanel';
 import { layerRows } from './canvas/groups.mjs';
 import { glassGate } from './canvas/glass.mjs';
-import type { Leaf } from './model';
-import type { ImportedDocument } from './import/spec';
+import type { Board, Leaf } from './model';
+import type { FrameAction, ImportedDocument } from './import/spec';
+import {
+  CompareDialog,
+  PreviewLayer,
+  Toast,
+  compareGate,
+  thumbnail,
+  useTimer,
+  type CompareCard,
+} from './FrameViews';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -39,6 +48,9 @@ function partError(err: unknown) {
 }
 type Tab = 'layers' | 'parts';
 const TABS: Tab[] = ['layers', 'parts'];
+/** 토스트 표시 시간(F4-3 §1, 약 3.5초) */
+const TOAST_MS = 3500;
+type Compare = { seq: number; title: string; documentId: string; cards: CompareCard[] };
 
 export function App() {
   const [inline, setInline] = useState<{
@@ -75,6 +87,16 @@ export function App() {
   const docJob = useRef<AbortController | null>(null),
     docLatest = useRef<ImportedDocument | null>(null),
     docsSettled = useRef(0);
+  // F4-3 보기: 미리보기는 그 문서 ID에 묶인 세션 상태(문서가 바뀌면 렌더 때 편집으로 정규화). 동작·비교는 요청 순번으로 늦은 결과를 버린다.
+  const [preview, setPreview] = useState<string | null>(null),
+    [toast, setToast] = useState(''),
+    [compare, setCompare] = useState<Compare | null>(null);
+  const actionSeq = useRef(0),
+    compareSeq = useRef(0),
+    compareSettled = useRef(0),
+    previewFrame = useRef<HTMLDivElement>(null),
+    compareButton = useRef<HTMLButtonElement>(null);
+  const toastTimer = useTimer();
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const e = new Editor(canvas.current!, stage.current!, refresh);
@@ -101,6 +123,13 @@ export function App() {
       dropGen.current++;
       setInline(null);
       setWarnings(false);
+      // 프로젝트를 바꾸면 편집 모드로 연다(F4-3 §1). 진행 중인 동작·비교 결과도 버린다.
+      actionSeq.current++;
+      compareSeq.current++;
+      setToast('');
+      setPreview(null);
+      setCompare(null);
+      e.setReadonly(false);
     });
     session.current = s;
     e.onChange = () => s.changed();
@@ -123,6 +152,7 @@ export function App() {
     const glassHeld: (() => void)[] = [];
     const docHeld: ((fail: boolean) => void)[] = [];
     const saveHeld: ((fail: boolean) => void)[] = [];
+    const compareHeld: ((fail: boolean) => void)[] = [];
     if (import.meta.env.MODE === 'test')
       Object.assign(window, {
         __DYH_TEST__: {
@@ -239,6 +269,37 @@ export function App() {
             return all.length;
           },
           heldSave: () => saveHeld.length,
+          // F4-3: 보기 모드·편집기 읽기 전용, 현재 프레임 메타, 비교 카드 렌더를 후보별로 붙잡았다 풀기(오래된 것부터 count개)
+          viewState: () => ({
+            mode: e.readonly ? 'preview' : 'edit',
+            zoom: e.canvas.getZoom(),
+            undo: e.canUndo,
+            // 미리보기 맞춤 완료: 캔버스가 무대 크기로 바뀐 뒤 아트보드가 가운데(패널 접힘 → ResizeObserver 재맞춤 이후)
+            centered:
+              !!e.board &&
+              e.canvas.width === stage.current?.clientWidth &&
+              Math.abs(
+                e.canvas.viewportTransform[4] -
+                  (e.canvas.width - e.board.artboard.width * e.canvas.getZoom()) / 2
+              ) < 0.5,
+          }),
+          frameMeta: () => s.frameMeta,
+          compareSettled: () => compareSettled.current,
+          holdCompare: (ids: string[]) => {
+            compareGate.wait = (id) =>
+              ids.includes(id)
+                ? new Promise<void>((resolve, reject) =>
+                    compareHeld.push((fail) => (fail ? reject(Error('지연 실패')) : resolve()))
+                  )
+                : Promise.resolve();
+          },
+          releaseCompare: (fail = false, count = Infinity) => {
+            const all = compareHeld.splice(0, count);
+            if (!compareHeld.length) compareGate.wait = null;
+            for (const r of all) r(fail);
+            return all.length;
+          },
+          heldCompare: () => compareHeld.length,
           getParts: () =>
             s.parts.map((p) => ({
               id: p.id,
@@ -253,6 +314,8 @@ export function App() {
       });
     refresh();
     return () => {
+      actionSeq.current++;
+      compareSeq.current++;
       pending.current?.abort();
       docJob.current?.abort();
       partJob.current?.abort();
@@ -270,9 +333,143 @@ export function App() {
   const doc = s?.doc?.kind === 'spec' ? s.doc : null,
     frame = doc ? s!.frameKey : null,
     switching = s?.switching ?? null;
+  // 렌더 때 정규화: 미리보기는 지금 표준 문서에서만 유효하다.
+  const previewing = !!doc && preview === doc.documentId,
+    viewLocked = !!switching || busy || !!s?.busy;
+  useEffect(() => {
+    // 문서가 바뀌어 미리보기가 무효가 되면 편집기 읽기 전용도 푼다(가져오기·프로젝트 전환은 미리 풀지만 안전망).
+    if (!previewing && e?.readonly) e.setReadonly(false);
+  });
+  useEffect(() => {
+    // 비교 모달을 연 동안 문서가 바뀌면 캡처를 버리고 닫는다.
+    if (compare && compare.documentId !== s?.doc?.documentId) closeCompare();
+  });
+  /** 진행 중인 goto·토스트를 버린다(모드·문서·프레임 전환, 비교 열기, 새 동작). */
+  function dropActions() {
+    actionSeq.current++;
+    toastTimer.clear();
+    setToast('');
+  }
+  function enterPreview() {
+    if (!e || !s || !doc || viewLocked || previewing || compare) return;
+    // 진행 중인 글자 편집을 먼저 확정한다(blur → update). 캔버스 글자 편집은 편집기가 확정한다.
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && active.classList.contains('inline-edit')) active.blur();
+    setInline(null);
+    e.setReadonly(true);
+    dropActions();
+    setPreview(doc.documentId);
+  }
+  /** 미리보기 → 편집. 보고 있던 후보·상태를 그대로 편집하고 활성 키를 한 번 저장한다(R11). */
+  function exitPreview() {
+    if (!e || !s || !previewing || viewLocked || compare) return;
+    dropActions();
+    e.setReadonly(false);
+    setPreview(null);
+    s.persistActive();
+  }
+  /** 문서를 바꾸기 전(가져오기): 저장 없이 편집 모드로 되돌린다. */
+  function resetView() {
+    dropActions();
+    compareSeq.current++;
+    setCompare(null);
+    setPreview(null);
+    e?.setReadonly(false);
+  }
+  function showToast(text: string) {
+    setToast(text);
+    toastTimer.set(() => setToast(''), TOAST_MS);
+  }
+  /**
+   * 미리보기 동작 하나(F4-3 §1 표). 유효한 다른 상태 goto면 먼저 전환하고(활성 키 저장 없음) 프레임 컨테이너로 포커스,
+   * 그다음 토스트. 전환 실패·취소·더 새 동작이 있으면 토스트를 생략한다. 없는 goto·자기 상태는 이동 없이 토스트만.
+   */
+  async function runAction(action: FrameAction) {
+    if (!s || !doc || !previewing || viewLocked) return;
+    const key = s.frameKey;
+    if (!key) return;
+    dropActions();
+    const seq = actionSeq.current;
+    const states = doc.variants.find((v) => v.id === key.variantId)?.stateIds ?? [];
+    if (action.goto && action.goto !== key.stateId && states.includes(action.goto)) {
+      const ok = await s.switchFrame(key.variantId, action.goto, false);
+      if (seq !== actionSeq.current || !ok) return;
+      // 새 프레임 이름이 그려진 뒤 포커스를 옮긴다.
+      await new Promise((r) => requestAnimationFrame(r));
+      if (seq !== actionSeq.current) return;
+      previewFrame.current?.focus();
+    }
+    if (action.toast) showToast(action.toast);
+  }
+  function closeCompare() {
+    compareSeq.current++;
+    setCompare(null);
+    // 닫으면 원래 비교 버튼으로 포커스를 돌려준다(S-15).
+    requestAnimationFrame(() => compareButton.current?.focus());
+  }
+  /**
+   * 후보 비교(F4-3 §2). 열 때 문서·상태·현재 후보와 편집기 최신 내용을 캡처한다. 나머지 후보는 한 읽기 트랜잭션에서
+   * 읽어 카드별로 그린다(저장 없음). 카드 실패는 그 카드에만, 닫기·재열기 뒤 늦은 결과는 버린다.
+   */
+  async function openCompare() {
+    if (!s || !e || !doc || !frame || viewLocked || compare) return;
+    dropActions();
+    dropGen.current++; // 진행 중인 파츠 놓기가 모달 뒤에서 편집기에 삽입되지 않게 무효화한다
+    const seq = ++compareSeq.current;
+    const { stateId, variantId: current } = frame;
+    const here = doc.variants.find((v) => v.id === current);
+    const label = here?.stateLabels[here.stateIds.indexOf(stateId)] || stateId;
+    const cards: CompareCard[] = doc.variants.map((v) => ({
+      variantId: v.id,
+      name: v.id + ' · ' + v.label,
+      current: v.id === current,
+      status: v.stateIds.includes(stateId) ? 'loading' : 'missing',
+    }));
+    setCompare({ seq, title: '후보 비교 · ' + label, documentId: doc.documentId, cards });
+    const set = (id: string, patch: Partial<CompareCard>) => {
+      if (compareSeq.current !== seq) return;
+      setCompare((c) =>
+        c && c.seq === seq
+          ? { ...c, cards: c.cards.map((x) => (x.variantId === id ? { ...x, ...patch } : x)) }
+          : c
+      );
+    };
+    const draw = async (id: string, load: () => Promise<{ board: Board; nodes: Leaf[] }>) => {
+      try {
+        const { board: b, nodes } = await load();
+        await compareGate.wait?.(id);
+        if (compareSeq.current !== seq) return;
+        const src = await thumbnail(b, nodes);
+        set(id, { status: 'ready', src });
+      } catch {
+        set(id, { status: 'error' });
+      } finally {
+        compareSettled.current++;
+      }
+    };
+    const jobs: Promise<void>[] = [];
+    const board0 = e.board,
+      nodes0 = e.nodes;
+    if (here?.stateIds.includes(stateId))
+      jobs.push(
+        draw(current, async () => {
+          if (!board0) throw Error('비어 있는 프레임이에요.');
+          return { board: board0, nodes: nodes0 };
+        })
+      );
+    try {
+      const sources = await s.compareSources(stateId, current);
+      if (compareSeq.current === seq) for (const src of sources) jobs.push(draw(src.variantId, src.load));
+    } catch {
+      for (const c of cards) if (!c.current && c.status === 'loading') set(c.variantId, { status: 'error' });
+    }
+    await Promise.all(jobs);
+  }
   async function goFrame(variantId: FrameKey['variantId'], stateId: string, focus = false) {
     if (!s || busy) return;
-    const ok = await s.switchFrame(variantId, stateId);
+    if (previewing) dropActions();
+    // 미리보기 중 이동은 메모리에만 둔다(활성 키 저장 없음, R11).
+    const ok = await s.switchFrame(variantId, stateId, !previewing);
     // 키보드로 고른 경우 반영이 끝난 뒤에만 새 탭으로 포커스를 옮긴다(실패면 지금 탭에 남는다).
     if (ok && focus)
       document.getElementById('candidate-tab-' + s.frameKey?.variantId)?.focus();
@@ -287,6 +484,8 @@ export function App() {
     // 부팅 복구·프로젝트 전환이 끝난 뒤에 가져온다(복구 결과가 가져온 내용을 덮지 않게).
     await s.idle();
     if (e.board && !confirm('현재 편집 내용이 사라집니다. 계속할까요?')) return;
+    // 문서 교체는 편집 모드로 연다(F4-3 §1).
+    resetView();
     pending.current?.abort();
     const request = new AbortController();
     pending.current = request;
@@ -376,7 +575,7 @@ export function App() {
       epoch = e?.epoch;
     try {
       const part = s?.parts.find((p) => p.id === id);
-      if (!e || !part || s?.busy || s?.switching || busy) return;
+      if (!e || !part || s?.busy || s?.switching || busy || e.readonly) return;
       if (!target) {
         setError('파츠를 놓으려면 먼저 HTML 파일을 가져와 주세요.');
         return;
@@ -384,7 +583,14 @@ export function App() {
       const at = e.scenePoint(clientX, clientY);
       const leaves = await restoreLeaves(part.nodes);
       // 같은 보드로 돌아온 경우(A→B→A)도 세대(epoch)로 구별해 늦은 결과를 버린다.
-      if (e.board !== target || e.epoch !== epoch || e.locked || dropGen.current !== gen || s?.busy)
+      if (
+        e.board !== target ||
+        e.epoch !== epoch ||
+        e.locked ||
+        e.readonly ||
+        dropGen.current !== gen ||
+        s?.busy
+      )
         return;
       e.insert(place(leaves, part.width, part.height, at));
     } catch (err) {
@@ -454,12 +660,25 @@ export function App() {
     );
   }
   async function save() {
-    if (!board || !e || busy || exportLock.current) return;
+    if (!board || !e || busy || compare || exportLock.current) return;
+    // 진입 시 한 스냅샷(보드·리프·그룹·프레임)을 캡처한다: 내보내는 동안 화면이 바뀌어도 ID와 PNG가 섞이지 않는다.
+    const nodes = e.nodes,
+      groups = e.groupList(),
+      meta = s?.frameMeta;
+    const frameMeta: ExportFrame | undefined =
+      meta && meta.variantId !== 'single'
+        ? {
+            variantId: meta.variantId,
+            stateId: meta.stateId,
+            kind: meta.kind,
+            baseStateId: meta.baseStateId,
+          }
+        : undefined;
     exportLock.current = true;
     setSaving(true);
     setError('');
     try {
-      await download(board, e.nodes, e.groupList());
+      await download(board, nodes, groups, frameMeta);
     } catch (err) {
       setError('내보내기에 실패했어요: ' + String(err));
     } finally {
@@ -593,7 +812,7 @@ export function App() {
           <output>{Math.round((e?.canvas.getZoom() || 1) * 100)}%</output>
           <button
             className="primary"
-            disabled={!board || busy || saving || !!switching}
+            disabled={!board || busy || saving || !!switching || !!compare}
             onClick={save}
           >
             내보내기
@@ -683,12 +902,17 @@ export function App() {
               aria-label="보기 도구"
               data-align-group="frames:center-y@1150"
             >
-              {/* TODO(stub): 미리보기·비교는 F4-3에서 활성화한다(F4-2 명세 §3). */}
-              <button aria-pressed="true">편집</button>
-              <button disabled title="F4-3에서 제공">
+              <button aria-pressed={!previewing} disabled={viewLocked} onClick={exitPreview}>
+                편집
+              </button>
+              <button aria-pressed={previewing} disabled={viewLocked} onClick={enterPreview}>
                 미리보기
               </button>
-              <button disabled title="F4-3에서 제공">
+              <button
+                ref={compareButton}
+                disabled={viewLocked || !!compare || !board}
+                onClick={() => void openCompare()}
+              >
                 비교
               </button>
             </div>
@@ -719,7 +943,7 @@ export function App() {
               }
             : {})}
         >
-          {layers && (
+          {layers && !previewing && (
             <aside
               className="layers"
               data-align-group="panels:top"
@@ -814,7 +1038,23 @@ export function App() {
           )}
           <section className="stage" ref={stage}>
             <canvas ref={canvas} />
-            {inline && (
+            {previewing && e && s && doc && frame && (
+              <>
+                <PreviewLayer
+                  editor={e}
+                  actions={s.frameMeta?.actions ?? []}
+                  label={(() => {
+                    const v = doc.variants.find((x) => x.id === frame.variantId);
+                    const st = v?.stateLabels[v.stateIds.indexOf(frame.stateId)] || frame.stateId;
+                    return (v?.label ?? frame.variantId) + ' · ' + st;
+                  })()}
+                  frameRef={previewFrame}
+                  onAction={(a) => void runAction(a)}
+                />
+                <Toast text={toast} />
+              </>
+            )}
+            {inline && !previewing && (
               <input
                 className="inline-edit"
                 aria-label="캔버스 글자"
@@ -879,74 +1119,78 @@ export function App() {
                 )}
               </div>
             )}
-            <nav role="toolbar" aria-label="편집 도구">
-              <button
-                aria-label="선택"
-                title="선택 (V)"
-                aria-pressed={e?.tool === 'select'}
-                onClick={() => e?.setTool('select')}
-              >
-                <svg aria-hidden="true" viewBox="0 0 16 16">
-                  <path d="M3.5 2.5l8.5 5.2-3.7 1.1-1.6 3.7z" />
-                </svg>
-                V
-              </button>
-              <button
-                aria-label="마스킹"
-                title="마스킹 (M)"
-                aria-pressed={e?.tool === 'mask'}
-                onClick={() => e?.setTool('mask')}
-              >
-                <svg aria-hidden="true" viewBox="0 0 16 16">
-                  <path d="M2.5 3.5h11v9h-11z" />
-                </svg>
-                M
-              </button>
-              <button
-                aria-label="이동"
-                title="이동 (Space)"
-                aria-pressed={e?.tool === 'pan'}
-                onClick={() => e?.setTool('pan')}
-              >
-                <svg aria-hidden="true" viewBox="0 0 16 16">
-                  <path d="M8 2v12M2 8h12M8 2l-2 2m2-2 2 2" />
-                </svg>
-              </button>
-              <button
-                aria-label="맨 앞으로"
-                title="맨 앞으로"
-                disabled={!e?.ids.length}
-                onClick={() => e?.reorder(true, true)}
-              >
-                <svg aria-hidden="true" viewBox="0 0 16 16">
-                  <path d="M2.5 5.5h7v7h-7zM6.5 5V2.5h7v7H10" />
-                </svg>
-              </button>
-              <button
-                aria-label="실행 취소"
-                disabled={!e?.canUndo}
-                onClick={() => e?.undo()}
-              >
-                ↶
-              </button>
-              <button
-                aria-label="다시 실행"
-                disabled={!e?.canRedo}
-                onClick={() => e?.undo(true)}
-              >
-                ↷
-              </button>
-              <button onClick={() => e?.fit()}>폭 맞춤</button>
-            </nav>
+            {!previewing && (
+              <nav role="toolbar" aria-label="편집 도구">
+                <button
+                  aria-label="선택"
+                  title="선택 (V)"
+                  aria-pressed={e?.tool === 'select'}
+                  onClick={() => e?.setTool('select')}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16">
+                    <path d="M3.5 2.5l8.5 5.2-3.7 1.1-1.6 3.7z" />
+                  </svg>
+                  V
+                </button>
+                <button
+                  aria-label="마스킹"
+                  title="마스킹 (M)"
+                  aria-pressed={e?.tool === 'mask'}
+                  onClick={() => e?.setTool('mask')}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16">
+                    <path d="M2.5 3.5h11v9h-11z" />
+                  </svg>
+                  M
+                </button>
+                <button
+                  aria-label="이동"
+                  title="이동 (Space)"
+                  aria-pressed={e?.tool === 'pan'}
+                  onClick={() => e?.setTool('pan')}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16">
+                    <path d="M8 2v12M2 8h12M8 2l-2 2m2-2 2 2" />
+                  </svg>
+                </button>
+                <button
+                  aria-label="맨 앞으로"
+                  title="맨 앞으로"
+                  disabled={!e?.ids.length}
+                  onClick={() => e?.reorder(true, true)}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 16 16">
+                    <path d="M2.5 5.5h7v7h-7zM6.5 5V2.5h7v7H10" />
+                  </svg>
+                </button>
+                <button
+                  aria-label="실행 취소"
+                  disabled={!e?.canUndo}
+                  onClick={() => e?.undo()}
+                >
+                  ↶
+                </button>
+                <button
+                  aria-label="다시 실행"
+                  disabled={!e?.canRedo}
+                  onClick={() => e?.undo(true)}
+                >
+                  ↷
+                </button>
+                <button onClick={() => e?.fit()}>폭 맞춤</button>
+              </nav>
+            )}
           </section>
-          <aside
-            className="properties"
-            data-align-group="panels:top"
-            data-layout-ignore="G1: 사이드바 내부 세로 스크롤 영역(overflow: auto)"
-          >
-            <div className="section-title">속성</div>
-            <Inspector editor={e} />
-          </aside>
+          {!previewing && (
+            <aside
+              className="properties"
+              data-align-group="panels:top"
+              data-layout-ignore="G1: 사이드바 내부 세로 스크롤 영역(overflow: auto)"
+            >
+              <div className="section-title">속성</div>
+              <Inspector editor={e} />
+            </aside>
+          )}
         </div>
         {/* 선택되지 않은 후보 탭이 가리키는 빈 패널(탭 패턴의 aria-controls 대상, 시안과 같은 구조) */}
         {doc &&
@@ -962,6 +1206,9 @@ export function App() {
                 hidden
               />
             ))}
+        {compare && (
+          <CompareDialog title={compare.title} cards={compare.cards} onClose={closeCompare} />
+        )}
       </div>
     </main>
   );

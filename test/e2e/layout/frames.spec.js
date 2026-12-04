@@ -6,16 +6,17 @@ const LONG = '아주 긴 후보 이름이 탭 너비를 넘어가는 경우의 �
 function specDoc() {
   const st = (id, label, body) =>
     '<div data-dyh-state="' + id + '" data-dyh-state-label="' + label + '">' + body + '</div>';
-  const sec = (id, label, rec, body) =>
+  // C에는 빈 상태가 없다(F4-3 비교 누락 카드용)
+  const sec = (id, label, rec, body, empty = true) =>
     '<section data-dyh-variant="' + id + '" data-dyh-label="' + label + '"' + (rec ? ' data-dyh-recommended' : '') + '>' +
-    st('default', '기본', body) + st('empty', '빈 상태', '<p style="margin:0">비었어요</p>') + '</section>';
+    st('default', '기본', body) + (empty ? st('empty', '빈 상태', '<p style="margin:0">비었어요</p>') : '') + '</section>';
   const btn = (x) =>
-    '<button style="position:absolute;left:' + x + 'px;top:100px;width:100px;height:40px;margin:0">버튼</button>';
+    '<button style="position:absolute;left:' + x + 'px;top:100px;width:100px;height:40px;margin:0" data-dyh-toast="눌렀어요">버튼</button>';
   return (
     '<!doctype html><html><head><style>body{margin:0;padding:48px;display:flex;flex-direction:column;gap:48px;background:#F2F2F0}' +
     '[data-dyh-state]{position:relative;width:390px;min-height:844px;overflow:hidden;background:#FFFFFF}</style></head>' +
     '<body data-dyh-spec="1" data-dyh-width="390">' +
-    sec('A', '카드형', true, btn(20)) + sec('B', LONG, false, btn(120)) + sec('C', '타일형', false, btn(220)) +
+    sec('A', '카드형', true, btn(20)) + sec('B', LONG, false, btn(120)) + sec('C', '타일형', false, btn(220), false) +
     '</body></html>'
   );
 }
@@ -119,4 +120,105 @@ test('전환 전 저장이 실패하면 후보 탭이 선반영되지 않고 실
   await expect(tab(page, 'A')).toHaveAttribute('aria-selected', 'true');
   expect((await checkLayout(page, { width: 1150 })).fails).toEqual([]);
   await page.screenshot({ path: info.outputPath('frames-failed.png') });
+});
+
+// F4-3 V5: 미리보기·비교 모달(성공·누락·로딩·오류) 배치. 390/768은 데스크톱 안내(위 테스트)라 보기 도구가 없다.
+const views = (p) => p.getByRole('group', { name: '보기 도구' });
+const dialog = (p) => p.getByRole('dialog', { name: /^후보 비교/ });
+async function cardsAligned(page) {
+  const boxes = await dialog(page).locator('figure').evaluateAll((els) =>
+    els.map((e) => {
+      const r = e.getBoundingClientRect();
+      return { top: r.top, width: r.width, left: r.left, right: r.right };
+    })
+  );
+  expect(boxes).toHaveLength(3);
+  for (const b of boxes) {
+    expect(Math.abs(b.top - boxes[0].top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(b.width - boxes[0].width)).toBeLessThanOrEqual(1);
+  }
+  expect(boxes[0].right).toBeLessThanOrEqual(boxes[1].left);
+  // 카드 그림은 카드 안에 다 들어간다(잘림·넘침 없음, 종횡비 유지)
+  const imgs = await dialog(page).locator('figure').evaluateAll((els) =>
+    els.map((f) => {
+      const img = f.querySelector('img');
+      if (!img) return null;
+      const a = f.getBoundingClientRect(),
+        b = img.getBoundingClientRect();
+      return {
+        inside: b.left >= a.left - 0.5 && b.right <= a.right + 0.5 && b.top >= a.top - 0.5 && b.bottom <= a.bottom + 0.5,
+        ratio: Math.abs(b.width / b.height - img.naturalWidth / img.naturalHeight),
+      };
+    })
+  );
+  for (const i of imgs.filter(Boolean)) {
+    expect(i.inside).toBe(true);
+    expect(i.ratio).toBeLessThan(0.02);
+  }
+  const d = await dialog(page).boundingBox();
+  const vp = page.viewportSize();
+  expect(d.x).toBeGreaterThanOrEqual(0);
+  expect(d.y).toBeGreaterThanOrEqual(0);
+  expect(d.x + d.width).toBeLessThanOrEqual(vp.width);
+  expect(d.y + d.height).toBeLessThanOrEqual(vp.height);
+}
+for (const width of [390, 768, 1150, 1280]) {
+  test('미리보기·비교 배치 ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/');
+    await openSpec(page);
+    if (width < 1150) {
+      await expect(views(page)).toBeHidden();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      return;
+    }
+    // 미리보기: 패널·편집 도구가 없고 캔버스가 작업 영역 전체, 아트보드는 가운데
+    await views(page).getByRole('button', { name: '미리보기' }).click();
+    await expect(page.locator('.properties')).toHaveCount(0);
+    await expect.poll(async () => (await hook(page, 'viewState')).centered).toBe(true);
+    const stage = await page.locator('.stage').boundingBox();
+    const bar = await page.locator('.frames').boundingBox();
+    expect(stage.x).toBe(0);
+    expect(stage.width).toBe(width);
+    expect(stage.y).toBe(bar.y + bar.height);
+    const action = await page.locator('.preview-frame .action').first().boundingBox();
+    expect(action.x).toBeGreaterThan(stage.x);
+    expect(action.y).toBeGreaterThan(stage.y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('preview.png') });
+    // 비교: 3열 같은 폭·같은 윗선, 모달은 화면 안
+    await views(page).getByRole('button', { name: '비교' }).click();
+    await expect(dialog(page).locator('img')).toHaveCount(3);
+    await cardsAligned(page);
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('compare.png') });
+    await page.keyboard.press('Escape');
+    await expect(views(page).getByRole('button', { name: '비교' })).toBeFocused();
+  });
+}
+
+test('비교 누락·로딩·오류 카드 배치 1150', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await page.goto('/');
+  await openSpec(page);
+  const select = page.getByRole('combobox', { name: '상태' });
+  await select.selectOption('empty');
+  await idle(page);
+  await page.evaluate(() => window.__DYH_TEST__.holdCompare(['B']));
+  await views(page).getByRole('button', { name: '비교' }).click();
+  await expect.poll(() => hook(page, 'heldCompare')).toBe(1);
+  await expect(dialog(page)).toHaveAccessibleName('후보 비교 · 빈 상태');
+  const card = (v) => dialog(page).locator('figure[data-variant="' + v + '"]');
+  await expect(card('C')).toContainText('이 상태 없음');
+  await expect(card('B')).toContainText('불러오는 중…');
+  await expect(card('A').locator('img')).toBeVisible();
+  await cardsAligned(page);
+  expect((await checkLayout(page, { width: 1150 })).fails).toEqual([]);
+  await page.screenshot({ path: info.outputPath('compare-loading.png') });
+  await page.evaluate(() => window.__DYH_TEST__.releaseCompare(true));
+  await expect(card('B')).toContainText('이 상태를 불러오지 못했어요');
+  await cardsAligned(page);
+  expect((await checkLayout(page, { width: 1150 })).fails).toEqual([]);
+  await page.screenshot({ path: info.outputPath('compare-error.png') });
 });
