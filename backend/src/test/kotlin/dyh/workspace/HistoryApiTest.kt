@@ -8,6 +8,7 @@ import dyh.support.TestUser
 import dyh.support.Ws
 import dyh.support.Ws.call
 import dyh.support.Ws.projectWithDoc
+import dyh.support.Ws.putDocument
 import dyh.support.Ws.saveFrame
 import dyh.support.assertStandardError
 import dyh.support.configureApiTestApp
@@ -50,6 +51,47 @@ class HistoryApiTest {
     }
 
     private fun historyGz(pid: UUID, rev: Long): ByteArray = Ws.history(pid).first { it.first == rev }.second
+
+    @Test
+    fun `H1 DEF-037 이력 목록은 같은 문서의 프레임 세 개를 각각 격리한다`() = testApplication {
+        configureApiTestApp()
+        val owner = TestUser.create("소유자")
+        val editor = TestUser.create("편집자")
+        val setup = client.projectWithDoc(owner)
+        TestMember.insert(setup.pid, editor.id, "editor")
+        val did = UUID.randomUUID()
+        val frames = listOf("A" to "default", "A" to "empty", "B" to "default")
+        val document = Ws.specDoc(did, setup.did, setup.content)
+        val created = client.putDocument(owner, setup.pid, document)
+        assertEquals(HttpStatusCode.OK, created.status, created.bodyAsText())
+
+        for ((index, frame) in frames.withIndex()) {
+            val (variant, state) = frame
+            for (base in 1L..(index + 1L)) {
+                val author = if (base % 2 == 1L) owner else editor
+                val content = Ws.content(setup.bg, listOf(Ws.leaf("n1", "$variant/$state-$base")))
+                val saved = client.saveFrame(author, setup.pid, did, base, UUID.randomUUID(), content, variant, state)
+                assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+            }
+        }
+
+        for ((index, frame) in frames.withIndex()) {
+            val (variant, state) = frame
+            val path = Ws.framePath(setup.pid, did, variant, state)
+            val response = client.call(HttpMethod.Get, "$path/history", owner)
+            assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+            val history = Ws.body(response.bodyAsText())
+            val current = history.getValue("current").jsonObject
+            val head = client.call(HttpMethod.Get, path, owner)
+            assertEquals(HttpStatusCode.OK, head.status, head.bodyAsText())
+            val headBody = Ws.body(head.bodyAsText())
+            assertEquals(index + 2L, current.getValue("revision").jsonPrimitive.long, frame.toString())
+            assertEquals(headBody.getValue("revision"), current.getValue("revision"), frame.toString())
+            assertEquals(headBody.getValue("updatedAt"), current.getValue("updatedAt"), frame.toString())
+            val revisions = history.getValue("items").jsonArray.map { it.jsonObject.getValue("revision").jsonPrimitive.long }
+            assertEquals(((index + 1L) downTo 1L).toList(), revisions, frame.toString())
+        }
+    }
 
     @Test
     fun `H1 이력 목록은 revision 내림차순·current 일치, 비멤버는 미존재와 같은 404`() = testApplication {

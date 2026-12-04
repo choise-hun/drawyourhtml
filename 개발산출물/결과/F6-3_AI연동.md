@@ -49,7 +49,7 @@ TOTAL: 65 tests, passed=65, failed=0, skipped=0
 BUILD SUCCESSFUL in 25s
 ```
 - `TokenApiTest`(6건)·`McpApiTest`(7건, PR #32 리뷰 회귀 1건 포함)·`SceneV1Test`(2건) 포함 서버 전체 65/65 통과(실패·skip 0).
-- 시니어 변이 M3(`board` 동일 검사 제거 → A6 실패)·M4(작업공간 `acceptPat=true` → A3 실패)·E5(`refreshOnReturn` 무력화 → E5 E2E 실패) 확인 후 원복은 [진행_F6-2](../진행_F6-2.md) §4.4 기록 확인.
+- 시니어 변이 M3(`board` 동일 검사 제거 → A6 실패)·M4(작업공간 `acceptPat=true` → A3 실패)·E5(`refreshOnReturn` 무력화 → E5 E2E 실패) 확인 후 원복은 [진행_F6-2](../완료/진행_F6-2.md) §4.4 기록 확인.
 
 ### 2.2 단위 테스트 · 타입 검사 · 프로덕션 빌드
 
