@@ -127,13 +127,13 @@
 <body>
 <main>
 <header>
-  <div class="decided"><b>확정 2026-12-05.</b> 명세 E0~E5 추천대로 확정. 이 시안은 E6(버전 이력 화면)만 정해요. 진입점(프로젝트 메뉴 <code>버전 이력 보기</code>)과 동작(미리보기 읽기 전용 · 복원은 새 revision, 직전 상태는 이력에 남음)은 이미 정해져 있고, 아래 세 후보는 <b>이력을 어떤 모양으로 여는가</b>만 달라요.</div>
+  <div class="decided"><b>확정 2026-12-05.</b> 정할 것 1 = <b>A(오른쪽 패널, 미리보기는 캔버스)</b> — 사용자 결정, 차선 없음. 탈락안 B·C는 선택 상자로 다시 볼 수 있어요. 명세 E0~E5 추천대로 확정. 이 시안은 E6(버전 이력 화면)만 정해요. 진입점(프로젝트 메뉴 <code>버전 이력 보기</code>)과 동작(미리보기 읽기 전용 · 복원은 새 revision, 직전 상태는 이력에 남음)은 이미 정해져 있고, 아래 세 후보는 <b>이력을 어떤 모양으로 여는가</b>만 달라요.</div>
   <h1 style="margin-top:12px">drawyourhtml · F6-2 시안 — 버전 이력 보기·복원 (라이트 무광)</h1>
   <div class="how"><b>보는 법.</b> 각 후보 화면은 1:1 크기(1100×520)예요. 왼쪽 사이드바 <code>프로젝트명 ▾</code>를 눌러 <code>버전 이력 보기</code>를 열고, 행을 눌러 미리보기, <code>이 버전으로 복원</code>까지 눌러 보세요. 복원하면 맨 위에 새 <code>현재</code>가 생기고 방금 전 상태가 목록에 남아요. 주황 테두리가 <b>추천</b>이에요.</div>
 </header>
 
-<section class="element" id="el-hist" data-chosen="">
-  <h2>정할 것 1. 버전 이력은 어떤 모양으로 열까요? <span class="status">결정 전</span></h2>
+<section class="element" id="el-hist" data-chosen="A">
+  <h2>정할 것 1. 버전 이력은 어떤 모양으로 열까요? <span class="status">확인</span></h2>
   <div class="flow"><b>이미 정해진 것(명세 §3.1·§5.1).</b> 대상은 지금 보고 있는 프레임 하나, 최대 20개 + 맨 위 <code>현재</code>. 행에 시각·작성자·<code>AI</code> 표찰. 미리보기 중에는 편집·저장·드롭이 막혀요. 복원은 확인 창 없이 바로(되돌릴 수 있음), 로컬 미반영 변경이 있으면 <code>먼저 저장이 끝나야 해요</code>.</div>
   <div class="pick">다시 보기: <select data-for="el-hist">
     <option value="A">후보 A — 오른쪽 패널(속성 패널 자리)</option>
@@ -212,7 +212,7 @@
   <h2>명세</h2>
   <div class="scroller"><table>
     <tr><th>요소</th><th>채택안(기본 선택)</th><th>차선</th><th>탈락안</th><th>이유</th><th>값</th><th>유저 플로우</th><th>상태</th></tr>
-    <tr data-el="el-hist"><td>1. 이력 창 형태·미리보기 방식</td><td>— (추천: 후보 A 오른쪽 패널, 미리보기는 캔버스)</td><td>—</td><td>—</td><td>(결정 전)</td><td>패널 288px · 행 높이 약 48px · 최대 20 + 현재 · 복원 확인 창 없음</td><td>▾ → 버전 이력 보기 → 행 선택(미리보기) → 이 버전으로 복원</td><td><span class="st">결정 전</span></td></tr>
+    <tr data-el="el-hist"><td>1. 이력 창 형태·미리보기 방식</td><td>A 오른쪽 패널(속성 패널 자리), 미리보기는 캔버스</td><td>차선 없음</td><td>B 모달, C 아래 시간 막대</td><td>사용자 결정(추천안)</td><td>패널 288px · 행 높이 약 48px · 최대 20 + 현재 · 복원 확인 창 없음</td><td>▾ → 버전 이력 보기 → 행 선택(미리보기) → 이 버전으로 복원</td><td><span class="st">확인</span></td></tr>
     <tr><td>진입점·표시 조건</td><td>프로젝트 메뉴 <code>버전 이력 보기</code>, 클라우드 프로젝트만</td><td>—</td><td>—</td><td>F6-1 D3 예약 자리, 명세 §5.1</td><td>—</td><td>위 흐름</td><td><span class="st">확인</span></td></tr>
     <tr><td>복원 확인 창</td><td>없음(되돌릴 수 있음)</td><td>—</td><td>확인 창</td><td>직전 상태가 이력에 남음(S-되돌리기), 명세 §1 기본값</td><td>—</td><td>복원 → 안내 한 줄</td><td><span class="st">확인</span></td></tr>
     <tr><td>예외 상태 문구·표찰·시각 표기</td><td>위 예외 장면 문구</td><td>—</td><td>—</td><td>묻지 않음</td><td>상대 시각 + 절대 시각 툴팁</td><td>—</td><td><span class="st">기본값(AI)</span></td></tr>
