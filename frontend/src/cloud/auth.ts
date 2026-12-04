@@ -108,7 +108,7 @@ class SupabaseAuth implements Auth {
       client.auth.onAuthStateChange((event, session) =>
         setTimeout(() => {
           if (event === 'SIGNED_OUT') this.dropped();
-          else if (session && this.state.status === 'expired') void this.resume(false);
+          else if (event === 'SIGNED_IN' && session && this.state.status === 'expired') void this.resume(false);
         })
       );
       return client;

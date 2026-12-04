@@ -1,5 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { checkLayout } = require('../support/layout-check');
+const { installFakeCloud } = require('../support/fake-cloud');
 
 for (const width of [390, 768, 1150, 1280]) {
   test('편집기 배치 ' + width, async ({ page }, info) => {
@@ -184,5 +185,55 @@ for (const width of [1150, 1280]) {
     }
     expect((await checkLayout(page, { width })).fails).toEqual([]);
     await page.screenshot({ path: info.outputPath('material.png') });
+  });
+}
+
+// F5-3 L1: 칩·아바타·팝오버·올리기 창 4폭 검사(390·768·1150·1280), 1150에서 상단 바 한 줄
+for (const width of [390, 768, 1150, 1280]) {
+  test('클라우드 계정·팝오버·올리기 창 배치 ' + width, async ({ page }, info) => {
+    const cloud = await installFakeCloud(page);
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/');
+    if (width < 1150) {
+      await expect(page.getByText('데스크톱(폭 1150px 이상)에서 열어 주세요')).toBeVisible();
+      expect((await checkLayout(page, { width })).fails).toEqual([]);
+      return;
+    }
+    // 1) 비로그인 칩 + 팝오버 열림
+    const chip = page.getByRole('button', { name: '이 기기에만 저장 ▾' });
+    await expect(chip).toBeVisible();
+    await chip.click();
+    await expect(page.getByRole('dialog', { name: '로컬 모드' })).toBeVisible();
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('cloud-popover.png') });
+
+    // 2) 문서 가져오기 후 로그인 → 올리기 창 열림
+    await page.keyboard.press('Escape');
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'l1.html',
+      mimeType: 'text/html',
+      buffer: Buffer.from(
+        '<style>body{margin:0;height:300px;background:#aec0d2}button{position:absolute;left:20px;top:20px;width:80px;height:40px}</style><button>확인</button>'
+      ),
+    });
+    await expect(page.locator('.layer')).toHaveCount(1);
+    await chip.click();
+    await page.getByRole('dialog', { name: '로컬 모드' }).getByRole('button', { name: 'Google로 계속' }).click();
+    const dialog = page.getByRole('dialog', { name: '이 기기의 프로젝트 1개를 클라우드에 올릴까요?' });
+    await expect(dialog).toBeVisible();
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('cloud-upload-dialog.png') });
+
+    // 3) 올리기 완료 후 R9 실패 → 가장 긴 표찰("동기화하지 못했어요" + [다시 시도]) + 아바타 상단 바 한 줄
+    await dialog.getByRole('button', { name: '올리기' }).click();
+    await expect(page.getByRole('dialog')).toContainText('1개를 클라우드에 올렸어요.');
+    await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
+    cloud.hooks.push((req) => (req.method === 'PUT' && /\/frames\//.test(req.path) ? 'drop-before' : undefined));
+    await page.locator('.layer').first().click();
+    await page.keyboard.press('Shift+ArrowRight');
+    await expect(page.locator('.save-state')).toHaveText('동기화하지 못했어요');
+    await expect(page.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('cloud-error-header.png') });
   });
 }

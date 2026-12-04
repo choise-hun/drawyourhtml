@@ -80,7 +80,13 @@ export function AccountControl({
           {user.displayName.trim().slice(0, 1).toUpperCase() || '?'}
         </button>
         {menu && (
-          <ul className="account-menu" role="menu" id="account-menu" aria-label="계정">
+          <ul
+            className="account-menu"
+            role="menu"
+            id="account-menu"
+            aria-label="계정"
+            data-layout-ignore="G1: 상단 바 아래로 열리는 메뉴"
+          >
             <li role="none" className="account-who">
               <b>{user.displayName}</b>
               <span>{user.email}</span>
@@ -121,7 +127,13 @@ export function AccountControl({
         {state.status === 'loading' ? '로그인 확인 중…' : '이 기기에만 저장 ▾'}
       </button>
       {open && (
-        <div className="account-pop" role="dialog" id="account-pop" aria-label="로컬 모드">
+        <div
+          className="account-pop"
+          role="dialog"
+          id="account-pop"
+          aria-label="로컬 모드"
+          data-layout-ignore="G1: 상단 바 아래로 열리는 팝오버"
+        >
           <b>로컬 모드</b>
           <p>
             지금은 이 브라우저에만 저장돼요. 로그인하면 클라우드 저장·공유·AI 연결을 쓸 수 있어요.
