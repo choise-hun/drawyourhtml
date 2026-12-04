@@ -122,6 +122,26 @@ test('A11 계정 메뉴 → 설정 → 복사(만료·연타) → 연결 확인 
   await expect(again).toHaveCount(0);
 });
 
+test('DEF-035 만료 직전에도 유효한 셋업 티켓을 재사용한다', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const cloud = await installFakeCloud(page);
+  await loginAndUpload(page);
+  const dialog = await openSettings(page);
+  const issued = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && response.url().endsWith('/mcp/setup-tickets')
+  );
+  await dialog.getByRole('button', { name: 'Copy setup prompt' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: '복사했어요' })).toBeVisible();
+  const first = await (await issued).json();
+  await page.clock.setFixedTime(new Date(Date.parse(first.expiresAt) - 3000));
+
+  await dialog.getByRole('button', { name: 'OPEN IN ▾' }).click();
+  await dialog.getByRole('menuitem', { name: 'Codex' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: 'Codex에 붙여넣으세요' })).toBeVisible();
+  expect(cloud.log.filter(isT4)).toHaveLength(1);
+  expect(await clip(page)).toContain(first.ticket);
+});
+
 test('A12 첫 실행 안내: 로그인 뒤 1회·건너뛰면 다시 안 열림·비로그인 0회', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const cloud = await installFakeCloud(page, undefined, { mcpIntro: true });
