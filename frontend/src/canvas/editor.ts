@@ -360,9 +360,10 @@ export class Editor {
   fit() {
     if (this.readonly && this.board) {
       // 미리보기: 아트보드 전체가 보이게 축소하고 무대 가운데에 둔다(확대는 100%까지).
+      // 수동 줌 최소치(0.1)는 적용하지 않는다: 초장형 프레임도 잘리지 않게 한다(양수 하한만 둔다).
       const { width, height } = this.board.artboard;
       const z = Math.max(
-        0.1,
+        0.001,
         Math.min(1, (this.canvas.width - 32) / width, (this.canvas.height - 32) / height)
       );
       this.canvas.setViewportTransform([

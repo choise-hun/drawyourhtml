@@ -25,6 +25,25 @@ const covers = (top: Box, under: Box) =>
   top.x + top.w >= under.x + under.w - 0.5 &&
   top.y + top.h >= under.y + under.h - 0.5;
 
+/** 위 리프 여러 개의 합집합이 `under`를 빈틈없이 덮는가(좌표 격자로 칸마다 확인). 한 리프로 덮는 경우도 포함한다. */
+function coveredByUnion(tops: Leaf[], under: Box) {
+  const rects = tops.map((m) => m.bbox).filter((b) => overlaps(b, under));
+  if (!rects.length) return false;
+  if (rects.some((b) => covers(b, under))) return true;
+  const cut = (lo: number, hi: number, pts: number[]) =>
+    [lo, hi, ...pts.filter((v) => v > lo && v < hi)].sort((a, b) => a - b);
+  const xs = cut(under.x, under.x + under.w, rects.flatMap((b) => [b.x, b.x + b.w]));
+  const ys = cut(under.y, under.y + under.h, rects.flatMap((b) => [b.y, b.y + b.h]));
+  for (let i = 0; i + 1 < xs.length; i++)
+    for (let j = 0; j + 1 < ys.length; j++) {
+      if (xs[i + 1] - xs[i] <= 0.5 || ys[j + 1] - ys[j] <= 0.5) continue; // 반 픽셀 이하 틈은 covers와 같은 허용치
+      const cx = (xs[i] + xs[i + 1]) / 2,
+        cy = (ys[j] + ys[j + 1]) / 2;
+      if (!rects.some((b) => cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h)) return false;
+    }
+  return true;
+}
+
 /**
  * 미리보기 동작 영역(F4-3 §1). 현재 프레임 `actions` 중 지금 리프가 있는 것만 네이티브 버튼으로 둔다.
  * 위치·크기는 리프 상자 × 캔버스 변환(확대·이동을 따라감). 버튼보다 위에 있는 가시 리프는 같은 DOM 순서의
@@ -59,7 +78,7 @@ export function PreviewLayer({
         height: n.bbox.h * z,
       };
       if (action) {
-        if (nodes.slice(i + 1).some((m) => visible(m) && covers(m.bbox, n.bbox))) return;
+        if (coveredByUnion(nodes.slice(i + 1).filter(visible), n.bbox)) return;
         const name = n.text?.content.trim() || n.name;
         items.push(
           <button

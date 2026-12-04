@@ -488,3 +488,58 @@ test('V4 내보내기: 같은 상태 ID의 A/B 각각 frame·파일명 접미, �
   expect('frame' in plain.scene).toBe(false);
   expect(plain.scene.nodes).toHaveLength(1);
 });
+
+// PR #14 Codex P2 회귀 3건(§3-P)
+test('P2-1 미리보기: 여러 리프의 합집합이 버튼을 완전히 덮으면 버튼을 만들지 않는다', async ({ page }) => {
+  const extra =
+    "<button style=\"left:200px;top:400px\" data-dyh-toast=\"합쳐 덮임\">합쳐 덮임</button>" +
+    "<button class=\"cover\" style=\"left:190px;top:390px;width:70px;height:70px\">덮개1</button>" +
+    "<button class=\"cover\" style=\"left:250px;top:390px;width:70px;height:70px\">덮개2</button>";
+  const html = specDoc().replace('<h1 class="title">내 메모 A</h1>', '<h1 class="title">내 메모 A</h1>' + extra);
+  await openSpec(page, html);
+  await preview(page);
+  await expect(action(page, '저장')).toHaveCount(1); // 대조군: 안 덮인 버튼은 그대로
+  await expect(action(page, '합쳐 덮임')).toHaveCount(0);
+  await expect(action(page, '반쯤 덮임')).toHaveCount(1); // 일부만 덮인 버튼은 유지
+});
+
+test('P2-2 미리보기: 초장형 프레임도 수동 줌 최소치 없이 전체가 보인다', async ({ page }) => {
+  const html = specDoc().replace('min-height:844px', 'min-height:12000px');
+  await openSpec(page, html);
+  await preview(page);
+  const v = await hook(page, 'viewState');
+  expect(v.zoom).toBeLessThan(0.1);
+  const stage = await page.locator('.stage').boundingBox();
+  const frame = await frameBox(page).boundingBox();
+  expect(frame.height).toBeLessThanOrEqual(stage.height);
+  expect(12000 * v.zoom).toBeLessThanOrEqual(stage.height - 31);
+});
+
+test('P2-3 비교 열기: 진행 중이던 파츠 놓기가 모달 뒤에서 편집기에 삽입되지 않는다', async ({ page }) => {
+  await openSpec(page);
+  await page.getByRole('tab', { name: /^파츠/ }).click();
+  const parts0 = await hook(page, 'partsSettled');
+  await page.getByLabel('HTML 파츠 파일').setInputFiles({
+    name: 'CTA.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from('<style>body{margin:0}button{position:absolute;left:0;top:0;width:100px;height:40px}</style><button>CTA</button>'),
+  });
+  await expect.poll(() => hook(page, 'partsSettled')).toBeGreaterThan(parts0);
+  const part = (await hook(page, 'getParts'))[0];
+  const stage = await page.locator('.stage').boundingBox();
+  const drops = await hook(page, 'dropsSettled');
+  const count = () => page.evaluate(() => window.__DYH_TEST__.getCanvasJSON().objects.length);
+  const before = await count();
+  // 같은 동기 구간에서 놓기를 시작하고 비교를 연다(놓기는 이미지 해석을 기다리는 중)
+  await page.evaluate(({ id, x, y }) => {
+    const t = new DataTransfer();
+    t.setData('application/x-dyh-part', id);
+    document.querySelector('.stage canvas.upper-canvas').dispatchEvent(
+      new DragEvent('drop', { dataTransfer: t, clientX: x, clientY: y, bubbles: true, cancelable: true })
+    );
+    [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '비교').click();
+  }, { id: part.id, x: stage.x + stage.width / 2, y: stage.y + 200 });
+  await expect(page.getByRole('dialog', { name: /^후보 비교/ })).toBeVisible();
+  await expect.poll(() => hook(page, 'dropsSettled')).toBeGreaterThan(drops);
+  expect(await count()).toBe(before);
+});

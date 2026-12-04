@@ -414,6 +414,7 @@ export function App() {
   async function openCompare() {
     if (!s || !e || !doc || !frame || viewLocked || compare) return;
     dropActions();
+    dropGen.current++; // 진행 중인 파츠 놓기가 모달 뒤에서 편집기에 삽입되지 않게 무효화한다
     const seq = ++compareSeq.current;
     const { stateId, variantId: current } = frame;
     const here = doc.variants.find((v) => v.id === current);
