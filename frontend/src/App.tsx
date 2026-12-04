@@ -179,17 +179,29 @@ export function App() {
     const config = cloudConfig();
     const a = createAuth(config, (token) => fetchMe(config!.apiBase, token));
     auth.current = a;
-    const api = config ? new CloudApi(config.apiBase, a) : null;
     const loginOf = (): CloudLogin | null => {
       const st = a.state;
-      return api && (st.status === 'signed-in' || st.status === 'expired') ? { user: st.user, api } : null;
+      if (!config || (st.status !== 'signed-in' && st.status !== 'expired')) return null;
+      const user = st.user;
+      const api = new CloudApi(config.apiBase, {
+        token: () => a.token(user.id),
+        refresh: () => a.refresh(user.id),
+        expire: () => a.expire(user.id),
+      });
+      return { user, api };
     };
     // 로그인 상태와 세션 연결을 맞춘다(E18). 부팅이 끝나기 전 변화는 부팅 뒤 한 번에 맞춘다.
     let booted = false;
+    let requestedUser: string | null = null;
     const reconcile = async () => {
       const login = loginOf();
-      if ((login?.user.id ?? null) !== (s.cloud?.user.id ?? null)) await s.setCloud(login);
-      if (login) void askUpload(s);
+      const userId = login?.user.id ?? null;
+      if (userId !== requestedUser) {
+        requestedUser = userId;
+        setUpload(null);
+        await s.setCloud(login);
+      }
+      if (userId && userId === requestedUser && s.cloud?.user.id === userId) void askUpload(s);
     };
     const unsubscribe = a.subscribe(() => {
       const text = a.takeError();
@@ -200,6 +212,7 @@ export function App() {
     void s
       .boot(a.restore().then(loginOf))
       .then(() => {
+        requestedUser = s.cloud?.user.id ?? null;
         booted = true;
         const text = a.takeError();
         if (text) setError(text);
@@ -692,15 +705,15 @@ export function App() {
   }
   /** 로그인 직후 이 사용자로 처음이고 올릴 대상이 있으면 올리기 창을 연다(E13, 자동 업로드 없음). */
   async function askUpload(ps: ProjectSession) {
-    const user = ps.cloud?.user;
-    if (!user) return;
+    const cloud = ps.cloud;
+    if (!cloud || cloud.sync.stopped) return;
     try {
-      if (localStorage.getItem(UPLOAD_ASKED + user.id)) return;
+      if (localStorage.getItem(UPLOAD_ASKED + cloud.user.id)) return;
     } catch {
       return;
     }
     const ids = (await ps.uploadCandidates()).map((p) => p.id);
-    if (ids.length && ps.cloud?.user.id === user.id) setUpload((u) => u ?? { phase: 'ask', ids });
+    if (ids.length && ps.cloud === cloud && !cloud.sync.stopped) setUpload((u) => u ?? { phase: 'ask', ids });
   }
   function rememberAsked() {
     try {
@@ -715,19 +728,15 @@ export function App() {
     if (!s || !cloud || uploading) return;
     setUploading(true);
     if (dialog) setUpload({ phase: 'run', ids, at: 1 });
-    const ctl = new AbortController();
     try {
-      let k = 0;
-      const result = await cloud.sync.upload(
-        ids,
-        async (id) => {
-          k++;
-          if (dialog) setUpload({ phase: 'run', ids, at: k });
-          await s.prepareUpload(id);
-        },
-        ctl.signal
-      );
-      await s.refreshLinks();
+      const result = await s.upload(ids, (at) => {
+        if (dialog && !cloud.sync.stopped) setUpload({ phase: 'run', ids, at });
+      });
+      if (cloud.sync.stopped) return;
+      if (!result) {
+        if (dialog) setUpload(null);
+        return;
+      }
       const parts = [
         ...(result.stop ? [result.stop.message] : []),
         ...result.skipped.map((x) =>

@@ -4,7 +4,7 @@
 //   `localStorage['dyh-fake-login'] = 'fail'`이면 `?error=access_denied`로 돌아온다.
 import type { SdkClient } from './auth';
 
-type Stored = { access_token: string; refresh_token: string; n: number; user: string };
+type Stored = { access_token: string; refresh_token: string; n: number; user: { id: string } };
 
 export function createClient(_url: string, _key: string, opts: { auth: { storageKey: string } }): SdkClient {
   const key = opts.auth.storageKey;
@@ -24,7 +24,7 @@ export function createClient(_url: string, _key: string, opts: { auth: { storage
     access_token: `fake:${user}:${n}`,
     refresh_token: `refresh:${user}:${n}`,
     n,
-    user,
+    user: { id: user },
   });
   // detectSessionInUrl: 첫 getSession 전에 콜백 코드를 교환한다(1회).
   const exchange = (async () => {
@@ -44,7 +44,7 @@ export function createClient(_url: string, _key: string, opts: { auth: { storage
       async refreshSession() {
         const s = read();
         if (!s) return { data: { session: null }, error: Error('no session') };
-        const next = make(s.user, s.n + 1);
+        const next = make(s.user.id, s.n + 1);
         write(next);
         emit('TOKEN_REFRESHED', next);
         return { data: { session: next }, error: null };

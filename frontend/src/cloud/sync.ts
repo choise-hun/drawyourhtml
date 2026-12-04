@@ -184,12 +184,17 @@ export class CloudSync {
     if (link.serverDocumentId !== did) {
       // E11: 본문이 담은 프레임별 로컬 revision 대응표를 첫 전송 전에 커밋하고, 재시도 때는 다시 만들지 않는다.
       const frames = await this.store.getFrames(pid, did, keys);
-      let map = link.pendingDocument;
-      if (map?.documentId !== did) {
-        map = { documentId: did, localRevisions: Object.fromEntries(frames.map((f) => [frameKeyString(f), f.revision])) };
-        await this.store.setPendingDocument(pid, map);
-      }
       const ref = await this.assets(pid, frames, signal);
+      const prior = link.pendingDocument;
+      const superseded = new Set(prior?.supersededIds);
+      if (prior?.documentId !== did) {
+        if (prior) superseded.add(prior.documentId);
+        await this.store.setPendingDocument(pid, {
+          documentId: did,
+          localRevisions: Object.fromEntries(frames.map((f) => [frameKeyString(f), f.revision])),
+          supersededIds: [...superseded],
+        });
+      }
       const body: DocumentPutBody = {
         documentId: did,
         expectedDocumentId: link.serverDocumentId,
@@ -212,15 +217,27 @@ export class CloudSync {
           content: toServerContent(f, ref),
         })),
       };
-      let res: Awaited<ReturnType<CloudApi['putDocument']>>;
-      try {
-        res = await this.api.putDocument(pid, body, signal);
-      } catch (err) {
-        if (!isConflict(err, 'DOCUMENT_CONFLICT', 'DOCUMENT_REPLACED')) throw err;
-        await this.store.setBlocked(pid);
-        return 'conflict';
+      while (true) {
+        try {
+          signal.throwIfAborted();
+          const res = await this.api.putDocument(pid, body, signal);
+          signal.throwIfAborted();
+          await this.store.settleDocument(pid, did, res.frames);
+          break;
+        } catch (err) {
+          signal.throwIfAborted();
+          if (!isConflict(err, 'DOCUMENT_CONFLICT', 'DOCUMENT_REPLACED')) throw err;
+          const current = (err as CloudError).detail as { currentDocumentId?: string | null } | null;
+          const currentId = current?.currentDocumentId;
+          // 이전 로컬 R7이 커밋된 경우에만 그 문서를 조건으로 다시 보낸다. 서버의 CAS는 계속 적용된다.
+          if (typeof currentId === 'string' && superseded.delete(currentId)) {
+            body.expectedDocumentId = currentId;
+            continue;
+          }
+          await this.store.setBlocked(pid);
+          return 'conflict';
+        }
       }
-      await this.store.settleDocument(pid, did, res.frames as (FrameKey & { revision: number })[]);
     }
     let conflict = false;
     for (const key of keys) {
@@ -276,11 +293,8 @@ export class CloudSync {
    * 올리기(E14·E15): 만든 순서대로 하나씩. `beforeEach`(세션 줄: flush·문서 id 교체)가 끝난 뒤 R2 → 연결 커밋 → 반영 줄.
    * 상한·네트워크 오류면 멈추고, 너무 크거나 규칙 위반이면 그 프로젝트만 건너뛴다.
    */
-  async upload(
-    projectIds: string[],
-    beforeEach: (id: string) => Promise<void>,
-    signal: AbortSignal
-  ): Promise<UploadResult> {
+  async upload(projectIds: string[], beforeEach: (id: string) => Promise<void>): Promise<UploadResult> {
+    const signal = this.ctl.signal;
     const result: UploadResult = { uploaded: 0, total: projectIds.length, stop: null, skipped: [] };
     const names = new Map((await this.store.listProjects()).map((p) => [p.id, p.name]));
     for (const id of projectIds) {
@@ -324,5 +338,9 @@ export class CloudSync {
 
   dispose() {
     this.ctl.abort();
+  }
+
+  get stopped() {
+    return this.ctl.signal.aborted;
   }
 }

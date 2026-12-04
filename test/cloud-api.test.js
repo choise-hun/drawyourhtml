@@ -35,11 +35,7 @@ function stripParamProps(src) {
       /constructor\(\s*readonly status: number,\s*readonly code: string,\s*message: string,\s*readonly detail: unknown\s*\)\s*\{/,
       'status: number; code: string; detail: unknown;\n  constructor(status: number, code: string, message: string, detail: unknown) {'
     )
-    .replace("this.name = 'CloudError';", "this.name = 'CloudError'; this.status = status; this.code = code; this.detail = detail;")
-    .replace(
-      /constructor\(\s*private base: string,\s*private auth: Auth,\s*private fetchImpl: typeof fetch = \(\.\.\.a\) => fetch\(\.\.\.a\)\s*\)\s*\{\}/,
-      'private base: string; private auth: Auth; private fetchImpl: typeof fetch;\n  constructor(base: string, auth: Auth, fetchImpl: typeof fetch = (...a) => fetch(...a)) { this.base = base; this.auth = auth; this.fetchImpl = fetchImpl; }'
-    );
+    .replace("this.name = 'CloudError';", "this.name = 'CloudError'; this.status = status; this.code = code; this.detail = detail;");
 }
 
 const load = () => import(SRC + '/cloud/api.ts');

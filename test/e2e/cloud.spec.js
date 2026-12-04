@@ -9,6 +9,7 @@ const sample =
 const hook = (p, name, ...args) => p.evaluate(([n, a]) => window.__DYH_TEST__[n](...a), [name, args]);
 const badge = (p) => p.locator('.save-state');
 const isR9 = (l) => l.method === 'PUT' && /\/frames\//.test(l.path);
+const isR7 = (l) => l.method === 'PUT' && l.path.endsWith('/document');
 
 async function idle(p) {
   await p.waitForFunction(() => window.__DYH_TEST__);
@@ -43,6 +44,17 @@ async function loginAndUpload(page) {
 async function nudge(page) {
   await page.locator('.layer').last().click();
   await page.keyboard.press('Shift+ArrowRight');
+}
+
+async function importReplacement(page, name) {
+  if ((await hook(page, 'frameState')).documentId) page.once('dialog', (d) => d.accept());
+  await page.locator('input[type=file]').setInputFiles({
+    name,
+    mimeType: 'text/html',
+    buffer: Buffer.from(sample.replace('담기', name)),
+  });
+  await expect.poll(async () => (await hook(page, 'getScene'))?.source.fileName).toBe(name);
+  return (await hook(page, 'frameState')).documentId;
 }
 
 test('C4 편집 반영: 저장 1회 = R9 1회, baseRevision 1 → 서버 revision 2, 본문에 dataURL 없음', async ({ page }) => {
@@ -137,7 +149,6 @@ test('C7 문서 교체: R7 응답 유실 → 편집 → 재시도는 재생 200,
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
   const oldDoc = cloud.projects.get(pid).documentId;
-  const isR7 = (l) => l.method === 'PUT' && l.path.endsWith('/document');
   let dropped = false;
   cloud.hooks.push((req) => {
     if (isR7(req) && !dropped) {
@@ -176,6 +187,137 @@ test('C7 문서 교체: R7 응답 유실 → 편집 → 재시도는 재생 200,
   const local = await hook(page, 'getScene');
   const moved = local.nodes.find((n) => n.change.status === 'modified');
   expect(frame.content.nodes.find((n) => n.id === moved.id).bbox.x).toBeCloseTo(moved.bbox.x, 5);
+});
+
+test('PR23 R7 재생에 앞선 서버 편집을 보존한다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  cloud.hooks.push((req) => isR7(req) && 'drop-after');
+  await importReplacement(page, 'replay.html');
+  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  cloud.hooks.pop();
+
+  const frame = [...cloud.projects.get(pid).frames.values()][0];
+  frame.revision = 2;
+  frame.content.nodes[0].bbox.x += 150;
+  const otherContent = structuredClone(frame.content);
+  await nudge(page);
+  await expect(badge(page)).toHaveText('동기화 충돌');
+  expect(cloud.log.filter(isR7).at(-1).outcome).toBe('replay');
+  expect(frame.revision).toBe(2);
+  expect(frame.content).toEqual(otherContent);
+  expect(await hook(page, 'saveStatus')).toBe('saved');
+});
+
+for (const drop of ['drop-after', 'drop-before']) {
+  test(`PR23 다음 가져오기는 R7 응답 유실을 복구한다 (${drop})`, async ({ page }) => {
+    const cloud = await installFakeCloud(page);
+    const pid = await loginAndUpload(page);
+    const original = cloud.projects.get(pid).documentId;
+    cloud.hooks.push((req) => isR7(req) && drop);
+    const middle = await importReplacement(page, 'middle.html');
+    await expect(badge(page)).toHaveText('동기화하지 못했어요');
+    expect(cloud.projects.get(pid).documentId).toBe(drop === 'drop-after' ? middle : original);
+    cloud.hooks.pop();
+
+    const latest = await importReplacement(page, 'latest.html');
+    await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+    const doc = cloud.projects.get(pid);
+    expect(doc.documentId).toBe(latest);
+    const accepted = cloud.log.filter(isR7).at(-1);
+    expect(accepted.status).toBe(200);
+    expect(JSON.parse(accepted.body).expectedDocumentId).toBe(drop === 'drop-after' ? middle : original);
+  });
+}
+
+test('PR23 응답 유실 뒤 다른 클라이언트가 가져온 문서는 덮어쓰지 않는다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  cloud.hooks.push((req) => isR7(req) && 'drop-after');
+  await importReplacement(page, 'middle.html');
+  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  cloud.hooks.pop();
+
+  const project = cloud.projects.get(pid);
+  const externalDoc = '00000000-0000-4000-8000-000000000023';
+  project.documentId = externalDoc;
+  const previousRequests = cloud.log.filter(isR7).length;
+  const localDoc = await importReplacement(page, 'latest.html');
+  await expect(badge(page)).toHaveText('동기화 충돌');
+  expect(localDoc).not.toBe(externalDoc);
+  expect(project.documentId).toBe(externalDoc);
+  expect(cloud.log.filter(isR7).slice(previousRequests).map((req) => req.status)).toEqual([409]);
+});
+
+test('PR23 로그인한 탭에서 다른 계정의 OAuth 완료를 반영한다', async ({ page, context }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const other = await context.newPage();
+  await installFakeCloud(other);
+  await other.goto('/');
+  await idle(other);
+  await other.evaluate(() => localStorage.setItem('dyh-fake-user', 'u2'));
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let profileRequested = false;
+  await page.route('http://cloud.test/api/v1/me', async (route) => {
+    if (route.request().method() === 'GET') {
+      profileRequested = true;
+      await held;
+    }
+    await route.fallback();
+  });
+  try {
+    await other.goto('/?code=fake-google');
+    await expect(other.getByRole('button', { name: '계정: Lee' })).toBeVisible();
+    await expect.poll(() => profileRequested).toBe(true);
+    const settled = await hook(page, 'syncSettled');
+    await nudge(page);
+    await expect.poll(() => hook(page, 'syncSettled')).toBeGreaterThan(settled);
+    expect(cloud.log.filter(isR9)).toHaveLength(0);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('button', { name: '계정: Lee' })).toBeVisible();
+  await idle(page);
+  await expect(page.getByRole('combobox', { name: '프로젝트' }).locator(`option[value="${pid}"]`)).toHaveCount(0);
+  expect(cloud.log.filter(isR9)).toHaveLength(0);
+  expect([...cloud.projects.get(pid).frames.values()][0].revision).toBe(1);
+});
+
+test('PR23 프로젝트 줄에서 올리는 동안 이름 변경과 삭제를 잠근다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  await page.addInitScript(() => localStorage.setItem('dyh:uploadAsked:00000000-0000-4000-8000-0000000000a1', '1'));
+  await page.goto('/');
+  await idle(page);
+  page.once('dialog', (d) => d.accept('올리기 대상'));
+  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  const pid = await idle(page);
+  await importReplacement(page, 'upload.html');
+  await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
+  await page.goto('/?code=fake-google');
+  await idle(page);
+
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  cloud.beforeResponse = (req) => isR7(req) ? held : undefined;
+  await page.getByRole('button', { name: '올리기', exact: true }).click();
+  const remove = page.getByRole('button', { name: '삭제', exact: true });
+  try {
+    // 서버 문서는 이미 생겼고, 업로드 응답은 아직 클라이언트에 도착하지 않았다.
+    await expect.poll(() => cloud.projects.get(pid)?.documentId).toBeTruthy();
+    await expect(page.getByRole('button', { name: '이름', exact: true })).toBeDisabled({ timeout: 1500 });
+    await expect(remove).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  await expect(remove).toBeEnabled();
+  page.once('dialog', (d) => d.accept());
+  await remove.click();
+  await expect.poll(() => cloud.projects.has(pid)).toBe(false);
+  await idle(page);
+  await expect(page.getByRole('combobox', { name: '프로젝트' }).locator(`option[value="${pid}"]`)).toHaveCount(0);
 });
 
 test('C1 비로그인 0건: 가져오기·편집·저장 동안 외부/SDK 요청 0, 칩 표시', async ({ page }) => {

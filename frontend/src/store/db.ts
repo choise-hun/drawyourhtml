@@ -77,7 +77,12 @@ export type Link = {
   role: 'owner' | 'editor' | 'viewer';
   serverDocumentId: string | null;
   /** 문서 교체(R7) 본문이 담은 프레임별 로컬 revision — 첫 전송 전에 커밋하고 재시도 때 유지(E11) */
-  pendingDocument: null | { documentId: string; localRevisions: Record<string, number> };
+  pendingDocument: null | {
+    documentId: string;
+    localRevisions: Record<string, number>;
+    /** 응답 확정 전 새 가져오기로 교체된, 이 기기의 R7 대상 ID */
+    supersededIds?: string[];
+  };
   uploadedAt: number;
   hiddenAt: number | null;
   blocked: null | 'conflict';
@@ -563,7 +568,7 @@ export class Store {
   }
   /**
    * 문서 교체(R7) 확정(E11): 연결의 서버 문서를 바꾸고 대응표를 비우며, 옛 문서 동기화 행을 지우고
-   * 새 프레임마다 `serverRevision`·`syncedLocalRevision = 대응표 값`을 쓴다. 대응표가 이 문서 것이 아니면 false.
+   * 새 프레임마다 R7 생성 기준과 로컬 대응표 값을 기록한다. 대응표가 이 문서 것이 아니면 false.
    */
   async settleDocument(
     projectId: string,
@@ -591,10 +596,11 @@ export class Store {
               documentId,
               variantId: r.variantId,
               stateId: r.stateId,
-              serverRevision: r.revision,
+              // R7 재생은 현재 revision을 돌려준다. 로컬 본문에 대응하는 건 생성 시점(1)이다.
+              serverRevision: 1,
               syncedLocalRevision: map.localRevisions[frameKeyString(r)] ?? 0,
               pending: null,
-              blocked: null,
+              blocked: r.revision > 1 ? 'conflict' : null,
             } satisfies SyncRecord);
           return;
         }

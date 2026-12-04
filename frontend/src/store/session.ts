@@ -351,10 +351,11 @@ export class ProjectSession {
    * 지금 프로젝트가 안 보이게 됐으면 최근 프로젝트를 연다. 진행 중 반영은 끊고 pending은 남긴다.
    */
   setCloud(login: CloudLogin | null) {
+    if (this.cloud && this.cloud.user.id !== login?.user.id) this.cloud.sync.dispose();
     return this.run(async (gen) => {
       const store = this.need(),
         prev = this.cloud;
-      if ((prev?.user.id ?? null) === (login?.user.id ?? null)) return;
+      if ((prev?.user.id ?? null) === (login?.user.id ?? null) && !prev?.sync.stopped) return;
       // 저장 실패가 로그아웃을 막지는 않는다(로컬 데이터는 그대로 남는다).
       await this.flush();
       if (prev) await store.hideLinks(prev.user.id, this.now());
@@ -382,28 +383,30 @@ export class ProjectSession {
     return out;
   }
   /**
-   * 올리기 전 준비(E14, 프로젝트 작업 줄): 지금 프로젝트면 flush, 문서 id가 UUID가 아니면(v1 이관 `legacy`) 새 UUID로
-   * 바꾸고 지금 프로젝트면 다시 연다(열린 프레임 메모의 문서 id가 옛 값이라).
+   * 올리기 전 준비부터 서버 반영과 연결 목록 갱신까지 프로젝트 작업 줄에서 처리한다(E14).
    */
-  async prepareUpload(id: string) {
-    const ok = await this.run(async (gen) => {
+  upload(ids: string[], progress: (count: number) => void) {
+    const cloud = this.cloud;
+    return this.run(async (gen) => {
+      if (!cloud || cloud !== this.cloud || cloud.sync.stopped) return;
       const store = this.need();
-      if (this.active?.id === id && !(await this.flush())) return false;
-      const meta = await store.getWorkspace(id);
-      if (meta && !UUID_RE.test(meta.documentId)) {
-        await store.rekeyDocument(id, crypto.randomUUID());
-        if (gen !== this.gen) return false;
-        if (this.active?.id === id) await this.open(this.active, gen);
+      let count = 0;
+      try {
+        return await cloud.sync.upload(ids, async (id) => {
+          progress(++count);
+          if (this.active?.id === id && !(await this.flush()))
+            throw new StorageError('올리기 준비가 다른 작업에 밀렸어요. 다시 시도해 주세요.');
+          const meta = await store.getWorkspace(id);
+          if (meta && !UUID_RE.test(meta.documentId)) {
+            await store.rekeyDocument(id, crypto.randomUUID());
+            if (gen === this.gen && this.active?.id === id) await this.open(this.active, gen);
+          }
+        });
+      } finally {
+        const links = await store.listAllLinks();
+        this.links = new Map(links.map((l) => [l.projectId, l]));
       }
-      return gen === this.gen;
     });
-    if (!ok) throw new StorageError('올리기 준비가 다른 작업에 밀렸어요. 다시 시도해 주세요.');
-  }
-  /** 올린 뒤 연결 목록을 다시 읽는다(표시 갱신). */
-  async refreshLinks() {
-    const links = await this.need().listAllLinks();
-    this.links = new Map(links.map((l) => [l.projectId, l]));
-    this.notify();
   }
 
   /**

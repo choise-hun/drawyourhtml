@@ -84,14 +84,23 @@ export async function fetchMe(base: string, token: string, fetchImpl: typeof fet
 }
 
 export class CloudApi {
+  private base: string;
+  private auth: Pick<Auth, 'token' | 'refresh' | 'expire'>;
+  private fetchImpl: typeof fetch;
+
   constructor(
-    private base: string,
-    private auth: Auth,
-    private fetchImpl: typeof fetch = (...a) => fetch(...a)
-  ) {}
+    base: string,
+    auth: Pick<Auth, 'token' | 'refresh' | 'expire'>,
+    fetchImpl: typeof fetch = (...a) => fetch(...a)
+  ) {
+    this.base = base;
+    this.auth = auth;
+    this.fetchImpl = fetchImpl;
+  }
 
   private async call(req: Send): Promise<Response> {
     let token = await this.auth.token();
+    req.signal?.throwIfAborted();
     if (!token) {
       this.auth.expire();
       throw new CloudError(401, 'UNAUTHORIZED', '로그인이 필요해요.', null);
@@ -99,6 +108,7 @@ export class CloudApi {
     let res = await send(this.fetchImpl, this.base, token, req);
     if (res.status === 401) {
       token = await this.auth.refresh();
+      req.signal?.throwIfAborted();
       if (token) res = await send(this.fetchImpl, this.base, token, req);
       if (!token || res.status === 401) {
         this.auth.expire();
@@ -126,7 +136,7 @@ export class CloudApi {
   }
   async putDocument(pid: string, body: DocumentPutBody, signal?: AbortSignal) {
     const res = await this.call({ method: 'PUT', path: `/projects/${pid}/document`, json: body, signal });
-    const dto = (await res.json()) as { frames: { variantId: string; stateId: string; revision: number }[] };
+    const dto = (await res.json()) as { frames: (FrameKey & { revision: number })[] };
     return { frames: dto.frames.map(({ variantId, stateId, revision }) => ({ variantId, stateId, revision })) };
   }
   /** R9. `body`는 IndexedDB에 먼저 커밋한 원문 그대로 보낸다(E9) */

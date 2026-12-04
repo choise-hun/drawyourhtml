@@ -22,6 +22,7 @@ async function installFakeCloud(page) {
     assets: new Map(),
     log: [],
     hooks: [],
+    beforeResponse: null,
     unauthorized: false,
     projectLimit: 10,
   };
@@ -180,6 +181,7 @@ async function installFakeCloud(page) {
       entry.outcome = 'dropped-after'; // 서버는 커밋했지만 응답이 사라짐
       return route.abort('connectionreset');
     }
+    await state.beforeResponse?.(entry);
     return route.fulfill({
       status: res.status,
       headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' },
