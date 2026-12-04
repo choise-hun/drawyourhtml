@@ -1,8 +1,8 @@
 # F5-2 결과 — 서버 작업공간 API (R1~R16)
 
-- **대상:** 브랜치 `step/F5-2` (base `main` `7ebf7e6`), 시니어 구현 커밋 `d5aa606`·`d9a0c03`, 주니어 테스트 수정 커밋 `b454364`, 문서 커밋 `422b537`, PR [#21](https://github.com/choise-hun/drawyourhtml/pull/21)
+- **대상:** 브랜치 `step/F5-2` (base `main` `7ebf7e6`), 시니어 구현 커밋 `d5aa606`·`d9a0c03`, 주니어 테스트 수정 커밋 `b454364`, 문서 커밋 `422b537`·`07859f4`, 시니어 3-P + 주니어 4단계 마무리(PR [#21](https://github.com/choise-hun/drawyourhtml/pull/21))
 - **환경:** Windows, JDK `21`, Docker (`postgres:16-alpine` 임시 컨테이너), Node.js
-- **수행:** Claude Opus 5.5(시니어 직접 구현·실측·표적/변이 검증, 2026-12-04), Gemini(주니어 4단계 전체 회귀·T20 수정·결과 문서·PR·CI 마무리, 2026-12-04)
+- **수행:** Claude Opus 5.5(시니어 직접 구현·실측·표적/변이 검증, 2026-12-04), Codex(시니어 3-P PR #21 Codex P2 3건 수정·표적 회귀, 2026-12-04), Gemini(주니어 4단계 전체 회귀·T20 수정·3-P 후속 검증·결과 문서·PR·CI 마무리, 2026-12-04)
 
 ## 1. 바꾼 파일
 
@@ -26,6 +26,10 @@
   - `backend/src/test/kotlin/dyh/workspace/WorkspaceApiTest.kt`
 - 주니어 4단계 수정(`b454364`, 사용자 승인 후 T20 기존 마이그레이션 테스트 기대값 갱신):
   - `backend/src/test/kotlin/dyh/api/ErrorFormatTest.kt` (`V3__workspace.sql` 반영: `migrationsExecuted` 2→3, `dyh` 스키마 테이블 3개→9개)
+- 시니어 3-P 수정(Codex P2 3건 대응, 2026-12-04):
+  - `backend/src/main/kotlin/dyh/workspace/WorkspaceService.kt` (`getDocument` 프로젝트 행 `FOR SHARE` 잠금, `createProject` 사용자 잠금 후 `projectReplay` 재조회)
+  - `backend/src/main/kotlin/dyh/workspace/PartService.kt` (`put` 프로젝트 행 `FOR NO KEY UPDATE` 잠금으로 재생·상한·삽입 직렬화)
+  - `backend/src/test/kotlin/dyh/workspace/WorkspaceConcurrencyTest.kt` (신규 — `documentReadDuringReplacement`, `distinctPartCreatesAtLimit`, `sameProjectCreatesAtLimit`)
 - 운영 문서 갱신:
   - `개발산출물/명세/F5-2_구현명세.md`(시니어 `d9a0c03` 실측·free 상한 확정 반영), `개발산출물/결과/F5-2_작업공간API.md`, `개발산출물/진행_F5.md`, `개발산출물/인수인계_메모.md`
 
@@ -43,57 +47,20 @@
 
 ## 3. 확인 명령과 출력
 
-### 3.1 백엔드 전체 회귀 (`step/F5-2` head `b454364`)
+### 3.1 백엔드 전체 회귀 (`step/F5-2` 시니어 3-P 반영 후)
 
 ```text
-$ cd backend && ./gradlew test --no-daemon
-PASSED_COUNT=41
-ErrorFormatTest > T15 검증기나 DB 설정이 없으면 401이 아니라 503 SERVER_MISCONFIGURED() PASSED
-ErrorFormatTest > T20 빈 DB에 마이그레이션하면 표는 dyh 스키마에만 생긴다() PASSED
-ErrorFormatTest > T14b CORS가 직접 만든 403도 규격 모양과 no-store() PASSED
-ErrorFormatTest > T14 깨진 본문은 400 INVALID_INPUT, 처리 안 된 예외는 500 INTERNAL_ERROR이고 둘 다 규격 모양() PASSED
-ErrorFormatTest > T19 운영 환경에서 필수 설정이 없으면 기동에 실패한다() PASSED
-ArchitectureGuardrailTest > doloop 잔재(패키지명·원격 DB 변수·모바일 출처)를 남기지 않는다 (F5-1 C15)() PASSED
-ArchitectureGuardrailTest > 코루틴 내에서 HttpClient의 블로킹 send 호출을 금지한다 (PR 27)() PASSED
-ArchitectureGuardrailTest > Exposed newSuspendedTransaction에 디스패처를 직접 인자로 전달하지 않는다 (PR 12)() PASSED
-AuthApiTest > T9 PAT로 me를 부르면 소유자로 인증되고 사용 기록이 남는다() PASSED
-AuthApiTest > T4 JWT 실패 전수는 모두 401이고 토큰을 노출하지 않으며 users를 만들지 않는다() PASSED
-AuthApiTest > T5 익명 로그인 토큰은 401() PASSED
-AuthApiTest > T10 PAT 실패 4종은 같은 401 메시지이고 쓰기가 없다() PASSED
-AuthApiTest > T12 A와 B는 각자 자기 id만 받고 사용자 삭제 후 그 PAT는 401() PASSED
-AuthApiTest > T17 JWKS 기본 캐시는 10분이고 실패 뒤 10초 안에는 다시 조회하지 않는다() PASSED
-AuthApiTest > T13b 같은 PAT의 동시 요청은 사용 기록을 한 번만 쓴다() PASSED
-AuthApiTest > T1 health는 인증과 DB 없이 200() PASSED
-AuthApiTest > T11 acceptPat=false 라우트는 PAT를 거절하고 JWT만 받는다() PASSED
-AuthApiTest > T6 T7 첫 JWT는 users를 만들고 이메일 변경만 반영하며 이름은 덮지 않는다() PASSED
-AuthApiTest > T4b 헤더와 페이로드 클레임이 비원시 JSON 타입이어도 500이 아니라 401() PASSED
-AuthApiTest > T3 미존재 루트 경로도 규격 404() PASSED
-AuthApiTest > T8 같은 사용자의 동시 첫 요청 10개는 모두 200이고 users는 1행() PASSED
-AuthApiTest > T16 CORS는 허용 출처에만 헤더를 주고 자격 증명은 허용하지 않는다() PASSED
-AuthApiTest > T13 PAT 사용 기록은 60초 이상 지났을 때만 갱신한다() PASSED
-AuthApiTest > T2 미존재 v1 경로는 토큰 유무와 무관하게 404() PASSED
-AssetApiTest > WT18 소유자 plan 상한 — 늘리는 쓰기만 막고 editor가 써도 소유자 기준() PASSED
-AssetApiTest > WT10 자산 — 해시 불일치·재업로드·형식 판별·크기 상한·누락 조회·응답 헤더() PASSED
-FrameSyncApiTest > WT9 이력은 덮어쓰이기 직전 상태만 간격·작성자 조건으로 남기고 최근 20개만 유지() PASSED
-FrameSyncApiTest > WT11 본문 구조 위반은 정확한 path로 400, 없는 자산은 ASSET_MISSING, DB 불변() PASSED
-FrameSyncApiTest > WT6 저장·충돌·재생 — 같은 base 두 번째는 409, 같은 saveId 재전송은 같은 결과() PASSED
-FrameSyncApiTest > WT7 같은 base로 동시 10개 저장은 정확히 1개만 성공() PASSED
-FrameSyncApiTest > WT12 본문 상한 — 길이 헤더는 읽기 전에, 청크는 상한에서 멈추고 413() PASSED
-FrameSyncApiTest > WT8 교체와 옛 문서 저장 경합 — 200 또는 DOCUMENT_REPLACED만, 고아 이력·교착 없음() PASSED
-PartApiTest > WT17 파츠 — 재생·자산 누락·dataURL·상한·viewer·남의 프로젝트·멱등 삭제() PASSED
-WorkspaceApiTest > WT13 작업공간 경로는 PAT를 받지 않는다() PASSED
-WorkspaceApiTest > WT1 남의 프로젝트와 없는 프로젝트는 R3~R12 모두 같은 404, A 데이터 불변() PASSED
-WorkspaceApiTest > WT2 viewer는 읽기만 되고 쓰기는 403 READ_ONLY, DB 불변() PASSED
-WorkspaceApiTest > WT14 프로젝트 삭제는 그 프로젝트의 행만 연쇄로 지운다() PASSED
-WorkspaceApiTest > WT5 문서 교체 — 생성·재생·충돌·정상 교체() PASSED
-WorkspaceApiTest > WT4 생성 멱등·id 충돌·이름 규칙·프로젝트 개수 상한() PASSED
-WorkspaceApiTest > WT3 editor는 쓰기 200, 삭제는 403 OWNER_ONLY() PASSED
-WorkspaceApiTest > WT15 문서 메타 규칙 위반은 400과 detail path() PASSED
-BUILD SUCCESSFUL in 22s
+$ cd backend && .\gradlew.bat test --no-daemon
+PASSED_COUNT=44
+(기존 41건: ErrorFormatTest 5건, ArchitectureGuardrailTest 3건, AuthApiTest 16건, AssetApiTest 2건, FrameSyncApiTest 6건, PartApiTest 1건, WorkspaceApiTest 8건 전부 PASSED)
+WorkspaceConcurrencyTest > sameProjectCreatesAtLimit() PASSED
+WorkspaceConcurrencyTest > distinctPartCreatesAtLimit() PASSED
+WorkspaceConcurrencyTest > documentReadDuringReplacement() PASSED
+BUILD SUCCESSFUL in 21s
 ```
 
-- 총 41개 테스트 전부 통과(기존 24개 + 신규 WT1~WT18 17개), 경고 0.
-- 최초 전체 실행에서 `ErrorFormatTest.T20`이 `V3__workspace.sql` 추가에 따른 마이그레이션 수(2→3) 및 `dyh` 스키마 테이블 수(3→9) 불일치로 1건 실패했고, 사용자 승인 후 기대값을 갱신(`b454364`)하여 41/41 통과를 확인했다.
+- 총 44개 테스트 전부 통과(기존 24개 + WT1~WT18 17개 + `WorkspaceConcurrencyTest` 3개), 실패·skip 0.
+- 참고: 최초 전체 실행(`b454364`)에서 `ErrorFormatTest.T20`이 `V3__workspace.sql` 추가에 따른 마이그레이션 수(2→3) 및 `dyh` 스키마 테이블 수(3→9) 불일치로 1건 실패했고, 사용자 승인 후 기대값을 갱신(`b454364`)했다.
 
 ### 3.2 루트 단위·규칙 테스트
 
@@ -144,10 +111,10 @@ $ npm test
   - `Test (Node 22)` pass (10s)
   - `E2E (Playwright) (1)~(16)` 전부 pass
   - `CI ok` pass (2s)
-- **Codex 자동 리뷰(커밋 `422b537`, 2026-12-04):** P2 3건 — 실제 코드 대조 결과 모두 타당한 PostgreSQL 격리 수준·잠금 순서·동시성 경합 결함으로 확인됨. 동시성·트랜잭션 설계 판단과 경합 회귀 테스트가 필요하므로 **시니어 3-P**로 인계한다.
+- **Codex 자동 리뷰(커밋 `422b537`, 2026-12-04):** P2 3건 모두 **시니어 3-P에서 반영 완료**(Red→Green 검증 및 주니어 4단계 전체 회귀 44/44 통과).
 
 | # | 위치 | 지적 요지 | 판단 | 처리 근거 |
 | --- | --- | --- | --- | --- |
-| 1 | `WorkspaceService.kt:279` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329905)) | `GET /document`에서 `READ COMMITTED` 아래 `projectRow`와 `FramesTable` 조회 사이에 문서 교체가 커밋되면 옛 문서 메타 + 빈 프레임 목록 반환 가능 | 타당 | 시니어 3-P 인계(일관 스냅샷·잠금 순서·교착 방지 검토 및 동시성 회귀 테스트 필요) |
-| 2 | `PartService.kt:88` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329918)) | 파츠 199개 상태에서 다른 ID 동시 PUT 시 `count()` 경합으로 200개 상한(`PART_LIMIT`) 초과 가능 | 타당 | 시니어 3-P 인계(프로젝트 범위 잠금 직렬화·교착 방지 및 동시성 회귀 테스트 필요) |
-| 3 | `WorkspaceService.kt:200` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329924)) | 프로젝트 9개 상태에서 같은 새 ID 중복 생성 경합 시 user 잠금 획득 후 `existing` 재조회 없이 `PROJECT_LIMIT` 409 발생 가능 | 타당 | 시니어 3-P 인계(잠금 획득 후 재생 재확인 및 동시성 회귀 테스트 필요) |
+| 1 | `WorkspaceService.kt:279` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329905)) | `GET /document`에서 `READ COMMITTED` 아래 `projectRow`와 `FramesTable` 조회 사이에 문서 교체가 커밋되면 옛 문서 메타 + 빈 프레임 목록 반환 가능 | 반영 완료 | `WorkspaceService.kt` `getDocument`에서 프로젝트 행 `FOR SHARE` 잠금 획득 후 프레임 조회. `WorkspaceConcurrencyTest.documentReadDuringReplacement` Red→Green 통과 |
+| 2 | `PartService.kt:88` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329918)) | 파츠 199개 상태에서 다른 ID 동시 PUT 시 `count()` 경합으로 200개 상한(`PART_LIMIT`) 초과 가능 | 반영 완료 | `PartService.kt` `put`에서 쓰기 권한 확인 뒤 `lockProject(projectId)`(`FOR NO KEY UPDATE`)로 재생·상한·삽입 직렬화. `WorkspaceConcurrencyTest.distinctPartCreatesAtLimit` Red→Green 통과 |
+| 3 | `WorkspaceService.kt:200` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329924)) | 프로젝트 9개 상태에서 같은 새 ID 중복 생성 경합 시 user 잠금 획득 후 `existing` 재조회 없이 `PROJECT_LIMIT` 409 발생 가능 | 반영 완료 | `WorkspaceService.kt` `createProject`에서 사용자 행 `FOR NO KEY UPDATE` 잠금 획득 후 상한 검사 전에 `projectReplay` 재조회. `WorkspaceConcurrencyTest.sameProjectCreatesAtLimit` Red→Green 통과 |
