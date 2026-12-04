@@ -1437,6 +1437,107 @@ test('D6 서버에서 사라진 프로젝트: clean 삭제 vs dirty 사본 보�
   await expect(page.getByText('클라우드에서 프로젝트를 열 수 없어요')).toBeVisible();
 });
 
+// DEF-027(F5 관문): R12·R14 404는 R3로 확인한다. R3 200이면 프로젝트·프레임·받아 둔 파츠를 보존하고 R13으로 그 대상만 고친다.
+// 전체 정리는 R3의 계약 404일 때만 한다(F5-4 §7 "프레임·자산·파츠를 찾을 수 없음").
+test('DEF-027: R12·R14 404 → R3 확인, R3 200이면 보존·R13 갱신(그 파츠만 제거), R3 404면 정리', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  // 기기 A: 썸네일이 서로 다른 파츠 2개(첫 레이어·마지막 레이어)
+  await page.locator('.layer').first().click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
+  await registerReviewPart(page, '썸네일 없는 파츠');
+  await page.getByRole('tab', { name: '레이어' }).click();
+  await page.locator('.layer').last().click();
+  await page.locator('.layers').getByRole('tab', { name: /^파츠/ }).click();
+  await registerReviewPart(page, '서버에서 지운 파츠');
+  await expect.poll(() => cloud.projects.get(pid).parts?.size ?? 0).toBe(2);
+  await expect.poll(() => hook(page, 'cloudStatus')).toBe('synced');
+  const parts = cloud.projects.get(pid).parts;
+  const byName = (n) => [...parts.values()].find((x) => x.name === n);
+  const keep = byName('썸네일 없는 파츠'),
+    gone = byName('서버에서 지운 파츠');
+  const thumbHex = keep.thumbnailAsset.slice('sha256:'.length);
+  expect(thumbHex).not.toBe(gone.thumbnailAsset.slice('sha256:'.length));
+  cloud.assets.get(pid).delete(thumbHex); // 서버에서 그 썸네일 자산만 사라짐
+
+  const devB = await device(browser, cloud, 'u1');
+  const b = devB.page;
+  const since = (start, f) => cloud.log.slice(start).filter(f);
+  const r3ok = (start) => since(start, (l) => isGet(l, new RegExp(`^/projects/${pid}$`)) && l.status === 200).length;
+  const r13 = (start) => since(start, (l) => isGet(l, new RegExp(`^/projects/${pid}/parts$`))).length;
+  try {
+    await openHome(b);
+    await remoteCard(b, pid).locator('.home-open').click();
+    await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
+    await idle(b);
+    const frames = (await readIdb(b)).frames.filter((f) => f.projectId === pid);
+
+    // ① R12 404(썸네일) → R3 200 → 프로젝트·파츠 행 보존, R13으로 다시 읽음, 같은 썸네일 무한 재요청 없음
+    let start = cloud.log.length;
+    await b.getByRole('tab', { name: /^파츠/ }).click();
+    const panel = b.locator('.layers');
+    await expect(panel.getByText('썸네일 없는 파츠', { exact: true })).toBeVisible();
+    const thumbReads = () => since(start, (l) => isGet(l, new RegExp(`/assets/${thumbHex}$`))).length;
+    await expect.poll(thumbReads).toBe(1);
+    await expect.poll(() => r3ok(start)).toBeGreaterThan(0);
+    await expect.poll(() => r13(start)).toBeGreaterThanOrEqual(2); // 탭 진입 1 + 404 뒤 갱신 1
+    // 404 뒤 R13 반영이 끝나 행이 다시 그려진 뒤에도 같은 썸네일을 다시 묻지 않는다
+    await expect(panel.getByRole('status')).toHaveCount(0);
+    await idle(b);
+    expect(thumbReads()).toBe(1);
+    await expect(panel.getByText('썸네일 없는 파츠', { exact: true })).toBeVisible();
+    expect(await hook(b, 'activeProject')).toBe(pid);
+
+    // ② 다른 기기가 지운 파츠를 놓음 → R14 404 → R3 200 → 프로젝트·프레임 보존, R13으로 그 파츠만 목록에서 빠짐
+    parts.delete(gone.id);
+    start = cloud.log.length;
+    const nodes = (await hook(b, 'getScene')).nodes.length;
+    await panel.locator('.part', { hasText: '서버에서 지운 파츠' }).dragTo(b.locator('.upper-canvas'));
+    await expect.poll(() => since(start, (l) => isGet(l, /\/parts\/[^/]+$/) && l.status === 404).length).toBe(1);
+    await expect.poll(() => r3ok(start)).toBeGreaterThan(0);
+    await expect(panel.getByText('서버에서 지운 파츠', { exact: true })).toHaveCount(0);
+    await expect(panel.getByText('썸네일 없는 파츠', { exact: true })).toBeVisible();
+    await expect(b.getByText(/파츠를 놓지 못했어요/)).toBeVisible();
+    expect((await hook(b, 'getScene')).nodes.length).toBe(nodes);
+    expect(await hook(b, 'activeProject')).toBe(pid);
+    const kept = await readIdb(b);
+    expect(kept.frames.filter((f) => f.projectId === pid)).toEqual(frames);
+    expect(kept.links.find((l) => l.projectId === pid)?.remoteParts.map((r) => r.id)).toEqual([keep.id]);
+
+    // ③ 서버에서 프로젝트가 사라짐 → R14 404 → R3 404(계약) → 그때만 정리(깨끗한 사본은 기기에서도 삭제)
+    cloud.projects.delete(pid);
+    start = cloud.log.length;
+    await panel.locator('.part', { hasText: '썸네일 없는 파츠' }).dragTo(b.locator('.upper-canvas'));
+    await expect.poll(() => since(start, (l) => isGet(l, new RegExp(`^/projects/${pid}$`)) && l.status === 404).length).toBeGreaterThan(0);
+    await expect.poll(async () => (await optionIds(b)).includes(pid)).toBe(false);
+  } finally {
+    await devB.ctx.close();
+  }
+});
+
+test('DEF-027: 갱신 중 프레임 자산 R12만 404면 R3로 확인하고 R6부터 다시 계획하며 프레임을 보존한다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const before = (await readIdb(page)).frames.filter((f) => f.projectId === pid);
+  const hexes = [...(cloud.assets.get(pid)?.keys() ?? [])];
+  expect(hexes.length).toBeGreaterThan(0); // 배경 촬영 이미지
+  cloud.assets.get(pid).clear();
+  cloud.bump(pid);
+  const start = cloud.log.length;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const after = () => cloud.log.slice(start);
+  await expect.poll(() => after().some((r) => isGet(r, /\/assets\/[0-9a-f]{64}$/) && r.status === 404)).toBe(true);
+  await expect.poll(() => after().some((r) => r.method === 'GET' && r.path === `/projects/${pid}` && r.status === 200)).toBe(true);
+  await expect.poll(() => after().filter((r) => isGet(r, /\/document$/)).length).toBeGreaterThanOrEqual(2); // 재계획
+  await idle(page);
+  expect(await hook(page, 'activeProject')).toBe(pid);
+  expect((await readIdb(page)).frames.filter((f) => f.projectId === pid)).toEqual(before);
+});
+
 test('D7 파츠 동기화: R15 201→200 재생, 등록·삭제 연타 시 PUT→DELETE 순서 및 R16 204 재생, 타 프로젝트 불변', async ({
   page,
 }) => {

@@ -422,8 +422,11 @@ export class ProjectSession {
           this.notify();
         }
       })
-      .catch(() => {
-        if (!signal.aborted) this.thumbs.delete(id);
+      .catch((err) => {
+        if (signal.aborted) return;
+        // 계약된 404(DEF-027)는 같은 썸네일을 다시 묻지 않고(빈 자리 유지) R13으로 목록만 고친다. R3는 반영 줄이 건다.
+        if (notFound(err)) void this.refreshParts();
+        else this.thumbs.delete(id);
       });
   }
   /**
@@ -435,7 +438,11 @@ export class ProjectSession {
     const cloud = this.cloud,
       pid = this.active?.id;
     if (!cloud || !pid || !this.partRows.some((r) => r.id === id)) return null;
-    const part = await cloud.sync.loadPart(pid, id, signal);
+    const part = await cloud.sync.loadPart(pid, id, signal).catch((err) => {
+      // R14·R12 404(DEF-027): R13으로 목록을 고쳐 서버에서 사라진 파츠만 뺀다(R3는 반영 줄이 건다).
+      if (notFound(err) && !signal.aborted && this.active?.id === pid && cloud === this.cloud) void this.refreshParts();
+      throw err;
+    });
     if (this.active?.id === pid && cloud === this.cloud) void this.reloadParts(pid);
     return part;
   }

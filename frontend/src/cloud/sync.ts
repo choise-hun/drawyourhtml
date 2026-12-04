@@ -374,7 +374,11 @@ export class CloudSync {
         job = this.api.getAsset(pid, hex, own).then((blob) => readAsset(blob, hex));
         this.assetCache.set(key, job);
         const drop = () => this.assetCache.get(key) === job && this.assetCache.delete(key);
-        job.catch(drop);
+        // R12 404는 R3로 확인한다(F5-4 §7, DEF-027). R3 200이면 호출한 쪽이 R6·R13으로 그 대상만 고친다.
+        job.catch((err) => {
+          drop();
+          if (notFound(err) && !this.ctl.signal.aborted) void this.checkGone(pid);
+        });
       }
       return job;
     };
@@ -769,7 +773,10 @@ export class CloudSync {
     const link = await this.store.getLink(pid);
     const summary = link?.userId === this.user.id ? link.remoteParts?.find((p) => p.id === id) : undefined;
     if (!summary) throw new CloudError(404, 'NOT_FOUND', '파츠를 찾을 수 없어요.', null);
-    const dto = await this.api.getPart(pid, id, signal);
+    const dto = await this.api.getPart(pid, id, signal).catch((err) => {
+      if (notFound(err) && !signal.aborted) void this.checkGone(pid); // R14 404 → R3(DEF-027), 목록은 세션이 R13으로 고친다
+      throw err;
+    });
     if (dto?.id !== id) throw new CloudError(0, 'INVALID_RESPONSE', '다른 파츠가 왔어요.', null);
     const read = this.reader(pid);
     const [nodes, thumb] = await Promise.all([
@@ -854,6 +861,7 @@ export class CloudSync {
 
   /** R6 + 모든 R8 + R12 → 검증·디코딩 끝난 원격 문서. 다시 R6로 같은지 확인하고 한 번 재계획한다(§5-3). */
   private async readDocument(pid: string, signal: AbortSignal): Promise<RemoteDoc> {
+    let missing: unknown = null;
     for (let round = 0; round < 2; round++) {
       const dto = await this.api.getDocument(pid, signal);
       checkDocument(dto);
@@ -861,13 +869,22 @@ export class CloudSync {
       if (dto.documentId) {
         const read = this.reader(pid);
         const did = dto.documentId;
-        const got = await Promise.all(
-          dto.frames.map(async (s) => {
-            const f = await this.api.getFrame(pid, did, s, signal);
-            if (f?.documentId !== did || !sameKey(f, s) || f.revision !== s.revision) return null;
-            return { s, content: await fromServerContent(f.content, read, signal) };
-          })
-        );
+        let got: ({ s: FrameSummary; content: Awaited<ReturnType<typeof fromServerContent>> } | null)[];
+        try {
+          got = await Promise.all(
+            dto.frames.map(async (s) => {
+              const f = await this.api.getFrame(pid, did, s, signal);
+              if (f?.documentId !== did || !sameKey(f, s) || f.revision !== s.revision) return null;
+              return { s, content: await fromServerContent(f.content, read, signal) };
+            })
+          );
+        } catch (err) {
+          // R8·R12 404(DEF-027): R3로 확인하고(자산은 리더가 건다) R6부터 다시 계획한다. 계속 없으면 그 404로 실패.
+          if (!notFound(err) || signal.aborted) throw err;
+          void this.checkGone(pid);
+          missing = err;
+          continue;
+        }
         if (got.some((g) => !g)) continue; // R8이 R6 요약과 다르면 재계획
         for (const g of got) frames.push(recordOf(pid, did, g!.s, g!.content));
       }
@@ -875,6 +892,7 @@ export class CloudSync {
       checkDocument(again);
       if (sameDocument(dto, again)) return { dto, frames };
     }
+    if (missing) throw missing;
     throw new CloudError(0, 'CHANGED', '서버 내용이 계속 바뀌고 있어요. 잠시 뒤 다시 시도해 주세요.', null);
   }
 
@@ -976,7 +994,12 @@ export class CloudSync {
           throw err;
         });
         if (f?.documentId !== did || !sameKey(f, sum) || f.revision !== sum.revision) return 'changed';
-        const content = await fromServerContent(f.content, read, own);
+        // R12 404(DEF-027): 리더가 R3를 걸었다. 전체 정리 없이 R6부터 다시 계획한다.
+        const content = await fromServerContent(f.content, read, own).catch((err) => {
+          if (notFound(err) && !own.aborted) return null;
+          throw err;
+        });
+        if (!content) return 'changed';
         updates.push({ sum, localRevision: local.revision, remote: { ...f, content } });
       }
       if (updates.length || conflicts.length) {
