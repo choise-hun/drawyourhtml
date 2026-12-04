@@ -7,7 +7,7 @@ import { AccountControl, CloudDialog } from './CloudControls';
 import { cloudConfig } from './cloud/config';
 import { createAuth, LOGIN_FAILED, PROVIDER_KEY, type Auth, type Provider } from './cloud/auth';
 import { CloudApi, fetchMe } from './cloud/api';
-import { describe, type SyncStatus } from './cloud/sync';
+import { describe, recoverGate, syncClock, type ConflictTarget, type PartRow, type SyncStatus } from './cloud/sync';
 import { StorageError, saveGate, type FrameKey, type Part } from './store/db';
 import { EMPTY_PART, makePart, partName, place } from './store/parts';
 import { restoreLeaves } from './store/serialize';
@@ -38,9 +38,12 @@ const SYNC_LABEL: Record<Exclude<SyncStatus, 'local'>, string> = {
   synced: '저장됨 · 동기화됨',
   syncing: '동기화 중…',
   error: '동기화하지 못했어요',
-  conflict: '동기화 충돌',
+  offline: '오프라인 · 이 기기에 저장됨',
+  conflict: '충돌 · 확인하기',
   expired: '클라우드 연결 끊김',
 };
+/** 충돌 창(F5-4 §9) */
+type Conflict = { target: ConflictTarget; busy: boolean; error: string };
 const UPLOAD_ASKED = 'dyh:uploadAsked:';
 const LOGOUT_WARN = '클라우드에 아직 올라가지 않은 변경이 있어요. 7일 안에 다시 로그인하면 이어서 올려요.';
 type Upload =
@@ -84,6 +87,22 @@ function cloudDirty(ps: ProjectSession) {
   );
 }
 
+/** 충돌 창 설명: 프레임/문서 이름 + 서버 편집자(AI는 `AI`, 없으면 생략) + 미반영 안내 */
+function conflictBody(c: ConflictTarget, doc: { variants: { id: string; label: string; stateIds: string[]; stateLabels: string[] }[] } | null) {
+  let what = '이 문서';
+  if (c.key && c.key.variantId !== 'single') {
+    const v = doc?.variants.find((x) => x.id === c.key!.variantId);
+    const state = v?.stateLabels[v.stateIds.indexOf(c.key.stateId)] || c.key.stateId;
+    what = `'${v?.label ?? c.key.variantId} · ${state}' 화면`;
+  } else if (c.key) what = '이 화면';
+  const d = c.info?.detail;
+  const who = d?.source === 'ai' ? 'AI' : d?.updatedBy?.displayName;
+  return (
+    `${what}이 다른 기기에서${who ? ` ${who}님에 의해` : ''} 먼저 바뀌었어요. ` +
+    '이 기기의 변경은 아직 클라우드에 반영되지 않았어요.'
+  );
+}
+
 function candidateName({ id, label }: { id: string; label: string }) {
   const prefix = id + ' · ';
   return label.startsWith(prefix) ? label : prefix + label;
@@ -117,6 +136,8 @@ export function App() {
     partJob = useRef<AbortController | null>(null),
     partsSettled = useRef(0),
     exportLock = useRef(false),
+    dropJob = useRef<AbortController | null>(null),
+    conflictButton = useRef<HTMLButtonElement>(null),
     dropGen = useRef(0),
     dropsSettled = useRef(0),
     settled = useRef(0);
@@ -138,7 +159,9 @@ export function App() {
   const auth = useRef<Auth | null>(null);
   const [loginOpen, setLoginOpen] = useState(false),
     [upload, setUpload] = useState<Upload | null>(null),
-    [uploading, setUploading] = useState(false);
+    [uploading, setUploading] = useState(false),
+    [conflict, setConflict] = useState<Conflict | null>(null);
+  const conflictJob = useRef<AbortController | null>(null);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const e = new Editor(canvas.current!, stage.current!, refresh);
@@ -163,6 +186,12 @@ export function App() {
       partJob.current = null;
       setRegistering(false);
       dropGen.current++;
+      dropJob.current?.abort();
+      dropJob.current = null;
+      // 대상 프로젝트가 바뀌면 충돌 창의 대기 중인 읽기도 취소하고 닫는다.
+      conflictJob.current?.abort();
+      conflictJob.current = null;
+      setConflict(null);
       setInline(null);
       setWarnings(false);
       // 프로젝트를 바꾸면 편집 모드로 연다(F4-3 §1). 진행 중인 동작·비교 결과도 버린다.
@@ -230,7 +259,12 @@ export function App() {
     const hide = () => {
       if (document.visibilityState === 'hidden') void s.flush();
     };
+    // 원격 프로젝트를 받는 중 Esc는 대기 중인 읽기를 취소한다(§9).
+    const escape = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && s.opening) s.cancelOpen();
+    };
     window.addEventListener('beforeunload', leave);
+    window.addEventListener('keydown', escape);
     document.addEventListener('visibilitychange', hide);
     const glassHeld: (() => void)[] = [];
     const docHeld: ((fail: boolean) => void)[] = [];
@@ -391,6 +425,17 @@ export function App() {
           setNow: (ms: number) => {
             s.now = () => ms;
           },
+          // F5-4: 드롭다운 항목, 재시도 간격 단위(시간 주입), 복구 사본 쓰기 실패 주입, 대기 중인 재시도
+          listing: () => s.listing,
+          retryUnit: (msUnit: number) => {
+            syncClock.unit = msUnit;
+          },
+          failRecover: (on: boolean) => {
+            recoverGate.fail = on;
+          },
+          pendingRetries: () => s.cloud?.sync.pendingRetries() ?? [],
+          partRows: () => s.partRows.map(({ id, name, cached }) => ({ id, name, cached })),
+          activeProject: () => s.active?.id ?? null,
           getParts: () =>
             s.parts.map((p) => ({
               id: p.id,
@@ -415,7 +460,10 @@ export function App() {
       s.dispose();
       e.dispose();
       window.removeEventListener('beforeunload', leave);
+      window.removeEventListener('keydown', escape);
       document.removeEventListener('visibilitychange', hide);
+      dropJob.current?.abort();
+      conflictJob.current?.abort();
     };
   }, []);
   const e = editor.current,
@@ -664,15 +712,25 @@ export function App() {
   async function dropPart(id: string, clientX: number, clientY: number) {
     const gen = dropGen.current;
     const target = e?.board,
-      epoch = e?.epoch;
+      epoch = e?.epoch,
+      projectId = s?.active?.id,
+      frameKey = s?.frameKey;
+    dropJob.current?.abort();
+    const job = new AbortController();
+    dropJob.current = job;
     try {
-      const part = s?.parts.find((p) => p.id === id);
-      if (!e || !part || s?.busy || s?.switching || busy || e.readonly) return;
+      const row = s?.partRows.find((p) => p.id === id);
+      if (!e || !s || !row || s.busy || s.switching || busy || e.readonly) return;
       if (!target) {
         setError('파츠를 놓으려면 먼저 HTML 파일을 가져와 주세요.');
         return;
       }
       const at = e.scenePoint(clientX, clientY);
+      // 기기에 없는 원격 파츠는 놓을 때 받는다(R14 → R12, §8). 받는 사이 프로젝트·프레임·드롭 순번이 바뀌면 버린다.
+      const part = await s.partFor(id, job.signal);
+      if (!part || job.signal.aborted || dropGen.current !== gen || s.active?.id !== projectId) return;
+      const fk = s.frameKey;
+      if ((fk?.variantId ?? null) !== (frameKey?.variantId ?? null) || (fk?.stateId ?? null) !== (frameKey?.stateId ?? null)) return;
       const leaves = await restoreLeaves(part.nodes);
       // 같은 보드로 돌아온 경우(A→B→A)도 세대(epoch)로 구별해 늦은 결과를 버린다.
       if (
@@ -686,15 +744,54 @@ export function App() {
         return;
       e.insert(place(leaves, part.width, part.height, at));
     } catch (err) {
-      if (e && e.board === target && dropGen.current === gen && !s?.busy)
+      if (e && e.board === target && dropGen.current === gen && !s?.busy && !job.signal.aborted)
         setError(
-          '파츠를 놓지 못했어요: ' + (err instanceof Error ? err.message : String(err))
+          '파츠를 놓지 못했어요: ' + (err instanceof Error && err.name === 'CloudError' ? describe(err) : err instanceof Error ? err.message : String(err))
         );
     } finally {
+      if (dropJob.current === job) dropJob.current = null;
       dropsSettled.current++;
     }
   }
-  function deletePart(part: Part) {
+  /** 충돌 창 열기: 지금 차단 대상을 읽는다(문서 우선, 활성 프레임 → 첫 차단 프레임) */
+  async function openConflict() {
+    if (!s || conflict) return;
+    const target = await s.conflictTarget();
+    if (target && s.active?.id === target.projectId) setConflict({ target, busy: false, error: '' });
+  }
+  function closeConflict() {
+    conflictJob.current?.abort();
+    conflictJob.current = null;
+    setConflict(null);
+    // 닫으면 호출 버튼(없으면 현재 표찰)으로 포커스를 돌려준다(S-15).
+    requestAnimationFrame(() => (conflictButton.current ?? document.querySelector<HTMLElement>('.save-state'))?.focus());
+  }
+  async function resolve(choice: 'latest' | 'overwrite') {
+    if (!s || !conflict || conflict.busy) return;
+    conflictJob.current?.abort();
+    const job = new AbortController();
+    conflictJob.current = job;
+    setConflict({ ...conflict, busy: true, error: '' });
+    try {
+      const out = await s.resolveConflict(conflict.target, choice, job.signal);
+      if (job.signal.aborted) return;
+      if (out === 'conflict') {
+        // 다시 경쟁했다: 새 대상으로 창을 남겨 재선택을 기다린다(자동 재시도 없음).
+        const next = await s.conflictTarget();
+        if (job.signal.aborted) return;
+        if (next) setConflict({ target: next, busy: false, error: '그 사이 다른 기기에서 또 바뀌었어요. 다시 골라 주세요.' });
+        else closeConflict();
+        return;
+      }
+      closeConflict();
+    } catch (err) {
+      if (job.signal.aborted) return;
+      setConflict((c) => c && { ...c, busy: false, error: describe(err) });
+    } finally {
+      if (conflictJob.current === job) conflictJob.current = null;
+    }
+  }
+  function deletePart(part: PartRow) {
     if (!s || !confirm(`'${part.name}' 파츠를 삭제할까요?`)) return;
     s.removePart(part.id).catch((err) => setError(partError(err)));
   }
@@ -843,17 +940,31 @@ export function App() {
       : sync === 'synced' && local !== 'saved'
         ? SYNC_LABEL.syncing
         : SYNC_LABEL[sync];
+    if (useSync && sync === 'conflict')
+      // 클라우드 프레임/문서 차단: 표찰 자리의 버튼이 충돌 창을 연다(§9).
+      return (
+        <button
+          ref={conflictButton}
+          className="save-state conflict"
+          aria-haspopup="dialog"
+          data-align-group="header:center-y@1150"
+          onClick={() => void openConflict()}
+        >
+          {text}
+        </button>
+      );
     return (
       <>
         <span
-          className={useSync && sync === 'conflict' ? 'save-state conflict' : 'save-state'}
+          className="save-state"
           role="status"
-          title={sync === 'error' ? ps.cloud!.sync.errorText(id!) : undefined}
+          tabIndex={-1}
+          title={sync === 'error' || sync === 'offline' ? ps.cloud!.sync.errorText(id!) || undefined : undefined}
           data-align-group="header:center-y@1150"
         >
           {text}
         </span>
-        {useSync && sync === 'error' && (
+        {useSync && (sync === 'error' || sync === 'offline') && (
           <button data-align-group="header:center-y@1150" onClick={() => ps.cloud?.sync.retry(id!)}>
             다시 시도
           </button>
@@ -932,11 +1043,33 @@ export function App() {
                 aria-label="프로젝트"
                 value={s.active?.id ?? ''}
                 disabled={s.busy || !!switching}
-                onChange={(ev) => void s.switchTo(ev.target.value)}
+                // 드롭다운을 열 때마다 서버 목록을 다시 읽는다(실시간 폴링 없음, §5-1).
+                onMouseDown={() => s.cloud && s.listState !== 'loading' && void s.refreshList()}
+                onKeyDown={(ev) => {
+                  if ((ev.key === 'ArrowDown' || ev.key === ' ' || ev.key === 'Enter') && s.cloud && s.listState !== 'loading')
+                    void s.refreshList();
+                }}
+                onChange={(ev) => {
+                  const id = ev.target.value;
+                  const item = s.listing.find((x) => x.id === id);
+                  if (item?.kind === 'remote') void s.openRemote(id);
+                  else {
+                    if (s.opening) s.cancelOpen();
+                    void s.switchTo(id);
+                  }
+                }}
               >
-                {s.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {s.cloud && !s.linkOf(p.id) ? p.name + ' · 이 기기' : p.name}
+                {s.listing.map((p) => (
+                  <option key={p.id} value={p.id} disabled={p.kind === 'blocked'}>
+                    {!s.cloud
+                      ? p.name
+                      : p.kind === 'device'
+                        ? p.name + ' · 이 기기'
+                        : p.kind === 'remote'
+                          ? p.name + ' · 클라우드'
+                          : p.kind === 'blocked'
+                            ? p.name + ' · 클라우드(이 기기의 다른 프로젝트와 겹쳐 열 수 없어요)'
+                            : p.name}
                   </option>
                 ))}
               </select>
@@ -977,6 +1110,25 @@ export function App() {
                 >
                   {uploading ? '올리는 중…' : '올리기'}
                 </button>
+              )}
+              {s.cloud && (s.opening || s.openFailed || s.listState !== 'idle') && (
+                <span className="project-status" role="status">
+                  {s.opening ? (
+                    '프로젝트를 불러오는 중…'
+                  ) : s.openFailed ? (
+                    <>
+                      <span title={s.openError || undefined}>프로젝트를 열지 못했어요</span>
+                      <button onClick={() => s.openFailed && void s.openRemote(s.openFailed)}>다시 시도</button>
+                    </>
+                  ) : s.listState === 'loading' ? (
+                    '클라우드 프로젝트 불러오는 중…'
+                  ) : (
+                    <>
+                      클라우드 프로젝트를 불러오지 못했어요
+                      <button onClick={() => void s.refreshList()}>다시 시도</button>
+                    </>
+                  )}
+                </span>
               )}
               <span className="crumb" aria-hidden="true">
                 /
@@ -1153,6 +1305,19 @@ export function App() {
             <button onClick={() => setWarnings(false)}>닫기</button>
           </div>
         )}
+        {s?.notice && (
+          <div className="notice" role="status">
+            {s.notice}{' '}
+            <button
+              onClick={() => {
+                s.notice = '';
+                refresh();
+              }}
+            >
+              닫기
+            </button>
+          </div>
+        )}
         {error && (
           <div className="notice" role="alert">
             {error} <button onClick={() => setError('')}>닫기</button>
@@ -1248,7 +1413,11 @@ export function App() {
               ) : (
                 <PartsPanel
                   key={s?.active?.id ?? ''}
-                  parts={s?.parts ?? []}
+                  parts={s?.partRows ?? []}
+                  thumbs={s?.thumbs}
+                  remote={s?.partsState ?? null}
+                  onThumb={(id) => s?.loadThumb(id)}
+                  onRetry={() => s?.refreshNow()}
                   ready={!!s && s.status !== 'off' && !s.busy && !switching && !!s.active}
                   off={!!s && s.status === 'off' && !s.busy}
                   registering={registering}
@@ -1433,6 +1602,27 @@ export function App() {
             ))}
         {compare && (
           <CompareDialog title={compare.title} cards={compare.cards} onClose={closeCompare} />
+        )}
+        {conflict && s && (
+          <CloudDialog
+            title="다른 기기에서 먼저 바뀌었어요"
+            body={conflictBody(conflict.target, s.doc)}
+            busy={conflict.busy}
+            error={conflict.error}
+            onEscape={closeConflict}
+            actions={[
+              {
+                label: '최신 내용 불러오기 (내 변경은 사본으로 보관)',
+                primary: true,
+                onClick: () => void resolve('latest'),
+              },
+              // 덮어쓰기는 프레임 충돌에서만(문서 충돌에는 버튼 없음).
+              ...(conflict.target.key
+                ? [{ label: '내 변경으로 덮어쓰기', onClick: () => void resolve('overwrite') }]
+                : []),
+              { label: '나중에 결정', onClick: closeConflict },
+            ]}
+          />
         )}
         {upload?.phase === 'logout' && (
           <CloudDialog

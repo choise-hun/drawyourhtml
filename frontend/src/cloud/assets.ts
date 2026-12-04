@@ -98,3 +98,43 @@ export function prepareAsset(
   while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
   return job;
 }
+
+// ── 받은 이미지(R12) 검증(F5-4 §3.1). MIME 허용 목록 → 실제 바이트 ≤16 MiB → 경로와 SHA-256 일치 →
+// 브라우저가 만든 dataURL → 이미지 컨텍스트 디코딩. 하나라도 실패하면 그 묶음 전체 실패다.
+const MIMES: AssetMime[] = ['image/webp', 'image/png', 'image/svg+xml'];
+
+async function toDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.onerror = () => reject(r.error ?? Error('이미지를 읽지 못했어요.'));
+    r.readAsDataURL(blob);
+  });
+}
+/** 이미지 요소로만 해석한다(SVG도 문서로 열지 않는다, 불변식 4). */
+async function decodeImage(dataUrl: string) {
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+}
+
+export async function readAsset(
+  blob: Blob,
+  hex: string,
+  opts: { toUrl?: (b: Blob) => Promise<string>; decode?: (url: string) => Promise<void> } = {}
+): Promise<string> {
+  const mime = blob.type.toLowerCase() as AssetMime;
+  if (!MIMES.includes(mime)) throw new CloudError(415, 'UNSUPPORTED_MEDIA_TYPE', '지원하지 않는 이미지 형식이에요.', null);
+  if (blob.size > ASSET_LIMIT)
+    throw new CloudError(413, 'PAYLOAD_TOO_LARGE', '이미지가 너무 커요.', { limitBytes: ASSET_LIMIT });
+  if ((await hexOf(blob)) !== hex)
+    throw new CloudError(400, 'ASSET_HASH_MISMATCH', '이미지 내용이 주소와 달라요.', null);
+  const url = await (opts.toUrl ?? toDataUrl)(new Blob([blob], { type: mime }));
+  if (!url.startsWith('data:' + mime)) throw Error('이미지 주소를 만들지 못했어요.');
+  try {
+    await (opts.decode ?? decodeImage)(url);
+  } catch {
+    throw Error('이미지를 해석하지 못했어요.');
+  }
+  return url;
+}

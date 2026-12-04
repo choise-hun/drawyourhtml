@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import type { Part } from './store/db';
+import React, { useEffect, useRef, useState } from 'react';
+import type { PartRow } from './cloud/sync';
 
 export const PART_MIME = 'application/x-dyh-part';
 
@@ -8,7 +8,14 @@ export const PART_MIME = 'application/x-dyh-part';
  * 이 패널은 목록·검색·삭제와 등록 버튼 상태만 그린다.
  */
 export function PartsPanel(props: {
-  parts: Part[];
+  /** 완전한 로컬 파츠 + 아직 받지 않은 원격 요약(`cached:false`, F5-4 §8) */
+  parts: PartRow[];
+  /** 원격 썸네일(id → dataURL, 빈 문자열은 읽는 중) */
+  thumbs?: ReadonlyMap<string, string>;
+  /** 원격 목록(R13) 상태 — 실패해도 기기에 있는 파츠는 계속 쓴다 */
+  remote?: 'loading' | 'error' | null;
+  onThumb?: (id: string) => void;
+  onRetry?: () => void;
   /** 저장소를 쓸 수 있고 프로젝트 작업이 돌지 않을 때 */
   ready: boolean;
   /** 저장소를 아예 쓸 수 없음 */
@@ -18,9 +25,13 @@ export function PartsPanel(props: {
   onRegisterHtml: (file: File) => void;
   onSaveSelection: () => void;
   onCancel: () => void;
-  onDelete: (part: Part) => void;
+  onDelete: (part: PartRow) => void;
 }) {
-  const { parts, ready, off, registering } = props;
+  const { parts, ready, off, registering, thumbs, onThumb } = props;
+  // 원격 요약 행의 썸네일은 보일 때 한 번 읽는다(R12).
+  useEffect(() => {
+    for (const p of parts) if (!p.cached && !thumbs?.has(p.id)) onThumb?.(p.id);
+  }, [parts, thumbs, onThumb]);
   const [query, setQuery] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const q = query.trim().toLowerCase();
@@ -70,6 +81,17 @@ export function PartsPanel(props: {
           <button onClick={props.onCancel}>등록 취소</button>
         </div>
       )}
+      {props.remote === 'loading' && (
+        <p className="hint" role="status">
+          클라우드 파츠 불러오는 중…
+        </p>
+      )}
+      {props.remote === 'error' && (
+        <p className="hint" role="status">
+          클라우드 파츠를 불러오지 못했어요. 이 기기에 있는 파츠는 쓸 수 있어요.{' '}
+          <button onClick={props.onRetry}>다시 시도</button>
+        </p>
+      )}
       {parts.length > 0 && (
         <input
           type="search"
@@ -105,7 +127,11 @@ export function PartsPanel(props: {
               }}
             >
               <span className="part-thumb">
-                <img src={p.thumbnailDataUrl} alt="" draggable={false} />
+                {(p.thumbnailDataUrl ?? thumbs?.get(p.id)) ? (
+                  <img src={p.thumbnailDataUrl ?? thumbs!.get(p.id)} alt="" draggable={false} />
+                ) : (
+                  <span className="part-thumb-wait" aria-hidden="true" />
+                )}
               </span>
               <span
                 className="part-name"

@@ -168,12 +168,15 @@ export function CloudDialog({
   body,
   actions,
   busy = false,
+  error = '',
   onEscape,
 }: {
   title: string;
   body: string;
   actions: DialogAction[];
   busy?: boolean;
+  /** 실패 문구는 창에 남긴다(F5-4 §9 충돌 창) */
+  error?: string;
   onEscape?: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null),
@@ -210,6 +213,11 @@ export function CloudDialog({
         <p id="cloud-dialog-body" role="status">
           {body}
         </p>
+        {error && (
+          <p className="cloud-dialog-error" role="alert">
+            {error}
+          </p>
+        )}
         <div className="cloud-dialog-actions">
           {actions.map((a) => (
             <button key={a.label} className={a.primary ? 'primary' : undefined} disabled={busy} onClick={a.onClick}>

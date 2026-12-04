@@ -1,4 +1,4 @@
-// 작업공간 API 클라이언트(F5-2 §4.2 R2·R4·R5·R7·R9·R10·R11, `/me`). 에러는 공통 규격 `{error:{code,message,detail}}`을
+// 작업공간 API 클라이언트(F5-2 §4.2 R1~R16, `/me`). 에러는 공통 규격 `{error:{code,message,detail}}`을
 // `CloudError`로 바꾼다. 401이면 토큰을 한 번 갱신해 같은 요청을 한 번만 다시 보낸다(F5-3 E4).
 import type { Auth, CloudUser } from './auth';
 import type { FrameKey } from '../store/db';
@@ -33,7 +33,74 @@ export type DocumentPutBody = {
 
 const MISSING_CHUNK = 1000;
 
-type Send = { method: string; path: string; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal };
+type Send = {
+  method: string;
+  path: string;
+  json?: unknown;
+  body?: BodyInit;
+  type?: string;
+  signal?: AbortSignal;
+  accept?: string;
+};
+
+// F5-4 §3 읽기 DTO. 모양 검증은 받는 쪽(sync·content)이 렌더·저장 전에 한다.
+export type UserRef = { id: string; displayName: string };
+export type ProjectDto = {
+  id: string;
+  name: string;
+  role: 'owner' | 'editor' | 'viewer';
+  createdAt: string;
+  updatedAt: string;
+  documentId: string | null;
+};
+export type VariantDto = { id: 'A' | 'B' | 'C'; label: string; recommended: boolean; stateIds: string[]; stateLabels: string[] };
+export type FrameSummary = FrameKey & {
+  label: string;
+  kind: 'screen' | 'overlay';
+  baseStateId: string | null;
+  actions: { leafId: string; goto: string | null; toast: string | null }[];
+  revision: number;
+  updatedAt: string;
+  updatedBy: UserRef | null;
+  source: 'user' | 'ai';
+};
+export type DocumentDto = {
+  documentId: string | null;
+  kind: 'single' | 'spec' | null;
+  specVersion: 1 | null;
+  variants: VariantDto[];
+  updatedAt: string | null;
+  frames: FrameSummary[];
+};
+export type FrameDto = FrameKey & {
+  documentId: string;
+  revision: number;
+  updatedAt: string;
+  updatedBy: UserRef | null;
+  source: 'user' | 'ai';
+  content: unknown;
+};
+export type PartSummary = {
+  id: string;
+  name: string;
+  sourceKind: 'html' | 'selection';
+  thumbnailAsset: string;
+  width: number;
+  height: number;
+  createdAt: string;
+  createdBy: UserRef | null;
+};
+export type PartDto = { id: string; nodes: unknown };
+export type PartPutBody = Omit<PartSummary, 'id' | 'createdAt' | 'createdBy'> & { nodes: unknown[] };
+
+const HEX_RE = /^[0-9a-f]{64}$/;
+const UUID_PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 경로에 넣는 값은 형식을 먼저 확인한다(경로 조작·다른 리소스 호출 방지). */
+function seg(value: string, re: RegExp = UUID_PATH) {
+  if (!re.test(value)) throw new CloudError(400, 'INVALID_INPUT', '잘못된 식별자예요.', null);
+  return value;
+}
+export const STATE_RE = /^[a-z0-9-]{1,64}$/;
 
 async function failure(res: Response): Promise<CloudError> {
   let code = 'HTTP_' + res.status,
@@ -56,9 +123,9 @@ async function send(
   fetchImpl: typeof fetch,
   base: string,
   token: string,
-  { method, path, json, body, type, signal }: Send
+  { method, path, json, body, type, signal, accept }: Send
 ) {
-  const headers: Record<string, string> = { Authorization: 'Bearer ' + token, Accept: 'application/json' };
+  const headers: Record<string, string> = { Authorization: 'Bearer ' + token, Accept: accept ?? 'application/json' };
   if (json !== undefined) headers['Content-Type'] = 'application/json';
   else if (type) headers['Content-Type'] = type;
   try {
@@ -133,6 +200,86 @@ export class CloudApi {
   }
   async deleteProject(id: string) {
     await this.call({ method: 'DELETE', path: '/projects/' + id });
+  }
+  /** R1 */
+  async listProjects(signal?: AbortSignal): Promise<ProjectDto[]> {
+    const res = await this.call({ method: 'GET', path: '/projects', signal });
+    const out = ((await res.json()) as { projects?: unknown }).projects;
+    if (!Array.isArray(out)) throw new CloudError(0, 'INVALID_RESPONSE', '서버 응답 형식이 올바르지 않아요.', null);
+    return out as ProjectDto[];
+  }
+  /** R3 */
+  async getProject(pid: string, signal?: AbortSignal): Promise<ProjectDto> {
+    const res = await this.call({ method: 'GET', path: '/projects/' + seg(pid), signal });
+    return (await res.json()) as ProjectDto;
+  }
+  /** R6 */
+  async getDocument(pid: string, signal?: AbortSignal): Promise<DocumentDto> {
+    const res = await this.call({ method: 'GET', path: `/projects/${seg(pid)}/document`, signal });
+    return (await res.json()) as DocumentDto;
+  }
+  /** R8 */
+  async getFrame(pid: string, did: string, key: FrameKey, signal?: AbortSignal): Promise<FrameDto> {
+    const res = await this.call({
+      method: 'GET',
+      path: `/projects/${seg(pid)}/documents/${seg(did)}/frames/${seg(key.variantId, /^(single|A|B|C)$/)}/${seg(key.stateId, STATE_RE)}`,
+      signal,
+    });
+    return (await res.json()) as FrameDto;
+  }
+  /**
+   * R12: 원시 바이트. 받은 바이트 수를 스트림으로 세어 `limit`을 넘으면 읽기를 끊는다(§3.1).
+   * MIME·해시 검사는 부르는 쪽(`assets.readAsset`)이 한다.
+   */
+  async getAsset(pid: string, hex: string, signal?: AbortSignal, limit = 16 * 1024 * 1024): Promise<Blob> {
+    const res = await this.call({
+      method: 'GET',
+      path: `/projects/${seg(pid)}/assets/${seg(hex, HEX_RE)}`,
+      signal,
+      accept: 'image/webp, image/png, image/svg+xml',
+    });
+    const type = (res.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
+    const tooBig = () => new CloudError(413, 'PAYLOAD_TOO_LARGE', '이미지가 너무 커요.', { limitBytes: limit });
+    if (!res.body) {
+      const blob = await res.blob();
+      if (blob.size > limit) throw tooBig();
+      return new Blob([blob], { type });
+    }
+    const reader = res.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel().catch(() => undefined);
+        throw tooBig();
+      }
+      chunks.push(value as Uint8Array<ArrayBuffer>);
+    }
+    return new Blob(chunks, { type });
+  }
+  /** R13 */
+  async listParts(pid: string, signal?: AbortSignal): Promise<PartSummary[]> {
+    const res = await this.call({ method: 'GET', path: `/projects/${seg(pid)}/parts`, signal });
+    const out = ((await res.json()) as { parts?: unknown }).parts;
+    if (!Array.isArray(out)) throw new CloudError(0, 'INVALID_RESPONSE', '서버 응답 형식이 올바르지 않아요.', null);
+    return out as PartSummary[];
+  }
+  /** R14 */
+  async getPart(pid: string, id: string, signal?: AbortSignal): Promise<PartDto> {
+    const res = await this.call({ method: 'GET', path: `/projects/${seg(pid)}/parts/${seg(id)}`, signal });
+    return (await res.json()) as PartDto;
+  }
+  /** R15. `body`는 IndexedDB에 먼저 커밋한 원문 그대로 보낸다(§8 같은 id·본문 재생) */
+  async putPart(pid: string, id: string, body: string, signal?: AbortSignal): Promise<PartSummary> {
+    const res = await this.call({ method: 'PUT', path: `/projects/${seg(pid)}/parts/${seg(id)}`, json: body, signal });
+    return (await res.json()) as PartSummary;
+  }
+  /** R16. 204(없어도 204) — 본문을 읽지 않는다 */
+  async deletePart(pid: string, id: string, signal?: AbortSignal): Promise<void> {
+    await this.call({ method: 'DELETE', path: `/projects/${seg(pid)}/parts/${seg(id)}`, signal });
   }
   async putDocument(pid: string, body: DocumentPutBody, signal?: AbortSignal) {
     const res = await this.call({ method: 'PUT', path: `/projects/${pid}/document`, json: body, signal });

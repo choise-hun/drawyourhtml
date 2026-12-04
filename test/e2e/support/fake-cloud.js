@@ -1,5 +1,6 @@
-// F5-3 E21: 가짜 작업공간 서버(메모리 상태). `page.route('http://cloud.test/api/v1/**')`로 R2·R4·R5·R7·R9·R10·R11·`/me`의
-// 상태 코드·`detail` 모양을 F5-2 명세 §5대로 흉내 낸다. 실제 Ktor·Supabase 연동 근거가 아니다(가짜 API 화면 검증).
+// F5-3 E21: 가짜 작업공간 서버(메모리 상태). `page.route('http://cloud.test/api/v1/**')`로 R1~R16·`/me`의
+// 상태 코드·`detail` 모양을 F5-2 명세 §5(F5-4 §3)대로 흉내 낸다. 실제 Ktor·Supabase 연동 근거가 아니다(가짜 API 화면 검증).
+// 두 기기(브라우저 컨텍스트)를 한 서버로 보려면 첫 호출의 상태를 둘째 호출에 넘긴다: `installFakeCloud(page2, state)`.
 // 토큰은 앱의 인증 대역(frontend/src/cloud/fakeAuth.ts)이 만드는 `fake:<사용자>:<번호>`.
 'use strict';
 const crypto = require('crypto');
@@ -9,10 +10,16 @@ const REF = /^sha256:[0-9a-f]{64}$/;
 
 /**
  * @param {import('@playwright/test').Page} page
- * @returns {Promise<object>} 상태 객체. `log`(요청 기록), `hooks`(요청마다 부르는 함수: 'drop-before'|'drop-after'|undefined),
- *   `projects`(Map), `assets`(Map), `unauthorized`(true면 401 고정), `projectLimit`
+ * @param {object} [shared] 다른 페이지와 같은 서버 상태를 쓰려면 그 상태
+ * @returns {Promise<object>} 상태 객체. `log`(요청 기록: method·path·user·status·outcome), `hooks`(요청마다 부르는 함수:
+ *   'drop-before'|'drop-after'|undefined), `beforeResponse`(응답 직전 대기), `projects`(Map), `assets`(Map),
+ *   `unauthorized`(true면 401 고정), `projectLimit`, `bump(pid, key)`(다른 기기 편집 흉내), `replaceDocument(pid)`(다른 기기 문서 교체)
  */
-async function installFakeCloud(page) {
+async function installFakeCloud(page, shared) {
+  if (shared) {
+    await route(page, shared);
+    return shared;
+  }
   const state = {
     users: {
       u1: { id: '00000000-0000-4000-8000-0000000000a1', email: 'kim@example.com', displayName: 'Kim' },
@@ -25,6 +32,26 @@ async function installFakeCloud(page) {
     beforeResponse: null,
     unauthorized: false,
     projectLimit: 10,
+    partLimit: 200,
+  };
+  state.handle = handle;
+  /** 다른 기기의 편집: 그 프레임 revision +1, 첫 리프를 dx만큼 옮긴다 */
+  state.bump = (pid, key = 'single/default', dx = 40) => {
+    const p = state.projects.get(pid);
+    const f = p.frames.get(key);
+    const content = JSON.parse(JSON.stringify(f.content));
+    if (content.nodes[0]) content.nodes[0].bbox.x += dx;
+    Object.assign(f, { content, revision: f.revision + 1, lastSaveId: null, updatedAt: new Date().toISOString(), updatedBy: { id: state.users.u1.id, displayName: 'Kim' } });
+    return f.revision;
+  };
+  /** 다른 기기의 문서 교체: 같은 내용으로 새 documentId(revision 1) */
+  state.replaceDocument = (pid) => {
+    const p = state.projects.get(pid);
+    const now = new Date().toISOString();
+    p.documentId = crypto.randomUUID();
+    p.updatedAt = now;
+    p.frames = new Map([...p.frames].map(([k, f]) => [k, { ...JSON.parse(JSON.stringify(f)), revision: 1, lastSaveId: null, updatedAt: now }]));
+    return p.documentId;
   };
   const err = (status, code, message, detail = null) => ({ status, body: { error: { code, message, detail } } });
   const dto = (p, userId) => ({
@@ -35,18 +62,35 @@ async function installFakeCloud(page) {
     updatedAt: p.updatedAt,
     documentId: p.documentId,
   });
+  const summary = (f) => ({
+    variantId: f.variantId,
+    stateId: f.stateId,
+    label: f.label ?? '',
+    kind: f.kind ?? 'screen',
+    baseStateId: f.baseStateId ?? null,
+    actions: f.actions ?? [],
+    revision: f.revision,
+    updatedAt: f.updatedAt,
+    updatedBy: f.updatedBy ?? null,
+    source: f.source ?? 'user',
+  });
   const docDto = (p) => ({
     documentId: p.documentId,
     kind: p.kind,
     specVersion: p.specVersion,
     variants: p.variants,
-    updatedAt: p.updatedAt,
-    frames: [...p.frames.values()].map((f) => ({
-      variantId: f.variantId,
-      stateId: f.stateId,
-      revision: f.revision,
-      updatedAt: f.updatedAt,
-    })),
+    updatedAt: p.documentId ? p.updatedAt : null,
+    frames: [...p.frames.values()].map(summary),
+  });
+  const partSummary = (x) => ({
+    id: x.id,
+    name: x.name,
+    sourceKind: x.sourceKind,
+    thumbnailAsset: x.thumbnailAsset,
+    width: x.width,
+    height: x.height,
+    createdAt: x.createdAt,
+    createdBy: x.createdBy,
   });
   /** 본문 안 참조·금지 키 검사(§4.3 일부) */
   function check(pid, content, path) {
@@ -65,6 +109,12 @@ async function installFakeCloud(page) {
   function handle(method, path, user, body, raw, type) {
     const now = new Date().toISOString();
     if (path === '/me' && method === 'GET') return { status: 200, body: user };
+    if (path === '/projects' && method === 'GET') {
+      const mine = [...state.projects.values()]
+        .filter((x) => x.owner === user.id)
+        .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1));
+      return { status: 200, body: { projects: mine.map((x) => dto(x, user.id)) } };
+    }
     if (path === '/projects' && method === 'POST') {
       const p = state.projects.get(body.id);
       if (p) return p.owner === user.id ? { status: 200, body: dto(p, user.id) } : err(409, 'ID_CONFLICT', '이미 쓰인 프로젝트 id입니다.');
@@ -77,8 +127,11 @@ async function installFakeCloud(page) {
     }
     const m = path.match(/^\/projects\/([^/]+)(\/.*)?$/);
     const p = m && state.projects.get(m[1]);
+    // 권한 없는 프로젝트와 없는 프로젝트는 같은 404 본문(H-ARCH-02)
     if (!p || p.owner !== user.id) return err(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
     const rest = m[2] || '';
+    if (!rest && method === 'GET') return { status: 200, body: dto(p, user.id) };
+    if (rest === '/document' && method === 'GET') return { status: 200, body: docDto(p) };
     if (!rest && method === 'PATCH') {
       p.name = body.name;
       p.updatedAt = now;
@@ -99,11 +152,21 @@ async function installFakeCloud(page) {
       }
       Object.assign(p, { documentId: body.documentId, kind: body.kind, specVersion: body.specVersion, variants: body.variants, updatedAt: now });
       p.frames = new Map(
-        body.frames.map((f) => [f.variantId + '/' + f.stateId, { ...f, revision: 1, lastSaveId: null, updatedAt: now }])
+        body.frames.map((f) => [
+          f.variantId + '/' + f.stateId,
+          { ...f, revision: 1, lastSaveId: null, updatedAt: now, updatedBy: { id: user.id, displayName: user.displayName }, source: 'user' },
+        ])
       );
       return { status: 200, body: docDto(p) };
     }
     const fm = rest.match(/^\/documents\/([^/]+)\/frames\/([^/]+)\/([^/]+)$/);
+    if (fm && method === 'GET') {
+      if (fm[1] !== p.documentId) return err(404, 'NOT_FOUND', '문서를 찾을 수 없습니다.');
+      const f = p.frames.get(fm[2] + '/' + fm[3]);
+      if (!f) return err(404, 'NOT_FOUND', '프레임을 찾을 수 없습니다.');
+      const { label: _l, kind: _k, baseStateId: _b, actions: _a, ...head } = summary(f);
+      return { status: 200, body: { documentId: p.documentId, ...head, content: f.content } };
+    }
     if (fm && method === 'PUT') {
       if (fm[1] !== p.documentId)
         return err(409, 'DOCUMENT_REPLACED', '문서가 새로 바뀌었습니다.', { currentDocumentId: p.documentId });
@@ -112,10 +175,10 @@ async function installFakeCloud(page) {
       if (f.revision === body.baseRevision + 1 && f.lastSaveId === body.saveId)
         return { status: 200, body: { revision: f.revision, updatedAt: f.updatedAt }, replay: true };
       if (f.revision !== body.baseRevision)
-        return err(409, 'REVISION_CONFLICT', '다른 사람이 먼저 저장했습니다.', { currentRevision: f.revision, updatedAt: f.updatedAt, updatedBy: null, source: 'user' });
+        return err(409, 'REVISION_CONFLICT', '다른 사람이 먼저 저장했습니다.', { currentRevision: f.revision, updatedAt: f.updatedAt, updatedBy: f.updatedBy ?? null, source: f.source ?? 'user' });
       const bad = check(p.id, body.content, 'content');
       if (bad) return bad;
-      Object.assign(f, { content: body.content, revision: f.revision + 1, lastSaveId: body.saveId, updatedAt: now });
+      Object.assign(f, { content: body.content, revision: f.revision + 1, lastSaveId: body.saveId, updatedAt: now, updatedBy: { id: user.id, displayName: user.displayName }, source: 'user' });
       p.updatedAt = now;
       return { status: 200, body: { revision: f.revision, updatedAt: now } };
     }
@@ -124,6 +187,11 @@ async function installFakeCloud(page) {
       return { status: 200, body: { missing: body.sha256.filter((h) => !have.has(h)) } };
     }
     const am = rest.match(/^\/assets\/([0-9a-f]{64})$/);
+    if (am && method === 'GET') {
+      const a = (state.assets.get(p.id) || new Map()).get(am[1]);
+      if (!a) return err(404, 'NOT_FOUND', '이미지를 찾을 수 없습니다.');
+      return { status: 200, raw: a.raw, type: a.type };
+    }
     if (am && method === 'PUT') {
       if (!['image/webp', 'image/png', 'image/svg+xml'].includes(type))
         return err(415, 'UNSUPPORTED_MEDIA_TYPE', '지원하지 않는 이미지 형식입니다.');
@@ -132,12 +200,44 @@ async function installFakeCloud(page) {
       const have = state.assets.get(p.id) || new Map();
       state.assets.set(p.id, have);
       const existed = have.has(am[1]);
-      have.set(am[1], { type, size: raw.length });
+      have.set(am[1], { type, size: raw.length, raw: Buffer.from(raw) });
       return { status: existed ? 200 : 201, body: { sha256: am[1], size: raw.length } };
+    }
+    p.parts ??= new Map();
+    if (rest === '/parts' && method === 'GET') {
+      const list = [...p.parts.values()].sort((a, b) => (a.createdAt > b.createdAt ? -1 : a.createdAt < b.createdAt ? 1 : a.id < b.id ? 1 : -1));
+      return { status: 200, body: { parts: list.map(partSummary) } };
+    }
+    const pm = rest.match(/^\/parts\/([^/]+)$/);
+    if (pm && method === 'GET') {
+      const x = p.parts.get(pm[1]);
+      return x ? { status: 200, body: { id: x.id, nodes: x.nodes } } : err(404, 'NOT_FOUND', '파츠를 찾을 수 없습니다.');
+    }
+    if (pm && method === 'PUT') {
+      const existing = p.parts.get(pm[1]);
+      if (existing) return { status: 200, body: partSummary(existing), replay: true };
+      for (const other of state.projects.values())
+        if (other !== p && other.parts?.has(pm[1])) return err(409, 'ID_CONFLICT', '이미 쓰인 파츠 id입니다.');
+      if (p.parts.size >= state.partLimit) return err(409, 'PART_LIMIT', '파츠 개수 한도입니다.', { limit: state.partLimit });
+      const bad = check(p.id, { t: body.thumbnailAsset, n: body.nodes }, 'part');
+      if (bad) return bad;
+      const x = { id: pm[1], ...body, createdAt: now, createdBy: { id: user.id, displayName: user.displayName } };
+      p.parts.set(x.id, x);
+      return { status: 201, body: partSummary(x) };
+    }
+    if (pm && method === 'DELETE') {
+      const had = p.parts.delete(pm[1]);
+      return { status: 204, body: null, replay: !had };
     }
     return err(404, 'NOT_FOUND', '찾을 수 없습니다.');
   }
 
+  await route(page, state);
+  return state;
+}
+
+/** 페이지 요청을 상태 객체의 처리기로 보낸다(여러 페이지가 한 서버를 공유) */
+async function route(page, state) {
   await page.route(BASE + '/**', async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS')
@@ -154,7 +254,7 @@ async function installFakeCloud(page) {
     const raw = req.postDataBuffer() || Buffer.alloc(0);
     const type = req.headers()['content-type'] || '';
     const text = type.includes('json') ? raw.toString('utf8') : null;
-    const entry = { method, path, body: text, type, status: null, outcome: 'ok' };
+    const entry = { method, path, body: text, type, status: null, outcome: 'ok', user: null };
     state.log.push(entry);
     const action = state.hooks.map((h) => h(entry)).find(Boolean);
     if (action === 'drop-before') {
@@ -164,8 +264,10 @@ async function installFakeCloud(page) {
     const token = (req.headers()['authorization'] || '').replace(/^Bearer /, '');
     const who = token.match(/^fake:([^:]+):\d+$/);
     const user = who && state.users[who[1]];
+    entry.user = who ? who[1] : null;
     let res;
-    if (!user || state.unauthorized) res = err(401, 'UNAUTHORIZED', '로그인이 필요합니다.');
+    if (!user || state.unauthorized)
+      res = { status: 401, body: { error: { code: 'UNAUTHORIZED', message: '로그인이 필요합니다.', detail: null } } };
     else {
       let body = null;
       try {
@@ -173,7 +275,7 @@ async function installFakeCloud(page) {
       } catch {
         res = err(400, 'INVALID_INPUT', '요청 형식이 올바르지 않습니다.');
       }
-      res ??= handle(method, path, user, body, raw, type);
+      res ??= state.handle(method, path, user, body, raw, type);
     }
     entry.status = res.status;
     if (res.replay) entry.outcome = 'replay';
@@ -182,14 +284,25 @@ async function installFakeCloud(page) {
       return route.abort('connectionreset');
     }
     await state.beforeResponse?.(entry);
+    if (res.raw)
+      return route.fulfill({
+        status: res.status,
+        headers: {
+          'Cache-Control': 'private, max-age=31536000, immutable',
+          'Content-Security-Policy': 'sandbox',
+          'Content-Disposition': 'attachment',
+          'Access-Control-Allow-Origin': '*',
+        },
+        contentType: res.type,
+        body: res.raw,
+      }).catch(() => undefined);
     return route.fulfill({
       status: res.status,
       headers: { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' },
       contentType: 'application/json; charset=utf-8',
       body: res.body === null ? '' : JSON.stringify(res.body),
-    });
+    }).catch(() => undefined);
   });
-  return state;
 }
 
 module.exports = { installFakeCloud };

@@ -8,6 +8,9 @@ const sample =
   '<style>*{box-sizing:border-box}body{margin:0;background:#abcdee;height:400px}button{position:absolute;left:30px;top:20px;width:120px;height:48px;background:#fafafa}p{position:absolute;top:100px;left:30px}</style><button>담기</button><p>설명</p>';
 const hook = (p, name, ...args) => p.evaluate(([n, a]) => window.__DYH_TEST__[n](...a), [name, args]);
 const badge = (p) => p.locator('.save-state');
+// F5-4 §7·§9: 연결 실패·5xx는 오프라인 표찰 + 지수 대기 자동 재시도, 클라우드 충돌은 표찰 자리 버튼
+const OFFLINE = '오프라인 · 이 기기에 저장됨';
+const CONFLICT = '충돌 · 확인하기';
 const isR9 = (l) => l.method === 'PUT' && /\/frames\//.test(l.path);
 const isR7 = (l) => l.method === 'PUT' && l.path.endsWith('/document');
 
@@ -38,7 +41,16 @@ async function loginAndUpload(page) {
   await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
   await expect(page.getByRole('button', { name: '계정: Kim' })).toBeVisible();
+  // F5-3 시나리오는 수동 [다시 시도] 의미로 본다: 자동 재시도 간격을 사실상 무한으로 주입한다(F5-4 D5가 간격을 따로 검증).
+  await hook(page, 'retryUnit', 1e7);
   return idle(page);
+}
+
+/** 로컬 저장이 끝난 뒤 오프라인 표찰의 [다시 시도](F5-4 §7: 저장 이벤트는 대기 중 재시도를 앞당기지 않는다) */
+async function retryAfterSave(page) {
+  await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
+  await expect(badge(page)).toHaveText(OFFLINE);
+  await page.getByRole('button', { name: '다시 시도' }).click();
 }
 
 async function nudge(page) {
@@ -104,17 +116,19 @@ test('C5 응답 유실: 같은 saveId·본문을 그대로 재전송(재생 200)
 
   // ① 편집 → 서버 커밋 후 연결 끊김 → error
   await nudge(page);
-  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  await expect(badge(page)).toHaveText(OFFLINE);
   await expect(page.getByRole('button', { name: '다시 시도' })).toBeVisible();
   expect(frame().revision).toBe(2);
 
-  // ② 오프라인에서 또 편집 → 로컬 저장은 계속, 같은 pending 재전송 실패 → 여전히 error
+  // ② 오프라인에서 또 편집 → 로컬 저장은 계속(대기 중 재시도를 앞당기지 않음), [다시 시도]로 같은 pending 재전송 실패 → 여전히 오프라인
   offline = true;
   const settled = await hook(page, 'syncSettled');
   await page.keyboard.press('Shift+ArrowRight');
   await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
+  expect(await hook(page, 'syncSettled')).toBe(settled);
+  await page.getByRole('button', { name: '다시 시도' }).click();
   await expect.poll(() => hook(page, 'syncSettled')).toBeGreaterThan(settled);
-  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  await expect(badge(page)).toHaveText(OFFLINE);
 
   // ③ 연결 회복 → [다시 시도]
   offline = false;
@@ -164,12 +178,13 @@ test('C7 문서 교체: R7 응답 유실 → 편집 → 재시도는 재생 200,
     buffer: Buffer.from(sample.replace('담기', '바꾼 문서')),
   });
   await expect.poll(async () => (await hook(page, 'getScene'))?.source.fileName).toBe('next.html');
-  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  await expect(badge(page)).toHaveText(OFFLINE);
   const newDoc = (await hook(page, 'frameState')).documentId;
   expect(newDoc).not.toBe(oldDoc);
   expect(cloud.projects.get(pid).documentId).toBe(newDoc); // 서버는 커밋했다
 
-  await nudge(page); // 로컬 저장 → 반영 줄: 같은 대응표로 R7 재시도(재생) → 편집분은 R9
+  await nudge(page); // 로컬 저장(대기 중 재시도를 앞당기지 않음) → [다시 시도]: 같은 대응표로 R7 재시도(재생) → 편집분은 R9
+  await retryAfterSave(page);
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
   const r7 = cloud.log.filter(isR7).slice(-2);
   expect(r7.map((l) => l.outcome)).toEqual(['dropped-after', 'replay']);
@@ -194,7 +209,7 @@ test('PR23 R7 재생에 앞선 서버 편집을 보존한다', async ({ page }) 
   const pid = await loginAndUpload(page);
   cloud.hooks.push((req) => isR7(req) && 'drop-after');
   await importReplacement(page, 'replay.html');
-  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  await expect(badge(page)).toHaveText(OFFLINE);
   cloud.hooks.pop();
 
   const frame = [...cloud.projects.get(pid).frames.values()][0];
@@ -202,7 +217,8 @@ test('PR23 R7 재생에 앞선 서버 편집을 보존한다', async ({ page }) 
   frame.content.nodes[0].bbox.x += 150;
   const otherContent = structuredClone(frame.content);
   await nudge(page);
-  await expect(badge(page)).toHaveText('동기화 충돌');
+  await retryAfterSave(page);
+  await expect(badge(page)).toHaveText(CONFLICT);
   expect(cloud.log.filter(isR7).at(-1).outcome).toBe('replay');
   expect(frame.revision).toBe(2);
   expect(frame.content).toEqual(otherContent);
@@ -216,11 +232,12 @@ for (const drop of ['drop-after', 'drop-before']) {
     const original = cloud.projects.get(pid).documentId;
     cloud.hooks.push((req) => isR7(req) && drop);
     const middle = await importReplacement(page, 'middle.html');
-    await expect(badge(page)).toHaveText('동기화하지 못했어요');
+    await expect(badge(page)).toHaveText(OFFLINE);
     expect(cloud.projects.get(pid).documentId).toBe(drop === 'drop-after' ? middle : original);
     cloud.hooks.pop();
 
     const latest = await importReplacement(page, 'latest.html');
+    await retryAfterSave(page);
     await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
     const doc = cloud.projects.get(pid);
     expect(doc.documentId).toBe(latest);
@@ -235,7 +252,7 @@ test('PR23 응답 유실 뒤 다른 클라이언트가 가져온 문서는 덮�
   const pid = await loginAndUpload(page);
   cloud.hooks.push((req) => isR7(req) && 'drop-after');
   await importReplacement(page, 'middle.html');
-  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  await expect(badge(page)).toHaveText(OFFLINE);
   cloud.hooks.pop();
 
   const project = cloud.projects.get(pid);
@@ -243,7 +260,8 @@ test('PR23 응답 유실 뒤 다른 클라이언트가 가져온 문서는 덮�
   project.documentId = externalDoc;
   const previousRequests = cloud.log.filter(isR7).length;
   const localDoc = await importReplacement(page, 'latest.html');
-  await expect(badge(page)).toHaveText('동기화 충돌');
+  await retryAfterSave(page);
+  await expect(badge(page)).toHaveText(CONFLICT);
   expect(localDoc).not.toBe(externalDoc);
   expect(project.documentId).toBe(externalDoc);
   expect(cloud.log.filter(isR7).slice(previousRequests).map((req) => req.status)).toEqual([409]);
@@ -493,7 +511,7 @@ test('C3 legacy: IndexedDB v1 레코드(legacy) → 로그인·올리기 → UUI
   );
 });
 
-test('C6 충돌: 서버 revision 선행 증가 → 409 1회 뒤 추가 R9 0건, 표찰 "동기화 충돌", 로컬 유지', async ({
+test('C6 충돌: 서버 revision 선행 증가 → 409 1회 뒤 추가 R9 0건, 표찰 "충돌 · 확인하기", 로컬 유지', async ({
   page,
 }) => {
   const cloud = await installFakeCloud(page);
@@ -502,7 +520,7 @@ test('C6 충돌: 서버 revision 선행 증가 → 409 1회 뒤 추가 R9 0건, 
   frame.revision = 5;
 
   await nudge(page);
-  await expect(badge(page)).toHaveText('동기화 충돌');
+  await expect(badge(page)).toHaveText(CONFLICT);
   expect(cloud.log.filter(isR9)).toHaveLength(1);
   expect(cloud.log.filter(isR9)[0].status).toBe(409);
 
@@ -671,7 +689,7 @@ test('C10 로그아웃·한도·보관: 서버 9개→2개 올리기(1개 한도
   let blockR9 = true;
   cloud.hooks.push((req) => (blockR9 && isR9(req) ? 'drop-before' : undefined));
   await nudge(page);
-  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  await expect(badge(page)).toHaveText(OFFLINE);
 
   // 로그아웃 → 미반영 경고 확인창 → [로그아웃] → 클라우드 프로젝트 숨김, 로컬만 보임
   await page.getByRole('button', { name: '계정: Kim' }).click();
@@ -789,6 +807,357 @@ test('C11 나갈 때 경고: ① 반영 전(R9 붙잡음) 참 ② 반영 끝 거
   // ③ error 상태 → 참
   failR9 = true;
   await nudge(page);
-  await expect(badge(page)).toHaveText('동기화하지 못했어요');
+  await expect(badge(page)).toHaveText(OFFLINE);
   expect(await checkBeforeUnload()).toBe(true);
+});
+
+// ── F5-4 다른 기기에서 열기·충돌 복구(명세 §10). 시니어 표적: D2·D4. 나머지(U4·U5·D1·D3·D5~D8·L2)는 §10 표대로 이어서 채운다.
+const U1 = '00000000-0000-4000-8000-0000000000a1';
+const U2 = '00000000-0000-4000-8000-0000000000a2';
+const isGet = (l, re) => l.method === 'GET' && re.test(l.path);
+
+/** 다음 한 요청(`match`)의 응답을 붙잡는다. 서버 처리는 끝났고 응답만 늦다 */
+function hold(cloud, match) {
+  let open;
+  const gate = new Promise((r) => (open = r));
+  let hit = false,
+    done = false;
+  const prev = cloud.beforeResponse;
+  cloud.beforeResponse = async (e) => {
+    if (!hit && match(e)) {
+      hit = true;
+      await gate;
+      done = true; // 이어서 늦은 응답을 보낸다(클라이언트가 이미 끊었으면 버려진다)
+    } else await prev?.(e);
+  };
+  return {
+    hit: () => hit,
+    done: () => done,
+    release: () => {
+      cloud.beforeResponse = prev;
+      open();
+    },
+  };
+}
+
+/** 같은 가짜 서버를 쓰는 새 기기(브라우저 컨텍스트)에서 `user`로 로그인한다. 올리기 창은 묻지 않게 둔다. */
+async function device(browser, cloud, user = 'u1') {
+  const ctx = await browser.newContext();
+  const p = await ctx.newPage();
+  await installFakeCloud(p, cloud);
+  await p.goto('/');
+  await idle(p);
+  await p.evaluate(([u, ids]) => {
+    localStorage.setItem('dyh-fake-user', u);
+    for (const id of ids) localStorage.setItem('dyh:uploadAsked:' + id, '1');
+  }, [user, [U1, U2]]);
+  await p.goto('/?code=fake-google');
+  await expect(p.getByRole('button', { name: user === 'u1' ? '계정: Kim' : '계정: Lee' })).toBeVisible();
+  await idle(p);
+  await hook(p, 'retryUnit', 1e7);
+  return { ctx, page: p };
+}
+
+/** 같은 컨텍스트의 다른 탭에서 `user`의 OAuth를 끝낸다 → 열린 탭은 storage 이벤트로 계정을 바꾼다 */
+async function switchAccount(ctx, cloud, user) {
+  const other = await ctx.newPage();
+  await installFakeCloud(other, cloud);
+  await other.goto('/');
+  await idle(other);
+  await other.evaluate((u) => localStorage.setItem('dyh-fake-user', u), user);
+  await other.goto('/?code=fake-google');
+  await expect(other.getByRole('button', { name: user === 'u1' ? '계정: Kim' : '계정: Lee' })).toBeVisible();
+  return other;
+}
+
+/** IndexedDB의 프로젝트·연결·프레임·동기화·파츠 행 전체 */
+function readIdb(p) {
+  return p.evaluate(async () => {
+    const db = await new Promise((res, rej) => {
+      const r = indexedDB.open('drawyourhtml_v1');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    const names = ['projects', 'links', 'workspaces', 'frames', 'sync', 'parts'];
+    const tx = db.transaction(names, 'readonly');
+    const out = {};
+    await Promise.all(
+      names.map(
+        (n) =>
+          new Promise((res) => {
+            const g = tx.objectStore(n).getAll();
+            g.onsuccess = () => res((out[n] = g.result));
+          })
+      )
+    );
+    db.close();
+    return out;
+  });
+}
+const optionIds = (p) =>
+  p.getByRole('combobox', { name: '프로젝트' }).locator('option').evaluateAll((os) => os.map((o) => o.value));
+
+test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A→B 로그인 → B 목록·화면·IDB 불변, A 자산을 B 토큰으로 0건, 비멤버·미존재 404 동일, 비로그인 0건', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000); // 두 기기·여러 단계 시나리오
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  // 기기 A: 선택 요소를 파츠로 저장(R15) + 문서가 있는 두 번째 클라우드 프로젝트 Q
+  await page.locator('.layer').first().click();
+  await page.getByRole('tab', { name: /^파츠/ }).click();
+  page.once('dialog', (d) => d.accept('버튼 파츠'));
+  await page.getByRole('button', { name: '선택 요소 저장' }).click();
+  await expect.poll(() => cloud.projects.get(pid).parts?.size ?? 0).toBe(1);
+  expect(cloud.log.filter((l) => l.method === 'PUT' && /\/parts\//.test(l.path)).map((l) => l.status)).toEqual([201]);
+  await page.getByRole('tab', { name: '레이어' }).click();
+  page.once('dialog', (d) => d.accept('프로젝트 Q'));
+  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await idle(page);
+  const qid = await hook(page, 'activeProject');
+  await importReplacement(page, 'q.html');
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  expect(cloud.projects.get(qid).documentId).toBeTruthy();
+
+  // 기기 B(같은 계정 u1): 서버 목록에 두 프로젝트가 `· 클라우드`로 보인다
+  const { ctx, page: b } = await device(browser, cloud, 'u1');
+  const select = b.getByRole('combobox', { name: '프로젝트' });
+  await select.dispatchEvent('mousedown'); // 드롭다운 열기 = R1 다시 읽기
+  await expect(select.locator(`option[value="${pid}"]`)).toHaveText(/ · 클라우드$/);
+  await expect(select.locator(`option[value="${qid}"]`)).toHaveText('프로젝트 Q · 클라우드');
+  const home = await hook(b, 'activeProject');
+
+  // ① R8 보류 중 다른 대상(Q) 선택 → 앞선 열기 취소: pid 설치 0건, Q만 열림
+  const r8 = hold(cloud, (e) => isGet(e, /\/frames\//) && e.path.includes(pid));
+  await select.selectOption(pid);
+  await expect.poll(() => r8.hit()).toBe(true);
+  await expect(b.locator('.project-status')).toHaveText('프로젝트를 불러오는 중…');
+  await select.selectOption(qid);
+  await expect.poll(() => hook(b, 'activeProject')).toBe(qid);
+  r8.release();
+  await expect.poll(async () => (await hook(b, 'getScene'))?.source.fileName).toBe('q.html');
+  await expect.poll(() => r8.done()).toBe(true);
+  await idle(b);
+  let db = await readIdb(b);
+  expect(db.projects.map((p) => p.id)).not.toContain(pid);
+  expect(db.links.map((l) => l.projectId)).toEqual([qid]);
+  expect(await hook(b, 'activeProject')).toBe(qid);
+
+  // ② R12 보류 중 계정 A→B(u2) 교체 → 늦은 응답 뒤에도 u2 화면·목록·IDB에 u1 자료 0, u1 자산을 u2 토큰으로 요청 0
+  await select.selectOption(home);
+  await expect.poll(() => hook(b, 'activeProject')).toBe(home);
+  const r12 = hold(cloud, (e) => isGet(e, /\/assets\//) && e.path.includes(pid));
+  await select.dispatchEvent('mousedown'); // 드롭다운 열기 = R1 다시 읽기
+  await select.selectOption(pid);
+  await expect.poll(() => r12.hit()).toBe(true);
+  const other = await switchAccount(ctx, cloud, 'u2');
+  await expect(b.getByRole('button', { name: '계정: Lee' })).toBeVisible();
+  await idle(b);
+  const sceneBefore = await hook(b, 'getScene');
+  const activeBefore = await hook(b, 'activeProject');
+  r12.release();
+  await expect.poll(() => r12.done()).toBe(true);
+  await idle(b);
+  expect(await hook(b, 'activeProject')).toBe(activeBefore);
+  expect(await hook(b, 'getScene')).toEqual(sceneBefore);
+  const ids = await optionIds(b);
+  expect(ids).not.toContain(pid);
+  expect(ids).not.toContain(qid);
+  db = await readIdb(b);
+  expect(db.projects.map((p) => p.id)).not.toContain(pid);
+  expect(db.links.every((l) => l.userId === U1 && l.hiddenAt)).toBe(true); // Q 사본은 u1에 묶여 숨김
+  const u1Assets = new Set([pid, qid]);
+  expect(cloud.log.filter((l) => l.user === 'u2' && [...u1Assets].some((id) => l.path.includes(id)))).toHaveLength(0);
+  // 서버 비멤버(u2가 본 u1 프로젝트)와 미존재 프로젝트의 404 본문이 같다
+  const answers = await b.evaluate(async (id) => {
+    const get = (x) =>
+      fetch('http://cloud.test/api/v1/projects/' + x, { headers: { Authorization: 'Bearer fake:u2:1' } }).then(async (r) => [
+        r.status,
+        await r.text(),
+      ]);
+    return [await get(id), await get('00000000-0000-4000-8000-00000000dead')];
+  }, pid);
+  expect(answers[0][0]).toBe(404);
+  expect(answers[0]).toEqual(answers[1]);
+
+  // ③ 다시 u1 → pid 열기(R14는 드롭 전 0건) → R14 보류 중 다른 프로젝트로 전환 → 늦은 응답이 어느 캔버스에도 삽입 0
+  await other.evaluate(() => localStorage.setItem('dyh-fake-user', 'u1'));
+  await other.goto('/?code=fake-google');
+  await expect(b.getByRole('button', { name: '계정: Kim' })).toBeVisible();
+  await idle(b);
+  await select.dispatchEvent('mousedown'); // 드롭다운 열기 = R1 다시 읽기
+  await expect(select.locator(`option[value="${pid}"]`)).toHaveText(/ · 클라우드$/);
+  await select.selectOption(pid);
+  await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+  await expect.poll(async () => (await hook(b, 'getScene'))?.source.fileName).toBe('demo.html');
+  await b.getByRole('tab', { name: /^파츠/ }).click();
+  await expect.poll(() => hook(b, 'partRows')).toEqual([expect.objectContaining({ name: '버튼 파츠', cached: false })]);
+  expect(cloud.log.filter((l) => isGet(l, /\/parts\/[^/]+$/))).toHaveLength(0);
+  const r14 = hold(cloud, (e) => isGet(e, /\/parts\/[^/]+$/));
+  const dropped = await hook(b, 'dropsSettled');
+  await b.getByRole('list', { name: '파츠 목록' }).getByRole('listitem').first().dragTo(b.locator('.stage .upper-canvas'), { targetPosition: { x: 300, y: 120 } });
+  await expect.poll(() => r14.hit()).toBe(true);
+  await select.selectOption(qid);
+  await expect.poll(() => hook(b, 'activeProject')).toBe(qid);
+  r14.release();
+  await expect.poll(() => hook(b, 'dropsSettled')).toBeGreaterThan(dropped);
+  expect((await hook(b, 'getScene')).nodes.filter((n) => n.origin === 'library')).toHaveLength(0);
+  await select.selectOption(pid);
+  await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+  expect((await hook(b, 'getScene')).nodes.filter((n) => n.origin === 'library')).toHaveLength(0);
+  // 보류 없이 다시 놓으면 R14 → R12로 받아 배치하고, 받은 완전 레코드는 기기에 남는다
+  const settledAgain = await hook(b, 'dropsSettled');
+  await b.getByRole('list', { name: '파츠 목록' }).getByRole('listitem').first().dragTo(b.locator('.stage .upper-canvas'), { targetPosition: { x: 300, y: 120 } });
+  await expect.poll(() => hook(b, 'dropsSettled')).toBeGreaterThan(settledAgain);
+  await expect.poll(async () => (await hook(b, 'getScene')).nodes.filter((n) => n.origin === 'library').length).toBeGreaterThan(0);
+  await expect.poll(() => hook(b, 'partRows')).toEqual([expect.objectContaining({ name: '버튼 파츠', cached: true })]);
+
+  // ④ 로그아웃 → 새로고침: 비로그인 상태의 클라우드 요청 0건
+  await b.getByRole('button', { name: '계정: Kim' }).click();
+  await b.getByRole('menuitem', { name: '로그아웃' }).click();
+  const confirm = b.getByRole('dialog', { name: '로그아웃할까요?' });
+  if (await confirm.isVisible()) await confirm.getByRole('button', { name: '로그아웃' }).click();
+  await expect(b.getByRole('button', { name: '이 기기에만 저장 ▾' })).toBeVisible();
+  await other.close();
+  const count = cloud.log.length;
+  await b.reload();
+  await idle(b);
+  await b.evaluate(() => new Promise((r) => setTimeout(r, 500))); // 관찰 구간(C6과 같은 방식)
+  expect(cloud.log.slice(count)).toEqual([]);
+  await ctx.close();
+});
+
+test('D4 충돌 복구: 프레임·문서 경쟁, 사본 쓰기 실패는 무변경, 최신 불러오기 = 사본+최신 원자 반영, 사본은 다른 계정에 0건, 문서 덮어쓰기 버튼 0, 덮어쓰기 유실은 같은 원문 재생, 추가 409 자동 재시도 0', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120_000); // 두 기기·여러 단계 시나리오
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const frame = () => [...cloud.projects.get(pid).frames.values()][0];
+  const dialog = page.getByRole('dialog', { name: '다른 기기에서 먼저 바뀌었어요' });
+  const xs = (nodes) => Object.fromEntries(nodes.map((n) => [n.id, n.bbox.x]));
+  const original = (db) => db.frames.find((f) => f.projectId === pid);
+
+  // ① 프레임 경쟁: 다른 기기가 먼저 저장(revision 2) → 로컬 편집의 R9가 409 → 표찰 버튼 → 창(세 버튼, 제목 포커스)
+  cloud.bump(pid);
+  await nudge(page);
+  await expect(badge(page)).toHaveText(CONFLICT);
+  await expect(badge(page)).toHaveAttribute('aria-haspopup', 'dialog');
+  await badge(page).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading')).toBeFocused();
+  await expect(dialog.getByRole('button')).toHaveText([
+    '최신 내용 불러오기 (내 변경은 사본으로 보관)',
+    '내 변경으로 덮어쓰기',
+    '나중에 결정',
+  ]);
+  await expect(dialog).toContainText('Kim님');
+
+  // ② 복구 사본 쓰기 실패: 사본 0건, 원본 프레임·차단·연결 그대로(부분 반영 없음)
+  const before = await readIdb(page);
+  await hook(page, 'failRecover', true);
+  await dialog.getByRole('button', { name: /최신 내용 불러오기/ }).click();
+  await expect(dialog.getByRole('alert')).toContainText('복구 사본');
+  await hook(page, 'failRecover', false);
+  const failed = await readIdb(page);
+  for (const k of ['projects', 'links', 'workspaces', 'frames', 'sync', 'parts']) expect(failed[k]).toEqual(before[k]);
+  expect(before.sync.find((r) => r.projectId === pid).blocked).toBe('conflict');
+
+  // ③ 다시 [최신 내용 불러오기] → 한 트랜잭션: 사본(내 변경·u1 귀속, 연결 없음) + 원본 = 서버 최신, 차단 해제
+  const mine = xs(original(before).nodes);
+  await dialog.getByRole('button', { name: /최신 내용 불러오기/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  let db = await readIdb(page);
+  const copies = () => db.projects.filter((p) => p.recoveredForUserId);
+  expect(copies()).toHaveLength(1);
+  const copy = copies()[0];
+  expect(copy).toMatchObject({ name: '기본 프로젝트 (이 기기 사본)', recoveredForUserId: U1 });
+  expect(db.links.map((l) => l.projectId)).not.toContain(copy.id);
+  expect(db.sync.filter((r) => r.projectId === copy.id)).toHaveLength(0);
+  expect(xs(db.frames.find((f) => f.projectId === copy.id).nodes)).toEqual(mine);
+  expect(xs(original(db).nodes)).toEqual(xs(frame().content.nodes));
+  expect(db.sync.find((r) => r.projectId === pid)).toMatchObject({ serverRevision: 2, blocked: null, pending: null });
+  expect(await optionIds(page)).toContain(copy.id);
+  expect(xs((await hook(page, 'getScene')).nodes)).toEqual(xs(frame().content.nodes));
+
+  // ④ 덮어쓰기 + 응답 유실 → 같은 saveId·본문 재생(재생 200), base = R8 revision
+  cloud.bump(pid);
+  await nudge(page);
+  await expect(badge(page)).toHaveText(CONFLICT);
+  let dropped = false;
+  cloud.hooks.push((req) => (isR9(req) && !dropped ? ((dropped = true), 'drop-after') : undefined));
+  await badge(page).click();
+  await dialog.getByRole('button', { name: '내 변경으로 덮어쓰기' }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await dialog.getByRole('button', { name: '나중에 결정' }).click();
+  await expect(badge(page)).toHaveText(OFFLINE);
+  await page.getByRole('button', { name: '다시 시도' }).click();
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  const over = cloud.log.filter(isR9).slice(-2);
+  expect(over.map((l) => l.outcome)).toEqual(['dropped-after', 'replay']);
+  expect(over[0].body).toBe(over[1].body);
+  expect(JSON.parse(over[0].body).baseRevision).toBe(3);
+  expect(frame().revision).toBe(4);
+  expect(xs(frame().content.nodes)).toEqual(xs((await hook(page, 'getScene')).nodes));
+
+  // ⑤ 덮어쓰기 중 또 경쟁(R8 읽은 뒤 서버 revision 증가) → 409 → 다시 차단·창에 안내, 자동 R9 0건
+  cloud.bump(pid);
+  await nudge(page);
+  await expect(badge(page)).toHaveText(CONFLICT);
+  const prevHook = cloud.beforeResponse;
+  cloud.beforeResponse = async (e) => {
+    if (isGet(e, /\/frames\//)) {
+      cloud.beforeResponse = prevHook;
+      cloud.bump(pid);
+    }
+  };
+  await badge(page).click();
+  await dialog.getByRole('button', { name: '내 변경으로 덮어쓰기' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('다시 골라 주세요');
+  const r9count = cloud.log.filter(isR9).length;
+  expect(cloud.log.filter(isR9).at(-1).status).toBe(409);
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 1500))); // 1.5초 관찰 동안 자동 재시도 0건
+  expect(cloud.log.filter(isR9)).toHaveLength(r9count);
+  expect(await hook(page, 'cloudStatus')).toBe('conflict');
+
+  // ⑥ 프레임 최신 불러오기로 정리 → 다른 기기의 문서 교체 → 로컬 편집 R9 409(DOCUMENT_REPLACED) → 문서 창: 덮어쓰기 버튼 0
+  await dialog.getByRole('button', { name: /최신 내용 불러오기/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  const newDoc = cloud.replaceDocument(pid);
+  await nudge(page);
+  await expect(badge(page)).toHaveText(CONFLICT);
+  await badge(page).click();
+  await expect(dialog.getByRole('button')).toHaveText(['최신 내용 불러오기 (내 변경은 사본으로 보관)', '나중에 결정']);
+  // 나중에 결정(Esc): 본문·차단 유지, 포커스는 표찰로
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(badge(page)).toBeFocused();
+  await badge(page).click();
+  await dialog.getByRole('button', { name: /최신 내용 불러오기/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  db = await readIdb(page);
+  expect(db.workspaces.find((w) => w.projectId === pid).documentId).toBe(newDoc);
+  expect(db.links.find((l) => l.projectId === pid)).toMatchObject({ serverDocumentId: newDoc, blocked: null });
+  expect(db.frames.filter((f) => f.projectId === pid).map((f) => f.documentId)).toEqual([newDoc]);
+  expect(copies()).toHaveLength(3);
+  const copyIds = copies().map((p) => p.id);
+
+  // ⑦ 다른 계정(u2): 사본은 목록·직접 선택·올리기 후보에 0건
+  await page.evaluate((id) => localStorage.setItem('dyh:activeProjectId', id), copyIds[0]);
+  await switchAccount(context, cloud, 'u2');
+  await expect(page.getByRole('button', { name: '계정: Lee' })).toBeVisible();
+  await idle(page);
+  const ids = await optionIds(page);
+  for (const id of copyIds) expect(ids).not.toContain(id);
+  expect(copyIds).not.toContain(await hook(page, 'activeProject'));
+  await expect(page.getByRole('dialog', { name: /클라우드에 올릴까요/ })).toHaveCount(0);
+  await page.reload();
+  await idle(page);
+  expect(copyIds).not.toContain(await hook(page, 'activeProject'));
+  for (const id of copyIds) expect(await optionIds(page)).not.toContain(id);
 });

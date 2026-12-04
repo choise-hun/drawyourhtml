@@ -1,7 +1,7 @@
 // 로컬 프레임 레코드 → 서버 본문(F5-2 §4.3, F5-3 E8). dataURL 키만 같은 자리의 `sha256:` 참조 키로 바꾸고
 // 그 밖의 키·순서·숫자는 그대로 둔다(`JSON.stringify` 결과가 로컬과 같은 모양).
 import type { FrameRecord } from '../store/db';
-import type { SerializedLeaf } from '../store/serialize';
+import type { SerializedBoard, SerializedLeaf } from '../store/serialize';
 
 type Rec = Pick<FrameRecord, 'board' | 'nodes'>;
 
@@ -44,6 +44,20 @@ function leaf(l: SerializedLeaf, refOf: (dataUrl: string) => string) {
   });
 }
 
+/** 파츠 리프 → 서버 리프(R15 `nodes`) */
+export function toServerLeaves(nodes: SerializedLeaf[], refOf: (dataUrl: string) => string) {
+  return nodes.map((l) => leaf(l, refOf));
+}
+/** 리프 묶음(파츠)이 담은 dataURL. 중복 제거, 등장 순서 */
+export function leafDataUrls(nodes: SerializedLeaf[]) {
+  const out = new Set<string>();
+  for (const leaf of nodes) {
+    if (leaf.imageDataUrl) out.add(leaf.imageDataUrl);
+    for (const icon of leaf.icons ?? []) out.add(icon.dataUrl);
+  }
+  return [...out];
+}
+
 export function toServerContent(
   rec: Pick<FrameRecord, 'board' | 'nodes' | 'groups'>,
   refOf: (dataUrl: string) => string
@@ -55,4 +69,241 @@ export function toServerContent(
     return [k, v];
   });
   return { board, nodes: rec.nodes.map((l) => leaf(l, refOf)), groups: rec.groups };
+}
+
+// ── 서버 본문 → 로컬 레코드(F5-4 §3·§3.1). 렌더·IndexedDB 반영 전에 모양·한도·참조를 검사하고,
+// 렌더러가 쓰는 필드만 같은 키 순서로 되살린다. 이미지 키는 참조 필드만 받는다(dataURL·URL 키 폴백 없음).
+export const MAX_LEAVES = 5000;
+export const MAX_GROUPS = 1000;
+export const MAX_GROUP_NAME = 100;
+export const MAX_LABEL = 200;
+export const MAX_ACTIONS = 500;
+const REF_RE = /^sha256:[0-9a-f]{64}$/;
+const STATE_ID = /^[a-z0-9-]{1,64}$/;
+const LEAF_KINDS = new Set(['text', 'box', 'button', 'input', 'image', 'mask', 'group']);
+const ORIGINS = new Set(['imported', 'drawn', 'library']);
+const LEAF_KEYS = new Set(['id', 'kind', 'name', 'origin', 'source', 'bbox', 'style', 'text', 'groupId', 'original', 'inset']);
+const BOARD_KEYS = new Set(['source', 'artboard', 'warnings']);
+
+/** 참조 문자열(`sha256:<hex>`)을 검증한 dataURL로 읽는다(해당 프로젝트 R12만). */
+export type AssetReader = (ref: string, signal: AbortSignal) => Promise<string>;
+
+export class ContentError extends Error {
+  readonly path: string;
+  constructor(path: string, reason: string) {
+    super(`받은 내용이 올바르지 않아요(${path}: ${reason})`);
+    this.name = 'ContentError';
+    this.path = path;
+  }
+}
+const bad = (path: string, reason: string): never => {
+  throw new ContentError(path, reason);
+};
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+function str(v: unknown, path: string, max = Infinity) {
+  if (typeof v !== 'string') bad(path, '문자열이어야 해요');
+  if ([...(v as string)].length > max) bad(path, `${max}자를 넘어요`);
+  return v as string;
+}
+function bounds(v: unknown, path: string, rotation = false) {
+  if (!isObj(v)) return bad(path, '객체여야 해요');
+  for (const k of rotation ? ['x', 'y', 'w', 'h', 'rotation'] : ['x', 'y', 'w', 'h'])
+    if (!finite(v[k])) bad(path + '.' + k, '유한한 수여야 해요');
+  return v;
+}
+export function assetRef(v: unknown, path: string) {
+  if (typeof v !== 'string' || !REF_RE.test(v)) bad(path, 'sha256 참조가 아니에요');
+  return v as string;
+}
+
+/** 리프 하나: 구조 검사 후 허용 필드만 키 순서대로 복사하고 참조를 dataURL로 바꾼다. */
+async function leafFrom(v: unknown, path: string, read: (ref: string) => Promise<string>): Promise<SerializedLeaf> {
+  if (!isObj(v)) return bad(path, '객체여야 해요');
+  str(v.id, path + '.id');
+  if (!LEAF_KINDS.has(v.kind as string)) bad(path + '.kind', '알 수 없는 종류예요');
+  str(v.name, path + '.name');
+  if (!ORIGINS.has(v.origin as string)) bad(path + '.origin', '알 수 없는 출처예요');
+  bounds(v.bbox, path + '.bbox', true);
+  if (!isObj(v.style)) bad(path + '.style', '객체여야 해요');
+  if (v.text !== null && !isObj(v.text)) bad(path + '.text', '객체 또는 null이어야 해요');
+  if (v.source !== null && v.source !== undefined && !isObj(v.source)) bad(path + '.source', '객체 또는 null이어야 해요');
+  if ('groupId' in v) str(v.groupId, path + '.groupId');
+  for (const k of ['imageDataUrl', 'dataUrl']) if (k in v) bad(path + '.' + k, 'dataURL 키는 받지 않아요');
+  const out: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (k === 'imageAsset') out.imageDataUrl = await read(assetRef(val, path + '.imageAsset'));
+    else if (k === 'icons') {
+      if (!Array.isArray(val)) bad(path + '.icons', '배열이어야 해요');
+      const icons: { dataUrl: string; bbox: object }[] = [];
+      for (const [j, icon] of (val as unknown[]).entries()) {
+        const at = `${path}.icons[${j}]`;
+        if (!isObj(icon)) bad(at, '객체여야 해요');
+        const i = icon as Record<string, unknown>;
+        if (Object.keys(i).some((x) => x !== 'asset' && x !== 'bbox')) bad(at, 'asset·bbox 밖의 키예요');
+        bounds(i.bbox, at + '.bbox');
+        icons.push({ dataUrl: await read(assetRef(i.asset, at + '.asset')), bbox: structuredClone(i.bbox as object) });
+      }
+      out.icons = icons;
+    } else if (LEAF_KEYS.has(k)) out[k] = structuredClone(val);
+  }
+  return out as SerializedLeaf;
+}
+
+async function leavesFrom(v: unknown, path: string, read: (ref: string) => Promise<string>) {
+  if (!Array.isArray(v)) return bad(path, '배열이어야 해요');
+  if (v.length > MAX_LEAVES) bad(path, `${MAX_LEAVES}개를 넘어요`);
+  const ids = new Set<string>();
+  const out: SerializedLeaf[] = [];
+  for (const [i, leaf] of v.entries()) {
+    const l = await leafFrom(leaf, `${path}[${i}]`, read);
+    if (ids.has(l.id)) bad(`${path}[${i}].id`, '중복 id예요');
+    ids.add(l.id);
+    out.push(l);
+  }
+  return out;
+}
+
+/** 같은 묶음의 이미지는 한 번만 읽는다. 하나라도 실패하면 묶음 전체 실패(부분 설치 없음). */
+function memo(assetOf: AssetReader, signal: AbortSignal) {
+  const seen = new Map<string, Promise<string>>();
+  return (ref: string) => {
+    signal.throwIfAborted();
+    let p = seen.get(ref);
+    if (!p) seen.set(ref, (p = assetOf(ref, signal)));
+    return p;
+  };
+}
+
+/** R8 `content` → 프레임 레코드의 board·nodes·groups */
+export async function fromServerContent(
+  content: unknown,
+  assetOf: AssetReader,
+  signal: AbortSignal
+): Promise<Pick<FrameRecord, 'board' | 'nodes' | 'groups'>> {
+  const read = memo(assetOf, signal);
+  if (!isObj(content)) return bad('content', '객체여야 해요');
+  if (Object.keys(content).some((k) => k !== 'board' && k !== 'nodes' && k !== 'groups'))
+    bad('content', 'board·nodes·groups 밖의 키예요');
+  const groupsIn = content.groups;
+  if (!Array.isArray(groupsIn)) return bad('content.groups', '배열이어야 해요');
+  if (groupsIn.length > MAX_GROUPS) bad('content.groups', `${MAX_GROUPS}개를 넘어요`);
+  const groups = groupsIn.map((g, i) => {
+    if (!isObj(g)) return bad(`content.groups[${i}]`, '객체여야 해요');
+    return { id: str(g.id, `content.groups[${i}].id`), name: str(g.name, `content.groups[${i}].name`, MAX_GROUP_NAME) };
+  });
+  const b = content.board;
+  if (b === null) {
+    if (!Array.isArray(content.nodes) || content.nodes.length) bad('content.nodes', '빈 보드에는 리프가 없어야 해요');
+    signal.throwIfAborted();
+    return { board: null, nodes: [], groups };
+  }
+  if (!isObj(b)) return bad('content.board', '객체 또는 null이어야 해요');
+  if ('backgroundDataUrl' in b) bad('content.board.backgroundDataUrl', 'dataURL 키는 받지 않아요');
+  const src = b.source as Record<string, unknown>;
+  if (!isObj(src)) bad('content.board.source', '객체여야 해요');
+  str(src.fileName, 'content.board.source.fileName');
+  for (const k of ['viewportWidth', 'pageHeight']) if (!finite(src[k])) bad('content.board.source.' + k, '수여야 해요');
+  const art = b.artboard as Record<string, unknown>;
+  if (!isObj(art) || !finite(art.width) || !finite(art.height) || (art.width as number) <= 0 || (art.height as number) <= 0)
+    bad('content.board.artboard', '크기가 올바르지 않아요');
+  if (!Array.isArray(b.warnings)) bad('content.board.warnings', '배열이어야 해요');
+  const board: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(b)) {
+    if (k === 'backgroundAsset') board.backgroundDataUrl = await read(assetRef(val, 'content.board.backgroundAsset'));
+    else if (k === 'original') board.original = await leavesFrom(val, 'content.board.original', read);
+    else if (BOARD_KEYS.has(k)) board[k] = structuredClone(val);
+  }
+  if (!('backgroundDataUrl' in board)) bad('content.board.backgroundAsset', '배경 참조가 없어요');
+  if (!('original' in board)) bad('content.board.original', '배열이어야 해요');
+  const nodes = await leavesFrom(content.nodes, 'content.nodes', read);
+  signal.throwIfAborted();
+  return { board: board as unknown as SerializedBoard, nodes, groups };
+}
+
+/** R14 `nodes`(파츠 리프) */
+export async function fromServerLeaves(nodes: unknown, assetOf: AssetReader, signal: AbortSignal) {
+  const out = await leavesFrom(nodes, 'nodes', memo(assetOf, signal));
+  signal.throwIfAborted();
+  return out;
+}
+
+/**
+ * R6 문서 메타 검사(§3.1): 배열 수·중복·single/spec 구분·상태 라벨 수·overlay base의 같은 후보·존재·비순환,
+ * action 대상의 같은 후보 상태, 안전 정수 revision, 파싱 가능한 시각. 문서 없음(`documentId:null`)은 그대로 통과.
+ */
+export function checkDocument(doc: unknown): asserts doc is import('./api').DocumentDto {
+  if (!isObj(doc)) return bad('document', '객체여야 해요');
+  const frames = doc.frames,
+    variants = doc.variants;
+  if (!Array.isArray(frames) || !Array.isArray(variants)) return bad('document', 'frames·variants는 배열이어야 해요');
+  if (doc.documentId === null) {
+    if (frames.length || variants.length || doc.kind !== null) bad('document', '빈 문서 모양이 아니에요');
+    return;
+  }
+  if (typeof doc.documentId !== 'string' || !/^[0-9a-f-]{36}$/i.test(doc.documentId)) bad('document.documentId', 'UUID가 아니에요');
+  if (typeof doc.updatedAt !== 'string' || Number.isNaN(Date.parse(doc.updatedAt))) bad('document.updatedAt', '시각이 아니에요');
+  const keys = new Map<string, Record<string, unknown>>();
+  for (const [i, f] of frames.entries()) {
+    const at = `document.frames[${i}]`;
+    if (!isObj(f)) return bad(at, '객체여야 해요');
+    const key = f.variantId + '/' + f.stateId;
+    if (keys.has(key)) bad(at, '프레임 키가 겹쳐요');
+    keys.set(key, f);
+    str(f.label, at + '.label', MAX_LABEL);
+    if (f.kind !== 'screen' && f.kind !== 'overlay') bad(at + '.kind', 'screen·overlay가 아니에요');
+    if (!Number.isSafeInteger(f.revision) || (f.revision as number) < 1) bad(at + '.revision', '양의 안전 정수가 아니에요');
+    if (typeof f.updatedAt !== 'string' || Number.isNaN(Date.parse(f.updatedAt))) bad(at + '.updatedAt', '시각이 아니에요');
+    if (!Array.isArray(f.actions) || f.actions.length > MAX_ACTIONS) bad(at + '.actions', '동작 목록이 올바르지 않아요');
+  }
+  if (doc.kind === 'single') {
+    if (doc.specVersion !== null || variants.length || frames.length !== 1) bad('document', 'single 문서 모양이 아니에요');
+    const f = frames[0] as Record<string, unknown>;
+    if (f.variantId !== 'single' || f.stateId !== 'default' || f.kind !== 'screen' || f.baseStateId !== null)
+      bad('document.frames[0]', 'single/default 화면이 아니에요');
+    if ((f.actions as unknown[]).length) bad('document.frames[0].actions', 'single 문서는 동작이 없어야 해요');
+    return;
+  }
+  if (doc.kind !== 'spec' || doc.specVersion !== 1) return bad('document.kind', 'spec v1이 아니에요');
+  if (variants.length < 1 || variants.length > 3) bad('document.variants', '후보는 1~3개예요');
+  const seen = new Set<string>();
+  let total = 0;
+  for (const [i, v] of variants.entries()) {
+    const at = `document.variants[${i}]`;
+    if (!isObj(v)) return bad(at, '객체여야 해요');
+    if (!['A', 'B', 'C'].includes(v.id as string) || seen.has(v.id as string)) bad(at + '.id', '후보 id가 올바르지 않아요');
+    seen.add(v.id as string);
+    str(v.label, at + '.label', MAX_LABEL);
+    if (typeof v.recommended !== 'boolean') bad(at + '.recommended', '참거짓이 아니에요');
+    const ids = v.stateIds,
+      labels = v.stateLabels;
+    if (!Array.isArray(ids) || !Array.isArray(labels) || ids.length !== labels.length || ids.length < 1 || ids.length > 4)
+      return bad(at, '상태 목록이 올바르지 않아요');
+    if (new Set(ids).size !== ids.length || !ids.includes('default')) bad(at + '.stateIds', '상태 id가 겹치거나 default가 없어요');
+    for (const [j, s] of ids.entries()) if (typeof s !== 'string' || !STATE_ID.test(s)) bad(`${at}.stateIds[${j}]`, '상태 id 형식이 아니에요');
+    for (const [j, l] of labels.entries()) str(l, `${at}.stateLabels[${j}]`, MAX_LABEL);
+    total += ids.length;
+    for (const s of ids as string[]) {
+      const f = keys.get(v.id + '/' + s);
+      if (!f) return bad(at, `프레임 ${v.id}/${s}이 없어요`);
+      if (f.kind === 'overlay') {
+        // base: 같은 후보, 존재, 화면까지 비순환
+        let cur: Record<string, unknown> | undefined = f;
+        const path = new Set<string>();
+        while (cur?.kind === 'overlay') {
+          const base = cur.baseStateId;
+          if (typeof base !== 'string' || !(ids as string[]).includes(base) || path.has(base))
+            bad(`${at}/${s}.baseStateId`, 'base가 없거나 순환해요');
+          path.add(base as string);
+          cur = keys.get(v.id + '/' + base);
+        }
+      } else if (f.baseStateId !== null) bad(`${at}/${s}.baseStateId`, '화면은 base가 없어야 해요');
+      for (const [k, a] of (f.actions as unknown[]).entries()) {
+        if (!isObj(a) || typeof a.leafId !== 'string') return bad(`${at}/${s}.actions[${k}]`, '동작 모양이 아니에요');
+        if (a.goto !== null && !(ids as string[]).includes(a.goto as string)) bad(`${at}/${s}.actions[${k}].goto`, '같은 후보 상태가 아니에요');
+        if (a.toast !== null && typeof a.toast !== 'string') bad(`${at}/${s}.actions[${k}].toast`, '문자열이 아니에요');
+      }
+    }
+  }
+  if (total !== frames.length) bad('document.frames', '프레임 수가 상태 수와 달라요');
 }
