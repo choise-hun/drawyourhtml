@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="명세" content="개발산출물/명세/F6-2_버전이력_AI연동_구현명세.md §3.1·§5.1">
+<title>drawyourhtml · F6-2 시안 — 버전 이력 화면 (라이트 무광)</title>
+<style>
+  :root {
+    /* frontend/src/styles/tokens.css (modern 룩) 그대로 + DESIGN.md 파생식 */
+    --bg:#cdcdcb; --surface:#bdbdba; --paper:#e6e6e4; --cream:#e9e9e6; --ink:#1d1d1f; --strong:#1c1e2a;
+    --muted:#60605e; --accent:#fb5102; --seam:#b4b4b3; --panel:#dbdbd9;
+    --relief:color-mix(in srgb, var(--strong) 15%, var(--surface));
+    --lit:color-mix(in srgb, var(--paper) 84%, var(--cream));
+    --frost:color-mix(in srgb, var(--paper) 58%, var(--bg));
+    --r3:3px; --r6:6px; --r9:9px; --pill:9999px;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Noto Sans KR", system-ui, sans-serif; }
+  main { max-width:1360px; margin:auto; padding:24px 20px 64px; }
+  h1,h2,h3,p { margin:0; } h1 { font-size:24px; font-weight:400; } h2 { font-size:18px; font-weight:500; } h3 { font-size:15px; font-weight:500; }
+  button, select, input { font:inherit; color:inherit; } button { cursor:pointer; }
+  :focus-visible { outline:1.5px solid var(--strong); outline-offset:2px; }
+  svg.i { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  code { font-size:12px; }
+  /* ---- 시안 문서 틀 ---- */
+  .how, .flow, .decided { background:var(--paper); border:1px solid var(--seam); border-radius:var(--r9); padding:10px 14px; margin-top:10px; }
+  .decided { border-left:3px solid var(--strong); }
+  section.element { margin-top:40px; } #except, #fullflow, #spec { margin-top:48px; }
+  .status { display:inline-block; font-size:12px; padding:0 10px; border-radius:var(--pill); background:var(--surface); margin-left:6px; font-weight:400; vertical-align:middle; }
+  .pick { margin:10px 0 0; } .pick select { padding:2px 8px; border:1px solid var(--seam); border-radius:var(--r6); background:var(--cream); }
+  .cands { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; margin-top:12px; }
+  .cand { display:flex; flex-direction:column; gap:6px; background:var(--paper); border:3px solid var(--seam); border-radius:var(--r9); padding:12px; min-width:0; }
+  .cand.recommended { border-color:var(--accent); } .cand.chosen { border-color:var(--strong); }
+  .badge { display:inline-block; font-size:12px; padding:0 8px; border-radius:var(--pill); background:var(--accent); color:var(--strong); margin-left:4px; }
+  .badge.adopted { background:var(--strong); color:var(--cream); }
+  .cand p, .cand li { font-size:13px; margin:2px 0; } .cand ul { margin:2px 0; padding-left:18px; }
+  .lbl { font-weight:500; font-size:12px; color:var(--muted); margin-top:6px; display:block; }
+  .src { color:var(--muted); font-size:12px; }
+  .info { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px 18px; }
+  .scroller { overflow-x:auto; }
+  /* ---- 앱 부품 (라이트 무광) ---- */
+  .app { position:relative; width:1100px; height:520px; border:1px solid var(--seam); border-radius:var(--r6); overflow:hidden; background:var(--frost); }
+  .tb { position:relative; display:flex; align-items:center; height:40px; background:var(--frost); border-bottom:1px solid var(--seam); padding:0 8px 0 4px; gap:4px; white-space:nowrap; }
+  .ibtn { display:inline-grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid transparent; border-radius:var(--r3); background:transparent; }
+  .ibtn:hover { border-color:var(--seam); }
+  .tab { display:flex; align-items:center; height:40px; padding:0 12px; border-left:1px solid var(--seam); border-right:1px solid var(--seam); background:var(--lit); box-shadow:inset 0 2px 0 var(--strong); gap:6px; }
+  .right { margin-left:auto; display:flex; align-items:center; gap:8px; }
+  .chip { display:inline-flex; align-items:center; gap:4px; height:24px; padding:0 8px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--cream); font-size:12px; color:var(--muted); }
+  .av { display:inline-grid; place-items:center; width:28px; height:28px; border-radius:var(--pill); background:var(--strong); color:var(--cream); font-size:11px; border:0; }
+  .ed { position:absolute; inset:40px 0 0 0; display:flex; }
+  .side { position:relative; width:204px; flex:none; background:var(--panel); border-right:1px solid var(--seam); }
+  .phead { padding:8px 8px 8px 16px; border-bottom:1px solid var(--seam); }
+  .prow { display:flex; align-items:center; gap:2px; height:32px; }
+  .ptitle { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+  .psub { font-size:11px; color:var(--muted); letter-spacing:.04em; }
+  .ltabs { display:flex; gap:16px; padding:12px 16px 4px; font-size:14px; color:var(--muted); } .ltabs b { color:var(--ink); font-weight:500; }
+  .lrow { padding:5px 16px; font-size:13px; } .lrow.dim { color:var(--muted); }
+  .canvas { position:relative; flex:1; min-width:0; background:radial-gradient(var(--seam) 1px, transparent 1px) 0 0/12px 12px, var(--surface); overflow:hidden; }
+  .board { position:absolute; left:40px; top:36px; right:40px; bottom:84px; background:var(--paper); border:1px solid var(--seam); }
+  .board i { position:absolute; display:block; background:var(--panel); }
+  .board i.b { background:var(--strong); } .board i.o { background:var(--accent); } .board i.l { background:var(--seam); }
+  .dock { position:absolute; left:50%; bottom:16px; margin-left:-110px; width:220px; height:42px; background:var(--lit); border:1px solid var(--seam); border-bottom:2px solid var(--relief); border-radius:var(--r6); display:flex; align-items:center; justify-content:center; gap:14px; color:var(--muted); font-size:12px; }
+  .props { position:relative; width:256px; flex:none; background:var(--panel); border-left:1px solid var(--seam); }
+  .xhead { padding:12px 16px; border-bottom:1px solid var(--seam); }
+  .fld { padding:12px 16px 0; font-size:12px; color:var(--muted); letter-spacing:.06em; }
+  .fld div { margin-top:6px; height:28px; border:1px solid var(--seam); border-radius:var(--r3); background:var(--paper); }
+  .primary { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:28px; padding:0 14px; border:1px solid var(--seam); border-bottom:2px solid var(--relief); border-radius:var(--pill); background:var(--lit); color:var(--strong); font-size:13px; }
+  .primary:active { border-bottom-width:1px; transform:translateY(1px); }
+  .primary[disabled], .sec-btn[disabled] { color:var(--muted); cursor:default; transform:none; }
+  .sec-btn { height:28px; padding:0 12px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--frost); font-size:13px; }
+  .menu { position:absolute; z-index:6; left:12px; top:84px; min-width:200px; padding:4px; background:var(--lit); border:1px solid var(--seam); border-radius:var(--r6); }
+  .mi { display:flex; align-items:center; justify-content:space-between; width:100%; height:32px; padding:0 10px; border:0; border-radius:var(--r3); background:transparent; text-align:left; font-size:13px; }
+  .mi:hover, .mi.hl { background:var(--panel); } .mi[aria-disabled="true"] { color:var(--muted); cursor:default; }
+  .msep { height:1px; margin:4px 6px; background:var(--seam); }
+  .toast { position:absolute; z-index:9; left:50%; bottom:16px; transform:translateX(-50%); padding:8px 14px; border-radius:var(--r6); background:var(--strong); color:var(--cream); font-size:13px; }
+  .band { position:absolute; left:0; right:0; top:0; z-index:4; display:flex; align-items:center; gap:10px; height:36px; padding:0 14px; background:var(--lit); border-bottom:1px solid var(--seam); border-left:3px solid var(--accent); font-size:13px; }
+  .band .px { margin-left:auto; font-size:11px; color:var(--muted); letter-spacing:.08em; }
+  /* 이력 행 */
+  .hhead { display:flex; align-items:center; justify-content:space-between; padding:10px 8px 10px 16px; border-bottom:1px solid var(--seam); }
+  .hhead h3 { font-size:15px; }
+  .hsub { padding:6px 16px 0; font-size:11px; color:var(--muted); letter-spacing:.04em; }
+  .hlist { overflow:hidden; }
+  .hrow { display:flex; align-items:center; gap:8px; width:100%; padding:8px 16px; border:0; border-bottom:1px solid var(--seam); background:transparent; text-align:left; }
+  .hrow:hover { background:var(--lit); } .hrow.sel { background:var(--lit); box-shadow:inset 3px 0 0 var(--strong); }
+  .hrow .t { flex:1; min-width:0; } .hrow .t b { display:block; font-weight:500; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .hrow .t span { font-size:11px; color:var(--muted); letter-spacing:.04em; }
+  .tag { display:inline-block; height:18px; padding:0 7px; border:1px solid var(--seam); border-radius:var(--pill); font-size:10px; letter-spacing:.14em; line-height:16px; color:var(--muted); background:var(--cream); }
+  .tag.ai { color:var(--ink); border-color:var(--strong); } .tag.cur { background:var(--strong); color:var(--cream); border-color:var(--strong); }
+  .hfoot { position:absolute; left:0; right:0; bottom:0; padding:12px 16px; border-top:1px solid var(--seam); background:var(--panel); display:flex; flex-direction:column; gap:8px; }
+  .hfoot .note { font-size:11px; color:var(--muted); }
+  .hstate { padding:24px 16px; text-align:center; color:var(--muted); font-size:13px; } .hstate .primary, .hstate .sec-btn { margin-top:10px; }
+  /* B 모달 */
+  .scrim { position:absolute; inset:0; z-index:8; background:color-mix(in srgb, var(--strong) 28%, transparent); display:grid; place-items:center; }
+  .dlg { display:flex; flex-direction:column; width:760px; height:420px; background:var(--lit); border:1px solid var(--seam); border-radius:var(--r9); overflow:hidden; }
+  .dlg .dh { display:flex; align-items:center; justify-content:space-between; padding:12px 12px 12px 20px; border-bottom:1px solid var(--seam); }
+  .dlg .dh h3 { font-size:22px; font-weight:400; color:var(--muted); }
+  .dlg .db { display:flex; flex:1; min-height:0; }
+  .dlg .dl { width:280px; flex:none; border-right:1px solid var(--seam); overflow:hidden; background:var(--panel); }
+  .dlg .dp { flex:1; padding:16px 20px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .dlg .pv { position:relative; flex:1; border:1px solid var(--seam); background:var(--paper); }
+  .dlg .pv i { position:absolute; display:block; background:var(--panel); } .dlg .pv i.b { background:var(--strong); } .dlg .pv i.o { background:var(--accent); } .dlg .pv i.l { background:var(--seam); }
+  .dlg .acts { display:flex; justify-content:flex-end; align-items:center; gap:8px; }
+  .dlg .acts .note { margin-right:auto; font-size:11px; color:var(--muted); }
+  /* C 막대 */
+  .strip { position:absolute; left:16px; right:16px; bottom:12px; z-index:5; height:96px; padding:10px 16px; background:var(--lit); border:1px solid var(--seam); border-bottom:2px solid var(--relief); border-radius:var(--r6); display:flex; flex-direction:column; gap:8px; }
+  .strip .top { display:flex; align-items:center; gap:10px; font-size:13px; } .strip .top .sp { margin-left:auto; display:flex; gap:8px; }
+  .track { position:relative; flex:1; display:flex; align-items:center; justify-content:space-between; padding:0 24px; }
+  .track::before { content:""; position:absolute; left:24px; right:24px; top:50%; height:1px; background:var(--seam); }
+  .dot { position:relative; display:flex; flex-direction:column; align-items:center; gap:4px; border:0; background:transparent; padding:0; font-size:11px; color:var(--muted); letter-spacing:.04em; }
+  .dot i { width:14px; height:14px; border-radius:var(--pill); border:1.5px solid var(--strong); background:var(--paper); }
+  .dot.ai i { border-radius:3px; } .dot.sel i, .dot.cur i { background:var(--strong); } .dot.sel { color:var(--ink); }
+  .dot.sel i { outline:1.5px solid var(--accent); outline-offset:2px; }
+  .state { display:flex; flex-wrap:wrap; gap:4px; margin:8px 0; }
+  .state button { height:28px; padding:0 10px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--cream); font-size:13px; }
+  .state button[aria-pressed="true"] { background:var(--strong); color:var(--cream); border-color:var(--strong); }
+  .exwrap { display:flex; gap:20px; align-items:flex-start; flex-wrap:wrap; }
+  .exbox { position:relative; width:288px; height:340px; background:var(--panel); border:1px solid var(--seam); border-radius:var(--r6); overflow:hidden; }
+  /* 표 */
+  table { border-collapse:collapse; width:100%; font-size:13px; background:var(--paper); }
+  th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--seam); } th { background:var(--panel); font-weight:500; }
+  .st { font-size:12px; padding:1px 8px; border-radius:var(--pill); background:var(--surface); white-space:nowrap; }
+  @media (max-width:1100px) { .info { grid-template-columns:minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="decided"><b>확정 2026-12-05.</b> 명세 E0~E5 추천대로 확정. 이 시안은 E6(버전 이력 화면)만 정해요. 진입점(프로젝트 메뉴 <code>버전 이력 보기</code>)과 동작(미리보기 읽기 전용 · 복원은 새 revision, 직전 상태는 이력에 남음)은 이미 정해져 있고, 아래 세 후보는 <b>이력을 어떤 모양으로 여는가</b>만 달라요.</div>
+  <h1 style="margin-top:12px">drawyourhtml · F6-2 시안 — 버전 이력 보기·복원 (라이트 무광)</h1>
+  <div class="how"><b>보는 법.</b> 각 후보 화면은 1:1 크기(1100×520)예요. 왼쪽 사이드바 <code>프로젝트명 ▾</code>를 눌러 <code>버전 이력 보기</code>를 열고, 행을 눌러 미리보기, <code>이 버전으로 복원</code>까지 눌러 보세요. 복원하면 맨 위에 새 <code>현재</code>가 생기고 방금 전 상태가 목록에 남아요. 주황 테두리가 <b>추천</b>이에요.</div>
+</header>
+
+<section class="element" id="el-hist" data-chosen="">
+  <h2>정할 것 1. 버전 이력은 어떤 모양으로 열까요? <span class="status">결정 전</span></h2>
+  <div class="flow"><b>이미 정해진 것(명세 §3.1·§5.1).</b> 대상은 지금 보고 있는 프레임 하나, 최대 20개 + 맨 위 <code>현재</code>. 행에 시각·작성자·<code>AI</code> 표찰. 미리보기 중에는 편집·저장·드롭이 막혀요. 복원은 확인 창 없이 바로(되돌릴 수 있음), 로컬 미반영 변경이 있으면 <code>먼저 저장이 끝나야 해요</code>.</div>
+  <div class="pick">다시 보기: <select data-for="el-hist">
+    <option value="A">후보 A — 오른쪽 패널(속성 패널 자리)</option>
+    <option value="B">후보 B — 가운데 창(모달)</option>
+    <option value="C">후보 C — 캔버스 아래 시간 막대</option>
+  </select></div>
+  <div class="cands">
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 오른쪽 패널(속성 패널 자리에 열림) <span class="badge">추천</span></h3>
+      <div class="scroller"><div class="app" data-mode="A"></div></div>
+      <p class="src">참조: Figma <code>Version history</code> 오른쪽 패널 · Google Docs <code>버전 기록</code> 오른쪽 패널 · iOS 메모 <code>버전 기록</code> 기반</p>
+      <p>이력이 속성 패널 자리를 대신 쓰고, <b>미리보기는 가운데 캔버스에 그대로</b> 보여요. 지금 작업하던 크기 그대로 이전 상태를 보니 비교가 쉽고, 닫으면 속성 패널이 돌아와요.</p>
+      <div class="info">
+        <div><span class="lbl">누르면 이렇게 이어져요</span><p>사이드바 <code>▾</code> → <code>버전 이력 보기</code> → 오른쪽에 목록(불러오는 중 → 목록) → 행 클릭 → 캔버스가 그 시점으로 바뀌고 위에 <code>미리보기 · 편집 잠금</code> 띠 → <code>이 버전으로 복원</code> → 맨 위 <code>현재</code> + 안내 한 줄. <code>닫기</code>·<code>Esc</code>로 현재 상태로 복귀.</p></div>
+        <div><span class="lbl">화면을 열어야 보이는 것</span><ul><li>패널 폭 288px(속성 패널 256px보다 32px 넓음), 캔버스는 그만큼 좁아짐</li><li>목록 행 한 줄: 시각 + 작성자 + <code>AI</code>·<code>현재</code> 표찰</li><li>복원 버튼은 패널 맨 아래 고정, 선택 전에는 비활성</li></ul></div>
+        <div><span class="lbl">얻는 것</span><p>원래 크기로 미리보기, 목록·미리보기·복원이 한 시선에 모임, 기존 우측 패널 자리를 재사용해 새 레이어가 없음.</p></div>
+        <div><span class="lbl">포기하는 것</span><p>이력을 보는 동안 속성 패널(위치·크기)을 쓸 수 없음. 캔버스가 288px만큼 좁아져 1150px 화면에서는 보드가 더 작아짐.</p></div>
+      </div>
+      <p><b>추천 이유:</b> 이력의 핵심은 “이전 모습을 지금 모습과 같은 크기로 보고 고른다”라서, 캔버스 자체가 미리보기가 되는 패널 방식이 눌러 볼 횟수가 가장 적어요(열기 1 · 고르기 1 · 복원 1). 이미 있는 우측 패널 자리를 쓰므로 4폭 배치 약속이 단순해요.</p>
+    </article>
+    <article class="cand" data-id="B">
+      <h3>후보 B — 가운데 창(모달)에서 목록 + 큰 미리보기</h3>
+      <div class="scroller"><div class="app" data-mode="B"></div></div>
+      <p class="src">참조: Apple Pages <code>이전 버전 탐색</code> 창 · Notion <code>Page history</code> 창 기반</p>
+      <p>화면 가운데에 창이 떠서 왼쪽 목록, 오른쪽에 큰 미리보기를 함께 보여요. 편집 화면 전체가 뒤로 물러나므로 “지금 편집 중”과 섞이지 않아요.</p>
+      <div class="info">
+        <div><span class="lbl">누르면 이렇게 이어져요</span><p><code>▾</code> → <code>버전 이력 보기</code> → 가운데 창(목록 + 첫 항목 미리보기) → 행 클릭 → 오른쪽 미리보기 교체 → <code>이 버전으로 복원</code> → 창이 닫히고 캔버스가 복원본으로 + 안내 한 줄. <code>닫기</code>·<code>Esc</code>·바깥 클릭은 변화 없이 닫힘.</p></div>
+        <div><span class="lbl">화면을 열어야 보이는 것</span><ul><li>760×420 창, 미리보기는 축소본(캔버스 실제 크기의 약 60%)</li><li>창이 열려 있는 동안 뒤 화면 편집 불가(스크림)</li><li>창 안에 복원 안내 문구를 넣을 자리가 넉넉함</li></ul></div>
+        <div><span class="lbl">얻는 것</span><p>편집 잠금 표시가 필요 없음(창이 곧 잠금), 어떤 화면 폭에서도 같은 모양, 설명 문구를 넣기 쉬움.</p></div>
+        <div><span class="lbl">포기하는 것</span><p>미리보기가 축소본이라 세부 비교가 어려움. 복원한 뒤 결과를 보려면 창이 닫혀야 해서 “맞나?”를 한 번 더 봐야 함. 창 하나가 더 생김.</p></div>
+      </div>
+    </article>
+    <article class="cand" data-id="C">
+      <h3>후보 C — 캔버스 아래 시간 막대(타임라인)</h3>
+      <div class="scroller"><div class="app" data-mode="C"></div></div>
+      <p class="src">참조: 영상 편집 앱의 하단 타임라인 · iOS 사진 <code>편집 되돌리기</code> 슬라이더 기반</p>
+      <p>캔버스 아래에 시간 막대가 올라오고, 점을 눌러 이전 상태로 넘겨 봐요. 패널·창 없이 캔버스를 가장 넓게 쓰지만, 시각·작성자 같은 글자 정보는 점 아래에 작게만 보여요.</p>
+      <div class="info">
+        <div><span class="lbl">누르면 이렇게 이어져요</span><p><code>▾</code> → <code>버전 이력 보기</code> → 아래 막대 열림(맨 오른쪽 <code>현재</code>) → 점 클릭 → 캔버스가 그 시점으로 + 위에 <code>미리보기 · 편집 잠금</code> 띠 → 막대의 <code>복원</code> → 새 <code>현재</code> 점 추가 + 안내 한 줄. <code>닫기</code>·<code>Esc</code>로 복귀.</p></div>
+        <div><span class="lbl">화면을 열어야 보이는 것</span><ul><li>높이 96px 막대(기존 확대·축소 독이 있던 자리를 덮음)</li><li>점 6개(현재 + 이력), <code>AI</code>는 네모, 사람은 동그라미</li><li>선택한 점의 시각·작성자는 막대 위 줄에 표시</li></ul></div>
+        <div><span class="lbl">얻는 것</span><p>캔버스를 가리지 않고 좌우 패널도 그대로(속성 패널 사용 가능), 점을 빠르게 넘겨 보며 비교.</p></div>
+        <div><span class="lbl">포기하는 것</span><p>한 번에 보이는 시각·작성자 정보가 적음(20개면 점이 빽빽). 보드 아래 영역을 덮어 낮은 화면에서 보드가 잘림. 키보드·스크린리더용 목록 구조를 따로 만들어야 함.</p></div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- ===== 예외 장면 ===== -->
+<section id="except">
+  <h2>잘 안 될 때 보이는 화면 <span class="status">후보 A 패널 기준 · B는 창 안 왼쪽 목록, C는 막대 위 줄에 같은 문구</span></h2>
+  <div class="state" id="exTabs" role="group" aria-label="예외 장면">
+    <button aria-pressed="true" data-ex="loading">불러오는 중</button>
+    <button aria-pressed="false" data-ex="error">불러오기 실패</button>
+    <button aria-pressed="false" data-ex="empty">이력 없음</button>
+    <button aria-pressed="false" data-ex="restoring">복원 중(연타)</button>
+    <button aria-pressed="false" data-ex="dirty">저장 전 변경 있음</button>
+    <button aria-pressed="false" data-ex="offline">오프라인</button>
+    <button aria-pressed="false" data-ex="conflict">다른 곳에서 먼저 바뀜(409)</button>
+    <button aria-pressed="false" data-ex="auth">로그인 만료(401)</button>
+  </div>
+  <div class="exwrap"><div class="exbox" id="exbox"></div><p id="exnote" style="max-width:520px;font-size:13px"></p></div>
+</section>
+
+<section id="fullflow">
+  <h2>처음부터 끝까지 이렇게 써요</h2>
+  <ol>
+    <li>AI(Claude Code 등)가 프레임을 고쳐 썼거나 내가 실수로 덮어써서 되돌리고 싶다.</li>
+    <li>클라우드 프로젝트의 사이드바 <code>프로젝트명 ▾</code> → <code>버전 이력 보기</code>(로컬 전용 프로젝트에서는 이 줄이 없음).</li>
+    <li>목록에서 <code>AI</code> 표찰과 시각을 보고 행을 눌러 이전 모습을 읽기 전용으로 확인한다.</li>
+    <li><code>이 버전으로 복원</code> → 새 revision이 만들어지고 직전 상태가 이력에 남는다(“복원 전으로” 다시 돌아갈 수 있음).</li>
+    <li>다른 기기에서는 기존 동기화로 새 revision이 따라온다.</li>
+  </ol>
+</section>
+
+<section id="spec">
+  <h2>명세</h2>
+  <div class="scroller"><table>
+    <tr><th>요소</th><th>채택안(기본 선택)</th><th>차선</th><th>탈락안</th><th>이유</th><th>값</th><th>유저 플로우</th><th>상태</th></tr>
+    <tr data-el="el-hist"><td>1. 이력 창 형태·미리보기 방식</td><td>— (추천: 후보 A 오른쪽 패널, 미리보기는 캔버스)</td><td>—</td><td>—</td><td>(결정 전)</td><td>패널 288px · 행 높이 약 48px · 최대 20 + 현재 · 복원 확인 창 없음</td><td>▾ → 버전 이력 보기 → 행 선택(미리보기) → 이 버전으로 복원</td><td><span class="st">결정 전</span></td></tr>
+    <tr><td>진입점·표시 조건</td><td>프로젝트 메뉴 <code>버전 이력 보기</code>, 클라우드 프로젝트만</td><td>—</td><td>—</td><td>F6-1 D3 예약 자리, 명세 §5.1</td><td>—</td><td>위 흐름</td><td><span class="st">확인</span></td></tr>
+    <tr><td>복원 확인 창</td><td>없음(되돌릴 수 있음)</td><td>—</td><td>확인 창</td><td>직전 상태가 이력에 남음(S-되돌리기), 명세 §1 기본값</td><td>—</td><td>복원 → 안내 한 줄</td><td><span class="st">확인</span></td></tr>
+    <tr><td>예외 상태 문구·표찰·시각 표기</td><td>위 예외 장면 문구</td><td>—</td><td>—</td><td>묻지 않음</td><td>상대 시각 + 절대 시각 툴팁</td><td>—</td><td><span class="st">기본값(AI)</span></td></tr>
+  </table></div>
+</section>
+</main>
+
+<script>
+/* ---------- 시안 틀(선택 상자·채택 표시) ---------- */
+function mark(el, id) {
+  el.querySelectorAll('.cand').forEach(function (c) {
+    c.classList.toggle('chosen', !!id && c.dataset.id === id);
+    var old = c.querySelector('.badge.adopted'); if (old) old.remove();
+    if (el.dataset.chosen && c.dataset.id === el.dataset.chosen) {
+      var s = document.createElement('span'); s.className = 'badge adopted'; s.textContent = '채택'; c.querySelector('h3').appendChild(s);
+    }
+  });
+  var sel = el.querySelector('select[data-for]'); if (sel && id) sel.value = id;
+}
+document.querySelectorAll('section.element').forEach(function (el) {
+  mark(el, el.dataset.chosen || '');
+  var sel = el.querySelector('select[data-for]');
+  if (!el.dataset.chosen) sel.insertAdjacentHTML('afterbegin', '<option value="" selected>(아직 고르지 않음)</option>');
+  sel.addEventListener('change', function () {
+    var t = el.querySelector('.cand[data-id="' + sel.value + '"]'); if (t) { t.scrollIntoView({ behavior:'smooth', block:'center' }); }
+    mark(el, sel.value || el.dataset.chosen);
+  });
+});
+
+/* ---------- 모의 이력(기존 revision 12가 현재, 이전 본문 4개) ---------- */
+var I = {
+  menu:'<svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>',
+  x:'<svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+  home:'<svg class="i" viewBox="0 0 16 16"><path d="M2 8l6-5 6 5M4 7v6h8V7"/></svg>'
+};
+/* 본문 모양 0~4: [x,y,w,h,종류] 보드 안 % */
+var BODY = [
+  [[8,10,50,10,'b'],[8,28,70,5,'l'],[8,38,60,5,'l'],[8,56,20,12,'']],
+  [[8,10,50,10,'b'],[8,28,70,5,'l'],[8,38,60,5,'l'],[8,56,26,12,'o'],[40,56,26,12,'']],
+  [[8,10,62,10,'b'],[8,28,84,5,'l'],[8,38,70,5,'l'],[8,56,26,12,'o'],[40,56,26,12,'']],
+  [[8,8,62,10,'b'],[8,24,84,5,'l'],[8,34,70,5,'l'],[8,48,40,24,''],[54,48,38,24,''],[8,80,26,10,'o']],
+  [[8,8,62,10,'b'],[8,24,84,5,'l'],[8,34,70,5,'l'],[8,48,26,24,''],[38,48,26,24,''],[68,48,24,24,''],[8,80,26,10,'o']]
+];
+function shapes(b) { return BODY[b].map(function (s) { return '<i class="' + s[4] + '" style="left:' + s[0] + '%;top:' + s[1] + '%;width:' + s[2] + '%;height:' + s[3] + '%"></i>'; }).join(''); }
+function fresh() {
+  return { cur:{ n:12, body:4, who:'나', ai:false, t:'방금', abs:'12월 5일 14:32' },
+    items:[
+      { n:11, body:3, who:'Claude Code', ai:true, t:'3분 전', abs:'12월 5일 14:29' },
+      { n:10, body:2, who:'나', ai:false, t:'20분 전', abs:'12월 5일 14:12' },
+      { n:9, body:1, who:'Claude Code', ai:true, t:'어제', abs:'12월 4일 18:40' },
+      { n:8, body:0, who:'지수', ai:false, t:'어제', abs:'12월 4일 11:05' } ],
+    sel:null, menu:false, open:false, restoring:false, toast:'' };
+}
+function rowsHTML(S) {
+  var all = [Object.assign({ isCur:true }, S.cur)].concat(S.items);
+  return all.map(function (r) {
+    var on = (S.sel === null && r.isCur) ? false : S.sel === r.n;
+    return '<button class="hrow' + (on ? ' sel' : '') + '" data-act="pick" data-n="' + r.n + '"' + (on ? ' aria-current="true"' : '') + ' title="' + r.abs + '"><span class="t"><b>' + r.t + ' · ' + r.who + '</b><span>REV ' + r.n + '</span></span>' + (r.ai ? '<span class="tag ai">AI</span>' : '') + (r.isCur ? '<span class="tag cur">현재</span>' : '') + '</button>';
+  }).join('');
+}
+function previewBody(S) { if (S.sel === null) return S.cur.body; var it = S.items.filter(function (x) { return x.n === S.sel; })[0]; return it ? it.body : S.cur.body; }
+function selItem(S) { return S.items.filter(function (x) { return x.n === S.sel; })[0] || null; }
+
+function chrome(S, inner, props) {
+  return '<div class="tb"><button class="ibtn" aria-label="Home">' + I.home + '</button><div class="tab">쇼핑몰 랜딩 시안 <span class="chip">저장됨</span></div><div class="right"><span class="chip">클라우드</span><button class="av" aria-label="계정">SC</button></div></div>' +
+    '<div class="ed"><div class="side"><div class="phead"><div class="prow"><span class="ptitle">쇼핑몰 랜딩 시안</span><button class="ibtn" data-act="menu" aria-label="프로젝트 메뉴" aria-expanded="' + S.menu + '">' + I.menu + '</button></div><div class="psub">FRAME · DEFAULT / HOVER</div></div><div class="ltabs"><b>레이어</b><span>파츠</span></div><div class="lrow">배경</div><div class="lrow">제목</div><div class="lrow">설명</div><div class="lrow dim">버튼 2</div></div>' +
+    inner + '</div>' +
+    (S.menu ? '<div class="menu" role="menu"><button class="mi" role="menuitem">이름 바꾸기</button><button class="mi hl" role="menuitem" data-act="open">버전 이력 보기</button><div class="msep"></div><button class="mi" role="menuitem">프로젝트 삭제</button></div>' : '') +
+    (S.toast ? '<div class="toast" role="status">' + S.toast + '</div>' : '');
+}
+function propsPanel() { return '<div class="props"><div class="xhead"><button class="primary" style="width:100%">내보내기</button></div><div class="fld">위치·크기<div></div></div><div class="fld">채움·선<div></div></div></div>'; }
+function footAction(S, big) {
+  var it = selItem(S);
+  return '<button class="primary" data-act="restore"' + (it && !S.restoring ? '' : ' disabled') + ' style="width:100%">' + (S.restoring ? '복원 중…' : '이 버전으로 복원') + '</button><div class="note">복원해도 지금 상태는 이력에 남아요.</div>';
+}
+
+function renderA(S) {
+  var left = '<div class="canvas">' + (S.open && S.sel !== null ? '<div class="band"><b style="font-weight:500">미리보기</b><span>REV ' + S.sel + ' · 편집 잠금</span><span class="px">ESC로 닫기</span></div>' : '') + '<div class="board" ' + (S.open && S.sel !== null ? 'style="top:48px"' : '') + '>' + shapes(previewBody(S)) + '</div><div class="dock"><span>−</span><span>100%</span><span>+</span></div></div>';
+  var right = S.open ? '<div class="props" style="width:288px"><div class="hhead"><h3>버전 이력</h3><button class="ibtn" data-act="close" aria-label="닫기">' + I.x + '</button></div><div class="hsub">이 프레임 · 최근 ' + (S.items.length + 1) + '개</div><div class="hlist" style="height:300px">' + rowsHTML(S) + '</div><div class="hfoot">' + footAction(S) + '</div></div>' : propsPanel();
+  return chrome(S, left + right);
+}
+function renderB(S) {
+  var base = '<div class="canvas"><div class="board">' + shapes(S.cur.body) + '</div><div class="dock"><span>−</span><span>100%</span><span>+</span></div></div>' + propsPanel();
+  var modal = '';
+  if (S.open) {
+    var pv = S.sel === null ? S.cur.body : previewBody(S);
+    var it = selItem(S);
+    modal = '<div class="scrim" data-act="scrim"><div class="dlg" role="dialog" aria-label="버전 이력"><div class="dh"><h3>버전 이력</h3><button class="ibtn" data-act="close" aria-label="닫기">' + I.x + '</button></div><div class="db"><div class="dl">' + rowsHTML(S) + '</div><div class="dp"><div class="pv">' + shapes(pv) + '</div><div class="acts"><span class="note">' + (it ? 'REV ' + it.n + ' · ' + it.abs + ' · 읽기 전용' : '지금 상태예요. 행을 눌러 이전 모습을 보세요.') + '</span><button class="sec-btn" data-act="close">닫기</button><button class="primary" data-act="restore"' + (it && !S.restoring ? '' : ' disabled') + '>' + (S.restoring ? '복원 중…' : '이 버전으로 복원') + '</button></div></div></div></div></div>';
+  }
+  return chrome(S, base) + modal;
+}
+function renderC(S) {
+  var prev = S.open && S.sel !== null;
+  var canvas = '<div class="canvas">' + (prev ? '<div class="band"><b style="font-weight:500">미리보기</b><span>REV ' + S.sel + ' · 편집 잠금</span><span class="px">ESC로 닫기</span></div>' : '') + '<div class="board" style="' + (prev ? 'top:48px;' : '') + (S.open ? 'bottom:128px' : '') + '">' + shapes(previewBody(S)) + '</div>' +
+    (S.open ? stripC(S) : '<div class="dock"><span>−</span><span>100%</span><span>+</span></div>') + '</div>';
+  return chrome(S, canvas + propsPanel());
+}
+function stripC(S) {
+  var all = [Object.assign({ isCur:true }, S.cur)].concat(S.items).reverse();
+  var it = selItem(S);
+  var dots = all.map(function (r) {
+    var sel = S.sel === r.n;
+    return '<button class="dot' + (r.ai ? ' ai' : '') + (sel ? ' sel' : '') + (r.isCur ? ' cur' : '') + '" data-act="pick" data-n="' + r.n + '" title="' + r.abs + ' · ' + r.who + '"><i></i>' + (r.isCur ? '현재' : r.t) + '</button>';
+  }).join('');
+  return '<div class="strip"><div class="top"><b style="font-weight:500">버전 이력</b><span style="color:var(--muted)">' + (it ? it.t + ' · ' + it.who + (it.ai ? ' · AI' : '') : '점을 눌러 이전 모습을 보세요') + '</span><span class="sp"><button class="sec-btn" data-act="close">닫기</button><button class="primary" data-act="restore"' + (it && !S.restoring ? '' : ' disabled') + '>' + (S.restoring ? '복원 중…' : '복원') + '</button></span></div><div class="track">' + dots + '</div></div>';
+}
+
+var RENDER = { A:renderA, B:renderB, C:renderC };
+document.querySelectorAll('.app[data-mode]').forEach(function (app) {
+  var S = fresh(); app._S = S;
+  function draw() { app.innerHTML = RENDER[app.dataset.mode](S); }
+  app.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-act]'); if (!t) return;
+    var a = t.dataset.act;
+    if (a === 'scrim') { if (e.target === t) { S.open = false; S.sel = null; } }
+    if (a === 'menu') S.menu = !S.menu;
+    if (a === 'open') { S.menu = false; S.open = true; S.sel = null; S.toast = ''; }
+    if (a === 'close') { S.open = false; S.sel = null; }
+    if (a === 'pick') { var n = +t.dataset.n; S.sel = (n === S.cur.n) ? null : n; }
+    if (a === 'restore' && !t.disabled && !S.restoring) {
+      var it = selItem(S); if (!it) return;
+      S.restoring = true; draw();
+      setTimeout(function () {
+        S.items.unshift({ n:S.cur.n, body:S.cur.body, who:S.cur.who, ai:S.cur.ai, t:'방금', abs:'지금' });
+        S.cur = { n:S.cur.n + 1, body:it.body, who:'나', ai:false, t:'방금', abs:'지금' };
+        S.restoring = false; S.sel = null; S.toast = '복원했어요. 복원 전 상태는 이력에 남아 있어요.';
+        if (app.dataset.mode === 'B') S.open = false;
+        draw(); clearTimeout(app._t); app._t = setTimeout(function () { S.toast = ''; draw(); }, 2600);
+      }, 600);
+      return;
+    }
+    draw();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.open) { S.open = false; S.sel = null; draw(); } });
+  draw();
+});
+
+/* ---------- 예외 장면(패널 기준) ---------- */
+var EX = {
+  loading:{ body:'<div class="hstate">이력을 불러오는 중…</div>', foot:'<button class="primary" disabled style="width:100%">이 버전으로 복원</button>', note:'R17 응답 전. 복원 버튼은 비활성. 프레임·프로젝트를 바꾸면 이 목록 요청은 버려지고 새로 읽어요(늦은 응답이 덮어쓰지 않음).' },
+  error:{ body:'<div class="hstate">이력을 불러오지 못했어요.<br><button class="sec-btn">다시 시도</button></div>', foot:'<button class="primary" disabled style="width:100%">이 버전으로 복원</button>', note:'네트워크·서버 오류. 목록 자리에 오류 + 다시 시도. 편집은 그대로 계속 가능해요(패널만 실패).' },
+  empty:{ body:'<div class="hstate">아직 이력이 없어요<br><span style="font-size:11px">저장할 때마다 이전 상태가 이곳에 쌓여요.</span></div>', foot:'<button class="primary" disabled style="width:100%">이 버전으로 복원</button>', note:'프레임이 한 번도 덮어쓰여지지 않았을 때. 맨 위 “현재”만 있고 복원할 버전이 없어요.' },
+  restoring:{ body:'rows', foot:'<button class="primary" disabled style="width:100%">복원 중…</button><div class="note">복원 중에는 목록·버튼이 잠겨요.</div>', note:'연타해도 요청은 1번(같은 saveId). 응답이 유실되면 같은 saveId로 다시 보내 1번만 적용돼요.' },
+  dirty:{ body:'rows', foot:'<button class="primary" disabled style="width:100%">이 버전으로 복원</button><div class="note" style="color:var(--ink)">먼저 저장이 끝나야 해요. 잠시만 기다려 주세요.</div>', note:'로컬 미반영 변경이 있으면 복원을 막고 이유를 보여 줘요(저장이 끝나면 자동으로 풀림).' },
+  offline:{ body:'<div class="hstate">오프라인이라 이력을 볼 수 없어요.<br><span style="font-size:11px">연결되면 자동으로 다시 불러와요.</span></div>', foot:'<button class="primary" disabled style="width:100%">이 버전으로 복원</button>', note:'프로젝트 메뉴의 <b>버전 이력 보기</b> 줄도 <code>aria-disabled</code>이고 이유를 안내해요. 충돌 차단 중에도 같아요.' },
+  conflict:{ body:'rows', foot:'<div class="note" style="color:var(--ink)">다른 곳에서 먼저 바뀌었어요. 최신 상태를 불러온 뒤 다시 시도해 주세요.</div><button class="sec-btn" style="width:100%">최신 상태 불러오기</button>', note:'복원 중 409(REVISION_CONFLICT). 자동 재시도 없음 — 기존 충돌 창과 같은 문구·흐름으로 연결돼요.' },
+  auth:{ body:'<div class="hstate">로그인이 만료됐어요.<br><button class="sec-btn">다시 로그인</button></div>', foot:'', note:'401은 기존 “다시 로그인” 흐름과 같아요. 로컬에서 하던 편집은 보존돼요.' }
+};
+function demoRows() { var S = fresh(); S.sel = 10; return rowsHTML(S); }
+function drawEx(k) {
+  var e = EX[k];
+  document.getElementById('exbox').innerHTML = '<div class="hhead"><h3>버전 이력</h3><button class="ibtn" aria-label="닫기">' + I.x + '</button></div><div class="hsub">이 프레임</div><div class="hlist" style="height:200px">' + (e.body === 'rows' ? demoRows() : e.body) + '</div>' + (e.foot ? '<div class="hfoot">' + e.foot + '</div>' : '');
+  document.getElementById('exnote').innerHTML = e.note;
+}
+document.querySelectorAll('#exTabs button').forEach(function (b) {
+  b.addEventListener('click', function () {
+    document.querySelectorAll('#exTabs button').forEach(function (x) { x.setAttribute('aria-pressed', x === b); });
+    drawEx(b.dataset.ex);
+  });
+});
+drawEx('loading');
+</script>
+</body>
+</html>
