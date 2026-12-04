@@ -1,0 +1,859 @@
+{
+ "cases": [
+  {
+   "name": "일반 HTML",
+   "content": {
+    "board": {
+     "source": {
+      "fileName": "memo.html",
+      "viewportWidth": 390,
+      "pageHeight": 844,
+      "sha256": "abc"
+     },
+     "artboard": {
+      "width": 390,
+      "height": 844,
+      "background": "#FFFFFF"
+     },
+     "warnings": [],
+     "backgroundAsset": "sha256:{{BG}}",
+     "original": [
+      {
+       "id": "t1",
+       "kind": "text",
+       "name": "text · 안녕",
+       "origin": "imported",
+       "source": {
+        "tag": "p",
+        "selector": "main > p",
+        "text": "안녕",
+        "bbox": {
+         "x": 20,
+         "y": 40,
+         "w": 200,
+         "h": 24
+        }
+       },
+       "bbox": {
+        "x": 20,
+        "y": 40,
+        "w": 200,
+        "h": 24,
+        "rotation": 0
+       },
+       "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": {
+        "content": "안녕",
+        "fontFamily": "Noto Sans KR",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "color": "#1D1D1F",
+        "align": "left",
+        "lineHeight": 1.4,
+        "letterSpacing": 0
+       },
+       "original": {
+        "bbox": {
+         "x": 20,
+         "y": 40,
+         "w": 200,
+         "h": 24,
+         "rotation": 0
+        },
+        "style": {
+         "fill": null,
+         "stroke": null,
+         "strokeWidth": 0,
+         "radius": 0,
+         "opacity": 1,
+         "shadow": null
+        },
+        "text": {
+         "content": "안녕",
+         "fontFamily": "Noto Sans KR",
+         "fontSize": 15,
+         "fontWeight": 400,
+         "color": "#1D1D1F",
+         "align": "left",
+         "lineHeight": 1.4,
+         "letterSpacing": 0
+        }
+       }
+      },
+      {
+       "id": "b1",
+       "kind": "button",
+       "name": "button · 담기",
+       "origin": "imported",
+       "source": {
+        "tag": "button",
+        "selector": "main > button",
+        "text": "담기",
+        "bbox": {
+         "x": 20,
+         "y": 100,
+         "w": 120,
+         "h": 40
+        }
+       },
+       "bbox": {
+        "x": 20,
+        "y": 100,
+        "w": 120,
+        "h": 40,
+        "rotation": 0
+       },
+       "style": {
+        "fill": "#FB5102",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": {
+        "content": "담기",
+        "fontFamily": "Noto Sans KR",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "color": "#1D1D1F",
+        "align": "left",
+        "lineHeight": 1.4,
+        "letterSpacing": 0
+       },
+       "original": {
+        "bbox": {
+         "x": 20,
+         "y": 100,
+         "w": 120,
+         "h": 40,
+         "rotation": 0
+        },
+        "style": {
+         "fill": "#FB5102",
+         "stroke": null,
+         "strokeWidth": 0,
+         "radius": 9999,
+         "opacity": 1,
+         "shadow": null
+        },
+        "text": {
+         "content": "담기",
+         "fontFamily": "Noto Sans KR",
+         "fontSize": 15,
+         "fontWeight": 400,
+         "color": "#1D1D1F",
+         "align": "left",
+         "lineHeight": 1.4,
+         "letterSpacing": 0
+        }
+       }
+      },
+      {
+       "id": "img1",
+       "kind": "image",
+       "name": "image · img1",
+       "origin": "imported",
+       "source": {
+        "tag": "img",
+        "selector": "main > img",
+        "text": null,
+        "bbox": {
+         "x": 20,
+         "y": 160,
+         "w": 100,
+         "h": 100
+        }
+       },
+       "bbox": {
+        "x": 20,
+        "y": 160,
+        "w": 100,
+        "h": 100,
+        "rotation": 0
+       },
+       "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": null,
+       "original": {
+        "bbox": {
+         "x": 20,
+         "y": 160,
+         "w": 100,
+         "h": 100,
+         "rotation": 0
+        },
+        "style": {
+         "fill": null,
+         "stroke": null,
+         "strokeWidth": 0,
+         "radius": 0,
+         "opacity": 1,
+         "shadow": null
+        },
+        "text": null
+       },
+       "imageAsset": "sha256:{{IMG}}"
+      }
+     ]
+    },
+    "nodes": [
+     {
+      "id": "b1",
+      "kind": "button",
+      "name": "button · 담기",
+      "origin": "imported",
+      "source": {
+       "tag": "button",
+       "selector": "main > button",
+       "text": "담기",
+       "bbox": {
+        "x": 20,
+        "y": 100,
+        "w": 120,
+        "h": 40
+       }
+      },
+      "bbox": {
+       "x": 20,
+       "y": 100,
+       "w": 130,
+       "h": 40,
+       "rotation": 0
+      },
+      "style": {
+       "fill": "#FB5102",
+       "stroke": null,
+       "strokeWidth": 0,
+       "radius": 9999,
+       "opacity": 1,
+       "shadow": null,
+       "glass": {
+        "blur": 8,
+        "tint": "#FFFFFF",
+        "tintOpacity": 0.2,
+        "highlight": 0.4
+       }
+      },
+      "text": {
+       "content": "담기",
+       "fontFamily": "Noto Sans KR",
+       "fontSize": 15,
+       "fontWeight": 400,
+       "color": "#1D1D1F",
+       "align": "left",
+       "lineHeight": 1.4,
+       "letterSpacing": 0
+      },
+      "original": {
+       "bbox": {
+        "x": 20,
+        "y": 100,
+        "w": 120,
+        "h": 40,
+        "rotation": 0
+       },
+       "style": {
+        "fill": "#FB5102",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": {
+        "content": "담기",
+        "fontFamily": "Noto Sans KR",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "color": "#1D1D1F",
+        "align": "left",
+        "lineHeight": 1.4,
+        "letterSpacing": 0
+       }
+      },
+      "icons": [
+       {
+        "asset": "sha256:{{IMG}}",
+        "bbox": {
+         "x": 4,
+         "y": 4,
+         "w": 16,
+         "h": 16
+        }
+       }
+      ]
+     },
+     {
+      "id": "t1",
+      "kind": "text",
+      "name": "text · 안녕",
+      "origin": "imported",
+      "source": {
+       "tag": "p",
+       "selector": "main > p",
+       "text": "안녕",
+       "bbox": {
+        "x": 20,
+        "y": 40,
+        "w": 200,
+        "h": 24
+       }
+      },
+      "bbox": {
+       "x": 20.3,
+       "y": 40,
+       "w": 200,
+       "h": 24,
+       "rotation": 0
+      },
+      "style": {
+       "fill": null,
+       "stroke": null,
+       "strokeWidth": 0,
+       "radius": 0,
+       "opacity": 1,
+       "shadow": null
+      },
+      "text": null,
+      "original": {
+       "bbox": {
+        "x": 20,
+        "y": 40,
+        "w": 200,
+        "h": 24,
+        "rotation": 0
+       },
+       "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": {
+        "content": "안녕",
+        "fontFamily": "Noto Sans KR",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "color": "#1D1D1F",
+        "align": "left",
+        "lineHeight": 1.4,
+        "letterSpacing": 0
+       }
+      }
+     },
+     {
+      "id": "d1",
+      "kind": "box",
+      "name": "box · 마스크",
+      "origin": "drawn",
+      "source": null,
+      "bbox": {
+       "x": 200,
+       "y": 160,
+       "w": 80,
+       "h": 80,
+       "rotation": 0
+      },
+      "style": {
+       "fill": "#FFFFFF",
+       "stroke": null,
+       "strokeWidth": 0,
+       "radius": 0,
+       "opacity": 1,
+       "shadow": null
+      },
+      "text": null,
+      "groupId": "g1"
+     },
+     {
+      "id": "n-new",
+      "kind": "box",
+      "name": "box · 새",
+      "origin": "drawn",
+      "source": null,
+      "bbox": {
+       "x": 10,
+       "y": 10,
+       "w": 50,
+       "h": 50,
+       "rotation": 0
+      },
+      "style": {
+       "fill": "#000000",
+       "stroke": null,
+       "strokeWidth": 0,
+       "radius": 0,
+       "opacity": 1,
+       "shadow": null
+      },
+      "text": null,
+      "groupId": "g1"
+     }
+    ],
+    "groups": [
+     {
+      "id": "g1",
+      "name": "묶음"
+     }
+    ]
+   },
+   "frame": null
+  },
+  {
+   "name": "오버레이 프레임",
+   "content": {
+    "board": {
+     "source": {
+      "fileName": "memo.html",
+      "viewportWidth": 390,
+      "pageHeight": 844,
+      "sha256": "abc"
+     },
+     "artboard": {
+      "width": 390,
+      "height": 844,
+      "background": "#FFFFFF"
+     },
+     "warnings": [],
+     "backgroundAsset": "sha256:{{BG}}",
+     "original": [
+      {
+       "id": "t1",
+       "kind": "text",
+       "name": "text · 안녕",
+       "origin": "imported",
+       "source": {
+        "tag": "p",
+        "selector": "main > p",
+        "text": "안녕",
+        "bbox": {
+         "x": 20,
+         "y": 40,
+         "w": 200,
+         "h": 24
+        }
+       },
+       "bbox": {
+        "x": 20,
+        "y": 40,
+        "w": 200,
+        "h": 24,
+        "rotation": 0
+       },
+       "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": {
+        "content": "안녕",
+        "fontFamily": "Noto Sans KR",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "color": "#1D1D1F",
+        "align": "left",
+        "lineHeight": 1.4,
+        "letterSpacing": 0
+       },
+       "original": {
+        "bbox": {
+         "x": 20,
+         "y": 40,
+         "w": 200,
+         "h": 24,
+         "rotation": 0
+        },
+        "style": {
+         "fill": null,
+         "stroke": null,
+         "strokeWidth": 0,
+         "radius": 0,
+         "opacity": 1,
+         "shadow": null
+        },
+        "text": {
+         "content": "안녕",
+         "fontFamily": "Noto Sans KR",
+         "fontSize": 15,
+         "fontWeight": 400,
+         "color": "#1D1D1F",
+         "align": "left",
+         "lineHeight": 1.4,
+         "letterSpacing": 0
+        }
+       }
+      },
+      {
+       "id": "b1",
+       "kind": "button",
+       "name": "button · 담기",
+       "origin": "imported",
+       "source": {
+        "tag": "button",
+        "selector": "main > button",
+        "text": "담기",
+        "bbox": {
+         "x": 20,
+         "y": 100,
+         "w": 120,
+         "h": 40
+        }
+       },
+       "bbox": {
+        "x": 20,
+        "y": 100,
+        "w": 120,
+        "h": 40,
+        "rotation": 0
+       },
+       "style": {
+        "fill": "#FB5102",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": {
+        "content": "담기",
+        "fontFamily": "Noto Sans KR",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "color": "#1D1D1F",
+        "align": "left",
+        "lineHeight": 1.4,
+        "letterSpacing": 0
+       },
+       "original": {
+        "bbox": {
+         "x": 20,
+         "y": 100,
+         "w": 120,
+         "h": 40,
+         "rotation": 0
+        },
+        "style": {
+         "fill": "#FB5102",
+         "stroke": null,
+         "strokeWidth": 0,
+         "radius": 9999,
+         "opacity": 1,
+         "shadow": null
+        },
+        "text": {
+         "content": "담기",
+         "fontFamily": "Noto Sans KR",
+         "fontSize": 15,
+         "fontWeight": 400,
+         "color": "#1D1D1F",
+         "align": "left",
+         "lineHeight": 1.4,
+         "letterSpacing": 0
+        }
+       }
+      },
+      {
+       "id": "img1",
+       "kind": "image",
+       "name": "image · img1",
+       "origin": "imported",
+       "source": {
+        "tag": "img",
+        "selector": "main > img",
+        "text": null,
+        "bbox": {
+         "x": 20,
+         "y": 160,
+         "w": 100,
+         "h": 100
+        }
+       },
+       "bbox": {
+        "x": 20,
+        "y": 160,
+        "w": 100,
+        "h": 100,
+        "rotation": 0
+       },
+       "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": null,
+       "original": {
+        "bbox": {
+         "x": 20,
+         "y": 160,
+         "w": 100,
+         "h": 100,
+         "rotation": 0
+        },
+        "style": {
+         "fill": null,
+         "stroke": null,
+         "strokeWidth": 0,
+         "radius": 0,
+         "opacity": 1,
+         "shadow": null
+        },
+        "text": null
+       },
+       "imageAsset": "sha256:{{IMG}}"
+      }
+     ]
+    },
+    "nodes": [
+     {
+      "id": "t1",
+      "kind": "text",
+      "name": "text · 안녕",
+      "origin": "imported",
+      "source": {
+       "tag": "p",
+       "selector": "main > p",
+       "text": "안녕",
+       "bbox": {
+        "x": 20,
+        "y": 40,
+        "w": 200,
+        "h": 24
+       }
+      },
+      "bbox": {
+       "x": 20,
+       "y": 40,
+       "w": 200,
+       "h": 24,
+       "rotation": 0
+      },
+      "style": {
+       "fill": null,
+       "stroke": null,
+       "strokeWidth": 0,
+       "radius": 0,
+       "opacity": 1,
+       "shadow": null
+      },
+      "text": {
+       "content": "안녕",
+       "fontFamily": "Noto Sans KR",
+       "fontSize": 15,
+       "fontWeight": 400,
+       "color": "#1D1D1F",
+       "align": "left",
+       "lineHeight": 1.4,
+       "letterSpacing": 0
+      },
+      "original": {
+       "bbox": {
+        "x": 20,
+        "y": 40,
+        "w": 200,
+        "h": 24,
+        "rotation": 0
+       },
+       "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": {
+        "content": "안녕",
+        "fontFamily": "Noto Sans KR",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "color": "#1D1D1F",
+        "align": "left",
+        "lineHeight": 1.4,
+        "letterSpacing": 0
+       }
+      }
+     },
+     {
+      "id": "b1",
+      "kind": "button",
+      "name": "button · 담기",
+      "origin": "imported",
+      "source": {
+       "tag": "button",
+       "selector": "main > button",
+       "text": "담기",
+       "bbox": {
+        "x": 20,
+        "y": 100,
+        "w": 120,
+        "h": 40
+       }
+      },
+      "bbox": {
+       "x": 20,
+       "y": 100,
+       "w": 120,
+       "h": 40,
+       "rotation": 0
+      },
+      "style": {
+       "fill": "#FB5102",
+       "stroke": null,
+       "strokeWidth": 0,
+       "radius": 9999,
+       "opacity": 1,
+       "shadow": null
+      },
+      "text": {
+       "content": "담기",
+       "fontFamily": "Noto Sans KR",
+       "fontSize": 15,
+       "fontWeight": 400,
+       "color": "#1D1D1F",
+       "align": "left",
+       "lineHeight": 1.4,
+       "letterSpacing": 0
+      },
+      "original": {
+       "bbox": {
+        "x": 20,
+        "y": 100,
+        "w": 120,
+        "h": 40,
+        "rotation": 0
+       },
+       "style": {
+        "fill": "#FB5102",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": {
+        "content": "담기",
+        "fontFamily": "Noto Sans KR",
+        "fontSize": 15,
+        "fontWeight": 400,
+        "color": "#1D1D1F",
+        "align": "left",
+        "lineHeight": 1.4,
+        "letterSpacing": 0
+       }
+      }
+     },
+     {
+      "id": "img1",
+      "kind": "image",
+      "name": "image · img1",
+      "origin": "imported",
+      "source": {
+       "tag": "img",
+       "selector": "main > img",
+       "text": null,
+       "bbox": {
+        "x": 20,
+        "y": 160,
+        "w": 100,
+        "h": 100
+       }
+      },
+      "bbox": {
+       "x": 20,
+       "y": 160,
+       "w": 100,
+       "h": 100,
+       "rotation": 0
+      },
+      "style": {
+       "fill": null,
+       "stroke": null,
+       "strokeWidth": 0,
+       "radius": 0,
+       "opacity": 1,
+       "shadow": null
+      },
+      "text": null,
+      "original": {
+       "bbox": {
+        "x": 20,
+        "y": 160,
+        "w": 100,
+        "h": 100,
+        "rotation": 0
+       },
+       "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+       },
+       "text": null
+      },
+      "imageAsset": "sha256:{{IMG}}"
+     },
+     {
+      "id": "d1",
+      "kind": "box",
+      "name": "box · 마스크",
+      "origin": "drawn",
+      "source": null,
+      "bbox": {
+       "x": 200,
+       "y": 160,
+       "w": 80,
+       "h": 80,
+       "rotation": 0
+      },
+      "style": {
+       "fill": "#FFFFFF",
+       "stroke": null,
+       "strokeWidth": 0,
+       "radius": 0,
+       "opacity": 1,
+       "shadow": null
+      },
+      "text": null,
+      "groupId": "g1"
+     }
+    ],
+    "groups": [
+     {
+      "id": "g1",
+      "name": "묶음"
+     }
+    ]
+   },
+   "frame": {
+    "variantId": "A",
+    "stateId": "modal",
+    "kind": "overlay",
+    "baseStateId": "default"
+   }
+  }
+ ]
+}

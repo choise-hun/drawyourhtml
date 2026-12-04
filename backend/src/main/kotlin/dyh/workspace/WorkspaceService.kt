@@ -442,9 +442,12 @@ class WorkspaceService(
         )
     }
 
-    /** R8. 본문은 gzip 그대로 돌려준다(해제는 호출자가 트랜잭션 밖에서) */
-    suspend fun getFrame(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey): FrameRow = dbQuery(database()) {
-        requireMember(projectId, userId)
+    /**
+     * R8. 본문은 gzip 그대로 돌려준다(해제는 호출자가 트랜잭션 밖에서).
+     * [writer] = F6-3 AI 쓰기 전 읽기: viewer는 검증보다 먼저 403(READ_ONLY)
+     */
+    suspend fun getFrame(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, writer: Boolean = false): FrameRow = dbQuery(database()) {
+        if (writer) requireWriter(projectId, userId) else requireMember(projectId, userId)
         val current = projectRow(projectId)[ProjectsTable.documentId]
         if (current != documentId) throw documentReplaced(current)
         val f = FramesTable.selectAll().where { frameWhere(projectId, documentId, key) }.singleOrNull()
