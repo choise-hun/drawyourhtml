@@ -1,6 +1,6 @@
 # F5-2 결과 — 서버 작업공간 API (R1~R16)
 
-- **대상:** 브랜치 `step/F5-2` (base `main` `7ebf7e6`), 시니어 구현 커밋 `d5aa606`·`d9a0c03`, 주니어 테스트 수정 커밋 `b454364`
+- **대상:** 브랜치 `step/F5-2` (base `main` `7ebf7e6`), 시니어 구현 커밋 `d5aa606`·`d9a0c03`, 주니어 테스트 수정 커밋 `b454364`, 문서 커밋 `422b537`, PR [#21](https://github.com/choise-hun/drawyourhtml/pull/21)
 - **환경:** Windows, JDK `21`, Docker (`postgres:16-alpine` 임시 컨테이너), Node.js
 - **수행:** Claude Opus 5.5(시니어 직접 구현·실측·표적/변이 검증, 2026-12-04), Gemini(주니어 4단계 전체 회귀·T20 수정·결과 문서·PR·CI 마무리, 2026-12-04)
 
@@ -138,4 +138,16 @@ $ npm test
 
 ## 6. 리뷰·CI
 
-- PR 생성 및 CI 완료 후 기록한다.
+- **CI 결과(커밋 `422b537`, 실행 [47267178904](https://github.com/choise-hun/drawyourhtml/actions/runs/47267178904)):**
+  - `Detect code changes` pass (5s)
+  - `Kotlin test (JDK 21)` pass (1m13s, 건너뛰지 않음)
+  - `Test (Node 22)` pass (10s)
+  - `E2E (Playwright) (1)~(16)` 전부 pass
+  - `CI ok` pass (2s)
+- **Codex 자동 리뷰(커밋 `422b537`, 2026-12-04):** P2 3건 — 실제 코드 대조 결과 모두 타당한 PostgreSQL 격리 수준·잠금 순서·동시성 경합 결함으로 확인됨. 동시성·트랜잭션 설계 판단과 경합 회귀 테스트가 필요하므로 **시니어 3-P**로 인계한다.
+
+| # | 위치 | 지적 요지 | 판단 | 처리 근거 |
+| --- | --- | --- | --- | --- |
+| 1 | `WorkspaceService.kt:279` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329905)) | `GET /document`에서 `READ COMMITTED` 아래 `projectRow`와 `FramesTable` 조회 사이에 문서 교체가 커밋되면 옛 문서 메타 + 빈 프레임 목록 반환 가능 | 타당 | 시니어 3-P 인계(일관 스냅샷·잠금 순서·교착 방지 검토 및 동시성 회귀 테스트 필요) |
+| 2 | `PartService.kt:88` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329918)) | 파츠 199개 상태에서 다른 ID 동시 PUT 시 `count()` 경합으로 200개 상한(`PART_LIMIT`) 초과 가능 | 타당 | 시니어 3-P 인계(프로젝트 범위 잠금 직렬화·교착 방지 및 동시성 회귀 테스트 필요) |
+| 3 | `WorkspaceService.kt:200` ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/21#discussion_r4795329924)) | 프로젝트 9개 상태에서 같은 새 ID 중복 생성 경합 시 user 잠금 획득 후 `existing` 재조회 없이 `PROJECT_LIMIT` 409 발생 가능 | 타당 | 시니어 3-P 인계(잠금 획득 후 재생 재확인 및 동시성 회귀 테스트 필요) |
