@@ -147,7 +147,7 @@ export function McpSettings({
     setError('');
     try {
       let t: McpTicket | null = ticket;
-      if (!t || Date.now() >= Date.parse(t.expiresAt) - 5_000) {
+      if (!t || Date.now() >= Date.parse(t.expiresAt)) {
         t = await issueTicket();
         if (!t) return;
       }
