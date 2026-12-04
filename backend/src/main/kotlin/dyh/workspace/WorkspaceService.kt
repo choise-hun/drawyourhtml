@@ -1,0 +1,536 @@
+package dyh.workspace
+
+import dyh.api.Conflict
+import dyh.api.Forbidden
+import dyh.api.InvalidInputException
+import dyh.api.NotFoundException
+import dyh.api.PayloadTooLarge
+import dyh.api.ServiceUnavailableException
+import dyh.db.DatabaseFactory.dbQuery
+import dyh.db.FrameHistoryTable
+import dyh.db.FramesTable
+import dyh.db.ProjectAssetsTable
+import dyh.db.ProjectMembersTable
+import dyh.db.ProjectsTable
+import dyh.db.UsersTable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import org.jetbrains.exposed.sql.*
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
+import org.jetbrains.exposed.sql.statements.StatementType
+import org.jetbrains.exposed.sql.transactions.TransactionManager
+import org.jetbrains.exposed.sql.vendors.ForUpdateOption
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+// ── 서비스 공통(같은 dbQuery 안에서만 부른다) ──
+
+const val PROJECT_NOT_FOUND = "프로젝트를 찾을 수 없습니다."
+const val FRAME_NOT_FOUND = "프레임을 찾을 수 없습니다."
+
+/** 비멤버·미존재·형식 틀린 id 모두 같은 404(불변식 7) */
+fun projectNotFound() = NotFoundException(PROJECT_NOT_FOUND)
+
+internal fun ts(i: Instant): OffsetDateTime = OffsetDateTime.ofInstant(i, ZoneOffset.UTC)
+
+internal fun iso(t: OffsetDateTime): String = t.toInstant().toString()
+
+/** DB(timestamptz)가 마이크로초까지 담으므로 같은 값을 응답·재생 응답에 주도록 자른다 */
+internal fun Clock.nowMicros(): Instant = instant().truncatedTo(ChronoUnit.MICROS)
+
+internal fun roleOf(projectId: UUID, userId: UUID): Role? =
+    ProjectMembersTable.select(ProjectMembersTable.role)
+        .where { (ProjectMembersTable.projectId eq projectId) and (ProjectMembersTable.userId eq userId) }
+        .singleOrNull()
+        ?.let { Role.fromDb(it[ProjectMembersTable.role]) }
+
+internal fun requireMember(projectId: UUID, userId: UUID): Role = roleOf(projectId, userId) ?: throw projectNotFound()
+
+internal fun requireWriter(projectId: UUID, userId: UUID): Role {
+    val role = requireMember(projectId, userId)
+    if (role == Role.VIEWER) throw Forbidden("READ_ONLY", "보기 권한만 있어 바꿀 수 없습니다.")
+    return role
+}
+
+/**
+ * 잠금 순서(§6): 프레임·프로젝트 행을 바꾸는 쓰기는 프로젝트 행을 먼저 `FOR NO KEY UPDATE`로 잡는다.
+ * 멤버·자산·이력의 FK 삽입(KEY SHARE)은 막지 않는다. 프로젝트가 동시에 지워졌으면 404
+ */
+internal fun lockProject(projectId: UUID): ResultRow =
+    ProjectsTable.selectAll().where { ProjectsTable.id eq projectId }
+        .forUpdate(ForUpdateOption.PostgreSQL.ForNoKeyUpdate())
+        .singleOrNull() ?: throw projectNotFound()
+
+internal fun userRefs(ids: Collection<UUID>): Map<UUID, UserRef> {
+    if (ids.isEmpty()) return emptyMap()
+    return UsersTable.select(UsersTable.id, UsersTable.displayName)
+        .where { UsersTable.id inList ids.toSet() }
+        .associate { it[UsersTable.id] to UserRef(it[UsersTable.id].toString(), it[UsersTable.displayName]) }
+}
+
+/** 프로젝트에 없는 자산 hex(요청 순서 유지). 바인드 변수 수를 넘지 않게 나눠 묻는다 */
+internal fun missingAssets(projectId: UUID, hashes: Collection<String>): List<String> {
+    if (hashes.isEmpty()) return emptyList()
+    val present = HashSet<String>()
+    for (chunk in hashes.toSet().chunked(1000)) {
+        ProjectAssetsTable.select(ProjectAssetsTable.sha256)
+            .where { (ProjectAssetsTable.projectId eq projectId) and (ProjectAssetsTable.sha256 inList chunk) }
+            .forEach { present += it[ProjectAssetsTable.sha256] }
+    }
+    return hashes.filter { it !in present }.distinct()
+}
+
+internal fun requireAssets(projectId: UUID, hashes: Collection<String>) {
+    val missing = missingAssets(projectId, hashes)
+    if (missing.isNotEmpty()) {
+        throw InvalidInputException(
+            "올라가지 않은 이미지가 있습니다.",
+            code = "ASSET_MISSING",
+            detail = buildJsonObject { putJsonArray("missing") { missing.forEach { add(JsonPrimitive(it)) } } }
+        )
+    }
+}
+
+/** W18 사용량: 소유자가 owner인 모든 프로젝트의 자산·현재 본문·이력·파츠 크기 열 합(큰 값은 해제하지 않는다) */
+internal fun ownerUsage(ownerId: UUID): Long {
+    val sql = """
+        WITH owned AS (SELECT project_id FROM project_members WHERE user_id = ? AND role = 'owner')
+        SELECT
+          (SELECT COALESCE(SUM(size_bytes), 0) FROM project_assets WHERE project_id IN (SELECT project_id FROM owned))
+        + (SELECT COALESCE(SUM(content_bytes), 0) FROM frames WHERE project_id IN (SELECT project_id FROM owned))
+        + (SELECT COALESCE(SUM(content_bytes), 0) FROM frame_history WHERE project_id IN (SELECT project_id FROM owned))
+        + (SELECT COALESCE(SUM(nodes_bytes), 0) FROM project_parts WHERE project_id IN (SELECT project_id FROM owned))
+    """.trimIndent()
+    return TransactionManager.current().exec(sql, listOf(UUIDColumnType() to ownerId), StatementType.SELECT) { rs ->
+        rs.next()
+        rs.getLong(1)
+    } ?: 0L
+}
+
+/**
+ * 저장량을 늘리는 쓰기의 소유자 상한(W18·W21). 줄이는 쓰기는 늘 통과. editor가 써도 **소유자** plan 기준.
+ * 동시 쓰기로 잠깐 넘을 수 있는 느슨한 상한
+ */
+internal fun quotaCheck(projectId: UUID, delta: Long, limitsOf: (Plan) -> PlanLimits) {
+    if (delta <= 0) return
+    val owner = ProjectMembersTable.join(UsersTable, JoinType.INNER, ProjectMembersTable.userId, UsersTable.id)
+        .select(UsersTable.id, UsersTable.plan)
+        .where { (ProjectMembersTable.projectId eq projectId) and (ProjectMembersTable.role eq Role.OWNER.db) }
+        .singleOrNull() ?: return
+    val limit = limitsOf(Plan.fromDb(owner[UsersTable.plan])).maxOwnerAssetBytes ?: return
+    val used = ownerUsage(owner[UsersTable.id])
+    if (used + delta > limit) {
+        throw PayloadTooLarge(
+            code = "QUOTA_EXCEEDED",
+            message = "저장 공간 한도를 넘었습니다.",
+            detail = buildJsonObject {
+                put("limitBytes", limit)
+                put("usedBytes", used)
+            }
+        )
+    }
+}
+
+internal fun userJson(ref: UserRef?): JsonObject? = ref?.let {
+    buildJsonObject {
+        put("id", it.id)
+        put("displayName", it.displayName)
+    }
+}
+
+/**
+ * 프로젝트·멤버십·문서·프레임·이력(§6). 본문 파싱·검증·재직렬화·gzip은 호출 전(트랜잭션 밖)에 끝나 있다.
+ */
+class WorkspaceService(
+    private val db: Database?,
+    private val clock: Clock = Clock.systemUTC(),
+    private val limitsOf: (Plan) -> PlanLimits = PlanLimits::of
+) {
+    companion object {
+        const val HISTORY_KEEP = 20
+        val SNAPSHOT_INTERVAL: Duration = Duration.ofMinutes(10)
+    }
+
+    private fun database(): Database = db ?: throw ServiceUnavailableException()
+
+    private fun projectDto(row: ResultRow, role: Role) = ProjectDto(
+        id = row[ProjectsTable.id].toString(),
+        name = row[ProjectsTable.name],
+        role = role.db,
+        createdAt = iso(row[ProjectsTable.createdAt]),
+        updatedAt = iso(row[ProjectsTable.updatedAt]),
+        documentId = row[ProjectsTable.documentId]?.toString()
+    )
+
+    private fun projectRow(projectId: UUID): ResultRow =
+        ProjectsTable.selectAll().where { ProjectsTable.id eq projectId }.singleOrNull() ?: throw projectNotFound()
+
+    suspend fun listProjects(userId: UUID): List<ProjectDto> = dbQuery(database()) {
+        ProjectsTable.join(ProjectMembersTable, JoinType.INNER, ProjectsTable.id, ProjectMembersTable.projectId)
+            .selectAll()
+            .where { ProjectMembersTable.userId eq userId }
+            .orderBy(ProjectsTable.createdAt to SortOrder.ASC, ProjectsTable.id to SortOrder.ASC)
+            .map { projectDto(it, Role.fromDb(it[ProjectMembersTable.role])) }
+    }
+
+    /** `true` = 새로 만듦(201), `false` = 같은 id에 이미 멤버(200 재생, 이름 안 바꿈). 재생은 개수 상한보다 먼저 */
+    suspend fun createProject(userId: UUID, req: ProjectCreateRequest): Pair<ProjectDto, Boolean> = dbQuery(database()) {
+        val now = ts(clock.nowMicros())
+        repeat(2) {
+            val existing = ProjectsTable.selectAll().where { ProjectsTable.id eq req.id }.singleOrNull()
+            if (existing != null) {
+                val role = roleOf(req.id, userId) ?: throw Conflict("ID_CONFLICT", "이미 쓰인 프로젝트 id입니다.")
+                return@dbQuery projectDto(existing, role) to false
+            }
+            // 같은 사용자의 동시 생성이 개수 상한을 함께 넘지 않게 사용자 행으로 직렬화한다
+            val plan = UsersTable.select(UsersTable.plan).where { UsersTable.id eq userId }
+                .forUpdate(ForUpdateOption.PostgreSQL.ForNoKeyUpdate())
+                .single()[UsersTable.plan]
+            val max = limitsOf(Plan.fromDb(plan)).maxOwnedProjects
+            if (max != null) {
+                val owned = ProjectMembersTable.selectAll()
+                    .where { (ProjectMembersTable.userId eq userId) and (ProjectMembersTable.role eq Role.OWNER.db) }
+                    .count()
+                if (owned >= max) {
+                    throw Conflict("PROJECT_LIMIT", "프로젝트는 ${max}개까지 만들 수 있습니다.", buildJsonObject { put("limit", max) })
+                }
+            }
+            val inserted = ProjectsTable.insertIgnore {
+                it[id] = req.id
+                it[name] = req.name
+                it[createdAt] = now
+                it[updatedAt] = now
+            }.insertedCount
+            if (inserted == 1) {
+                ProjectMembersTable.insert {
+                    it[projectId] = req.id
+                    it[ProjectMembersTable.userId] = userId
+                    it[role] = Role.OWNER.db
+                    it[createdAt] = now
+                }
+                return@dbQuery projectDto(projectRow(req.id), Role.OWNER) to true
+            }
+            // 동시 생성에 졌다: 처음 조회부터 한 번 더
+        }
+        error("프로젝트 생성 재시도 실패")
+    }
+
+    suspend fun getProject(userId: UUID, projectId: UUID): ProjectDto = dbQuery(database()) {
+        val role = requireMember(projectId, userId)
+        projectDto(projectRow(projectId), role)
+    }
+
+    /** 마지막 쓰기 우선(W20) */
+    suspend fun renameProject(userId: UUID, projectId: UUID, name: String): ProjectDto = dbQuery(database()) {
+        val role = requireWriter(projectId, userId)
+        val now = ts(clock.nowMicros())
+        ProjectsTable.update({ ProjectsTable.id eq projectId }) {
+            it[ProjectsTable.name] = name
+            it[updatedAt] = now
+        }
+        projectDto(projectRow(projectId), role)
+    }
+
+    /** owner만. 프레임·이력·자산·파츠·멤버는 FK 연쇄로 함께 지운다 */
+    suspend fun deleteProject(userId: UUID, projectId: UUID) = dbQuery(database()) {
+        val role = requireMember(projectId, userId)
+        if (role != Role.OWNER) throw Forbidden("OWNER_ONLY", "소유자만 삭제할 수 있습니다.")
+        ProjectsTable.deleteWhere { id eq projectId }
+        Unit
+    }
+
+    // ── 문서 ──
+
+    private class FrameRaw(
+        val variantId: String,
+        val stateId: String,
+        val label: String,
+        val kind: String,
+        val baseStateId: String?,
+        val actionsJson: String,
+        val revision: Long,
+        val updatedAt: String,
+        val updatedBy: UserRef?,
+        val source: String
+    )
+
+    private class DocumentRaw(
+        val documentId: UUID?,
+        val kind: String?,
+        val specVersion: Int?,
+        val variantsJson: String,
+        val updatedAt: String?,
+        val frames: List<FrameRaw>
+    )
+
+    private fun readDocument(projectId: UUID): DocumentRaw {
+        val p = projectRow(projectId)
+        val documentId = p[ProjectsTable.documentId] ?: return DocumentRaw(null, null, null, "[]", null, emptyList())
+        val rows = FramesTable.select(
+            FramesTable.variantId, FramesTable.stateId, FramesTable.label, FramesTable.kind, FramesTable.baseStateId,
+            FramesTable.actions, FramesTable.revision, FramesTable.updatedAt, FramesTable.updatedBy, FramesTable.writeSource
+        )
+            .where { (FramesTable.projectId eq projectId) and (FramesTable.documentId eq documentId) }
+            .orderBy(FramesTable.position to SortOrder.ASC)
+            .toList()
+        val users = userRefs(rows.mapNotNull { it[FramesTable.updatedBy] })
+        return DocumentRaw(
+            documentId = documentId,
+            kind = p[ProjectsTable.documentKind],
+            specVersion = p[ProjectsTable.specVersion],
+            variantsJson = p[ProjectsTable.documentVariants],
+            updatedAt = p[ProjectsTable.documentUpdatedAt]?.let(::iso),
+            frames = rows.map {
+                FrameRaw(
+                    variantId = it[FramesTable.variantId],
+                    stateId = it[FramesTable.stateId],
+                    label = it[FramesTable.label],
+                    kind = it[FramesTable.kind],
+                    baseStateId = it[FramesTable.baseStateId],
+                    actionsJson = it[FramesTable.actions],
+                    revision = it[FramesTable.revision],
+                    updatedAt = iso(it[FramesTable.updatedAt]),
+                    updatedBy = it[FramesTable.updatedBy]?.let { id -> users[id] },
+                    source = it[FramesTable.writeSource]
+                )
+            }
+        )
+    }
+
+    /** 저장된 JSON 문자열 해석은 트랜잭션 밖에서 */
+    private fun DocumentRaw.toDto() = DocumentDto(
+        documentId = documentId?.toString(),
+        kind = kind,
+        specVersion = specVersion,
+        variants = FrameContent.decodeVariants(variantsJson),
+        updatedAt = updatedAt,
+        frames = frames.map {
+            FrameSummary(
+                variantId = it.variantId,
+                stateId = it.stateId,
+                label = it.label,
+                kind = it.kind,
+                baseStateId = it.baseStateId,
+                actions = FrameContent.decodeActions(it.actionsJson),
+                revision = it.revision,
+                updatedAt = it.updatedAt,
+                updatedBy = it.updatedBy,
+                source = it.source
+            )
+        }
+    )
+
+    suspend fun getDocument(userId: UUID, projectId: UUID): DocumentDto = dbQuery(database()) {
+        requireMember(projectId, userId)
+        readDocument(projectId)
+    }.toDto()
+
+    /**
+     * 문서 교체(W10): 프로젝트 행 잠금 → 같은 documentId면 재생 → expected 불일치면 409 → 자산·상한 확인 →
+     * 옛 프레임(이력은 FK로 함께) 삭제 + 새 프레임 revision 1 삽입. 문서 생성은 이력을 만들지 않는다(W12)
+     */
+    suspend fun replaceDocument(userId: UUID, projectId: UUID, doc: PreparedDocument): DocumentDto = dbQuery(database()) {
+        requireWriter(projectId, userId)
+        val p = lockProject(projectId)
+        val req = doc.req
+        val current = p[ProjectsTable.documentId]
+        if (current == req.documentId) return@dbQuery readDocument(projectId)
+        if (current != req.expectedDocumentId) {
+            val by = p[ProjectsTable.documentUpdatedBy]?.let { userRefs(listOf(it))[it] }
+            throw Conflict(
+                "DOCUMENT_CONFLICT",
+                "다른 사람이 문서를 먼저 바꿨습니다.",
+                buildJsonObject {
+                    put("currentDocumentId", current?.toString())
+                    put("updatedAt", p[ProjectsTable.documentUpdatedAt]?.let(::iso))
+                    put("updatedBy", userJson(by) ?: JsonNull)
+                    put("source", p[ProjectsTable.documentSource])
+                }
+            )
+        }
+        requireAssets(projectId, doc.refs)
+
+        val oldFrames = FramesTable.select(FramesTable.contentBytes.sum())
+            .where { FramesTable.projectId eq projectId }
+            .single()[FramesTable.contentBytes.sum()]?.toLong() ?: 0L
+        val oldHistory = FrameHistoryTable.select(FrameHistoryTable.contentBytes.sum())
+            .where { FrameHistoryTable.projectId eq projectId }
+            .single()[FrameHistoryTable.contentBytes.sum()]?.toLong() ?: 0L
+        val added = doc.frames.sumOf { it.contentGz.size.toLong() }
+        quotaCheck(projectId, added - oldFrames - oldHistory, limitsOf)
+
+        val now = ts(clock.nowMicros())
+        FramesTable.deleteWhere { FramesTable.projectId eq projectId }
+        ProjectsTable.update({ ProjectsTable.id eq projectId }) {
+            it[documentId] = req.documentId
+            it[documentKind] = req.kind
+            it[specVersion] = req.specVersion
+            it[documentVariants] = doc.variantsJson
+            it[documentUpdatedAt] = now
+            it[documentUpdatedBy] = userId
+            it[documentSource] = SOURCE_USER
+            it[updatedAt] = now
+        }
+        FramesTable.batchInsert(doc.frames, shouldReturnGeneratedValues = false) { f ->
+            this[FramesTable.projectId] = projectId
+            this[FramesTable.documentId] = req.documentId
+            this[FramesTable.variantId] = f.key.variantId
+            this[FramesTable.stateId] = f.key.stateId
+            this[FramesTable.position] = f.position
+            this[FramesTable.label] = f.input.label
+            this[FramesTable.kind] = f.input.kind
+            this[FramesTable.baseStateId] = f.input.baseStateId
+            this[FramesTable.actions] = f.actionsJson
+            this[FramesTable.content] = f.contentGz
+            this[FramesTable.contentBytes] = f.contentGz.size
+            this[FramesTable.lastSaveId] = null
+            this[FramesTable.revision] = 1L
+            this[FramesTable.updatedAt] = now
+            this[FramesTable.updatedBy] = userId
+            this[FramesTable.writeSource] = SOURCE_USER
+        }
+        readDocument(projectId)
+    }.toDto()
+
+    private fun documentReplaced(current: UUID?) = Conflict(
+        "DOCUMENT_REPLACED",
+        "문서가 새로 바뀌었습니다.",
+        buildJsonObject { put("currentDocumentId", current?.toString()) }
+    )
+
+    private fun frameWhere(projectId: UUID, documentId: UUID, key: FrameKey): Op<Boolean> =
+        (FramesTable.projectId eq projectId) and (FramesTable.documentId eq documentId) and
+            (FramesTable.variantId eq key.variantId) and (FramesTable.stateId eq key.stateId)
+
+    private fun historyWhere(projectId: UUID, documentId: UUID, key: FrameKey): Op<Boolean> =
+        (FrameHistoryTable.projectId eq projectId) and (FrameHistoryTable.documentId eq documentId) and
+            (FrameHistoryTable.variantId eq key.variantId) and (FrameHistoryTable.stateId eq key.stateId)
+
+    /** R8. 본문은 gzip 그대로 돌려준다(해제는 호출자가 트랜잭션 밖에서) */
+    suspend fun getFrame(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey): FrameRow = dbQuery(database()) {
+        requireMember(projectId, userId)
+        val current = projectRow(projectId)[ProjectsTable.documentId]
+        if (current != documentId) throw documentReplaced(current)
+        val f = FramesTable.selectAll().where { frameWhere(projectId, documentId, key) }.singleOrNull()
+            ?: throw NotFoundException(FRAME_NOT_FOUND)
+        val by = f[FramesTable.updatedBy]
+        FrameRow(
+            documentId = documentId,
+            variantId = key.variantId,
+            stateId = key.stateId,
+            revision = f[FramesTable.revision],
+            updatedAt = iso(f[FramesTable.updatedAt]),
+            updatedBy = by?.let { userRefs(listOf(it))[it] },
+            source = f[FramesTable.writeSource],
+            contentGz = f[FramesTable.content]
+        )
+    }
+
+    /**
+     * R9 프레임 저장(W8·W9·W12, §6). 잠금 순서: 프로젝트 → 프레임.
+     * 재생(같은 saveId, revision = base+1)은 새 쓰기 없이 같은 결과를 준다
+     */
+    suspend fun saveFrame(
+        userId: UUID,
+        projectId: UUID,
+        documentId: UUID,
+        key: FrameKey,
+        req: FramePutRequest,
+        contentGz: ByteArray,
+        refs: Set<String>
+    ): FrameSaveDto = dbQuery(database()) {
+        requireWriter(projectId, userId)
+        val current = lockProject(projectId)[ProjectsTable.documentId]
+        if (current != documentId) throw documentReplaced(current)
+        val f = FramesTable.select(
+            FramesTable.revision, FramesTable.contentBytes, FramesTable.updatedBy, FramesTable.writeSource,
+            FramesTable.lastSaveId, FramesTable.updatedAt
+        ).where { frameWhere(projectId, documentId, key) }.singleOrNull()
+            ?: throw NotFoundException(FRAME_NOT_FOUND)
+        val revision = f[FramesTable.revision]
+        if (revision != req.baseRevision) {
+            if (revision == req.baseRevision + 1 && f[FramesTable.lastSaveId] == req.saveId) {
+                return@dbQuery FrameSaveDto(revision, iso(f[FramesTable.updatedAt]))
+            }
+            val by = f[FramesTable.updatedBy]?.let { userRefs(listOf(it))[it] }
+            throw Conflict(
+                "REVISION_CONFLICT",
+                "다른 사람이 먼저 저장했습니다.",
+                buildJsonObject {
+                    put("currentRevision", revision)
+                    put("updatedAt", iso(f[FramesTable.updatedAt]))
+                    put("updatedBy", userJson(by) ?: JsonNull)
+                    put("source", f[FramesTable.writeSource])
+                }
+            )
+        }
+        requireAssets(projectId, refs)
+
+        val nowInstant = clock.nowMicros()
+        val now = ts(nowInstant)
+        // W12: 덮어쓰이기 직전 상태를 남길지 — 이력 없음 / 최근 스냅샷이 10분 이상 / 직전 저장자가 다름 / 직전 source가 다름
+        val history = FrameHistoryTable.select(FrameHistoryTable.revision, FrameHistoryTable.contentBytes, FrameHistoryTable.createdAt)
+            .where { historyWhere(projectId, documentId, key) }
+            .orderBy(FrameHistoryTable.revision to SortOrder.DESC)
+            .toList()
+        val last = history.maxOfOrNull { it[FrameHistoryTable.createdAt].toInstant() }
+        val snapshot = last == null ||
+            !last.isAfter(nowInstant.minus(SNAPSHOT_INTERVAL)) ||
+            f[FramesTable.updatedBy] != userId ||
+            f[FramesTable.writeSource] != SOURCE_USER
+        // 스냅샷을 넣으면 최근 HISTORY_KEEP개 밖으로 밀리는 것들
+        val evicted = if (snapshot) history.drop(HISTORY_KEEP - 1) else emptyList()
+        val oldBytes = f[FramesTable.contentBytes].toLong()
+        val delta = contentGz.size - oldBytes +
+            (if (snapshot) oldBytes else 0L) -
+            evicted.sumOf { it[FrameHistoryTable.contentBytes].toLong() }
+        quotaCheck(projectId, delta, limitsOf)
+
+        if (snapshot) {
+            // 본문 바이트는 DB 안에서 옮긴다(앱으로 읽어 오지 않는다)
+            val sql = """
+                INSERT INTO frame_history (project_id, document_id, variant_id, state_id, revision, content, content_bytes, source, author_id, created_at)
+                SELECT project_id, document_id, variant_id, state_id, revision, content, content_bytes, source, updated_by, CAST(? AS timestamptz)
+                FROM frames WHERE project_id = ? AND document_id = ? AND variant_id = ? AND state_id = ?
+            """.trimIndent()
+            TransactionManager.current().exec(
+                sql,
+                listOf(
+                    TextColumnType() to now.toString(),
+                    UUIDColumnType() to projectId,
+                    UUIDColumnType() to documentId,
+                    TextColumnType() to key.variantId,
+                    TextColumnType() to key.stateId
+                )
+            )
+            if (evicted.isNotEmpty()) {
+                val gone = evicted.map { it[FrameHistoryTable.revision] }
+                FrameHistoryTable.deleteWhere { historyWhere(projectId, documentId, key) and (FrameHistoryTable.revision inList gone) }
+            }
+        }
+
+        val updated = FramesTable.update({ frameWhere(projectId, documentId, key) and (FramesTable.revision eq req.baseRevision) }) {
+            it[content] = contentGz
+            it[contentBytes] = contentGz.size
+            it[FramesTable.revision] = req.baseRevision + 1
+            it[lastSaveId] = req.saveId
+            it[updatedAt] = now
+            it[updatedBy] = userId
+            it[writeSource] = SOURCE_USER
+        }
+        // 프로젝트 행 잠금 아래에서 revision을 확인했으므로 항상 1행이다(조건부 WHERE는 이중 방어)
+        check(updated == 1) { "프레임 revision 갱신 0행" }
+        ProjectsTable.update({ ProjectsTable.id eq projectId }) { it[updatedAt] = now }
+        FrameSaveDto(req.baseRevision + 1, iso(now))
+    }
+}

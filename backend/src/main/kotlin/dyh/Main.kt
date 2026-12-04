@@ -10,7 +10,13 @@ import dyh.auth.SupabaseJwtVerifier
 import dyh.db.DatabaseConfig
 import dyh.db.DatabaseFactory
 import dyh.routes.registerMeRoutes
+import dyh.routes.registerWorkspaceRoutes
 import dyh.user.UserService
+import dyh.workspace.AssetService
+import dyh.workspace.PartService
+import dyh.workspace.Plan
+import dyh.workspace.PlanLimits
+import dyh.workspace.WorkspaceService
 import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import io.ktor.server.application.*
@@ -45,7 +51,8 @@ fun Application.module(
     authConfig: SupabaseAuthConfig? = SupabaseAuthConfig.fromEnvOrNull(),
     allowedOrigins: List<String> = parseAllowedOrigins(System.getenv("ALLOWED_ORIGINS")),
     appEnv: String = System.getenv("APP_ENV") ?: "development",
-    clock: Clock = Clock.systemUTC()
+    clock: Clock = Clock.systemUTC(),
+    planLimits: (Plan) -> PlanLimits = PlanLimits::of
 ) {
     // C16: 운영에서 필수 설정이 빠진 리비전은 기동 자체를 실패시켜 트래픽을 받지 않게 한다
     val missing = buildList {
@@ -71,6 +78,9 @@ fun Application.module(
 
     val jwtVerifier: SupabaseJwtVerifier? = authConfig?.let { SupabaseJwtVerifier(it) }
     val userService: UserService? = db?.let { UserService(it, clock) }
+    val workspaceService: WorkspaceService? = db?.let { WorkspaceService(it, clock, planLimits) }
+    val assetService: AssetService? = db?.let { AssetService(it, clock, planLimits) }
+    val partService: PartService? = db?.let { PartService(it, clock, planLimits) }
 
     // Cloud Run은 TLS를 끝내고 http로 넘긴다. X-Forwarded-Proto로 https를 알아야 CORS가 같은 출처를 알아본다.
     // 호스트·클라이언트 IP 헤더는 위조될 수 있어 믿지 않는다
@@ -176,6 +186,7 @@ fun Application.module(
         }
 
         registerMeRoutes(jwtVerifier, userService)
+        registerWorkspaceRoutes(jwtVerifier, userService, workspaceService, assetService, partService)
 
         // 미존재 경로는 인증보다 먼저 404(토큰 유무 무관). 인증 플러그인은 각 라우트 그룹 안에만 설치한다
         route("{...}") {
