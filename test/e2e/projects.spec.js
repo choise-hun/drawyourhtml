@@ -339,7 +339,7 @@ test('S1 실제 v1 DB를 v2로 한 번만 이관하고, 이관 중단 시 v1 원
   });
   await expect(page.locator('.frames')).toHaveCount(0); // 일반 HTML은 전환 줄 없음
   d = await dump(page);
-  expect(d.version).toBe(2);
+  expect(d.version).toBe(3); // F5-3 E6: v1 → v3(이관은 v1→v2 단계 그대로 한 번)
   expect(d.projects.map((x) => [x.id, x.updatedAt])).toEqual([['p1', 2000], ['p2', 1500], ['p3', 1200]]);
   expect(d.parts.map((x) => x.id)).toEqual(['part1']);
   expect(d.workspaces).toEqual([

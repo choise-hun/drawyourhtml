@@ -1,11 +1,13 @@
-// IndexedDB 저장소 `drawyourhtml_v1` (진행_F2.md §2.3, v2는 F4-2 명세 §1).
+// IndexedDB 저장소 `drawyourhtml_v1` (진행_F2.md §2.3, v2는 F4-2 명세 §1, v3 `links`·`sync`는 F5-3 명세 E6).
 // 트랜잭션 안에서는 이미 직렬화된 값만 쓴다: 이미지 해석·iframe 렌더 같은 비동기 I/O를 넣지 않는다.
 import type { SerializedBoard, SerializedLeaf } from './serialize';
 import type { GroupInfo } from '../model';
 import type { FrameAction } from '../import/spec';
 
 export const DB_NAME = 'drawyourhtml_v1';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
+/** 로그아웃 뒤 이 기기의 클라우드 사본 보관 기간(F5-3 B2·E2) */
+export const HIDDEN_KEEP_MS = 7 * 24 * 3600 * 1000;
 /** v1 작업 공간을 옮긴 문서의 고정 식별자(R9) */
 export const LEGACY_DOCUMENT = 'legacy';
 
@@ -68,6 +70,34 @@ export type FrameRecord = FrameKey & {
   revision: number;
   updatedAt: number;
 };
+/** 클라우드 연결(F5-3 E2). 행이 있으면 클라우드 프로젝트 */
+export type Link = {
+  projectId: string;
+  userId: string;
+  role: 'owner' | 'editor' | 'viewer';
+  serverDocumentId: string | null;
+  /** 문서 교체(R7) 본문이 담은 프레임별 로컬 revision — 첫 전송 전에 커밋하고 재시도 때 유지(E11) */
+  pendingDocument: null | {
+    documentId: string;
+    localRevisions: Record<string, number>;
+    /** 응답 확정 전 새 가져오기로 교체된, 이 기기의 R7 대상 ID */
+    supersededIds?: string[];
+  };
+  uploadedAt: number;
+  hiddenAt: number | null;
+  blocked: null | 'conflict';
+};
+/** 보낸 적 있거나 보내는 중인 R9 본문 원문(E9: 한 saveId에는 평생 한 본문) */
+export type Pending = { saveId: string; baseRevision: number; localRevision: number; body: string };
+export type SyncRecord = FrameKey & {
+  projectId: string;
+  documentId: string;
+  serverRevision: number;
+  syncedLocalRevision: number;
+  pending: Pending | null;
+  blocked: null | 'conflict';
+};
+export const frameKeyString = (k: FrameKey) => k.variantId + '/' + k.stateId;
 export const frameKeyPath = (f: { projectId: string; documentId: string } & FrameKey) => [
   f.projectId,
   f.documentId,
@@ -153,6 +183,16 @@ export class Store {
             keyPath: ['projectId', 'documentId', 'variantId', 'stateId'],
           })
           .createIndex('projectId', 'projectId', { unique: false });
+      if (!db.objectStoreNames.contains('links'))
+        db.createObjectStore('links', { keyPath: 'projectId' }).createIndex('userId', 'userId', {
+          unique: false,
+        });
+      if (!db.objectStoreNames.contains('sync'))
+        db
+          .createObjectStore('sync', {
+            keyPath: ['projectId', 'documentId', 'variantId', 'stateId'],
+          })
+          .createIndex('projectId', 'projectId', { unique: false });
       if (event.oldVersion >= 1 && event.oldVersion < 2) migrateV1(req.transaction!);
     };
     return new Store(await request(req));
@@ -166,9 +206,9 @@ export class Store {
     const all = await request<Project[]>(tx.objectStore('projects').getAll());
     return all.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1));
   }
-  async createProject(name: string, now = Date.now()) {
+  async createProject(name: string, now = Date.now(), id: string = crypto.randomUUID()) {
     const project: Project = {
-      id: crypto.randomUUID(),
+      id,
       name,
       createdAt: now,
       updatedAt: now,
@@ -188,27 +228,10 @@ export class Store {
     await done(tx);
     return next;
   }
-  /** 프로젝트와 그 파츠·작업 공간·프레임을 한 트랜잭션으로 지운다. */
+  /** 프로젝트와 그 파츠·작업 공간·프레임·클라우드 연결·동기화 기록을 한 트랜잭션으로 지운다. */
   async deleteProject(id: string) {
-    const tx = this.db.transaction(
-      ['projects', 'parts', 'workspaces', 'frames'],
-      'readwrite'
-    );
-    tx.objectStore('projects').delete(id);
-    tx.objectStore('workspaces').delete(id);
-    for (const name of ['parts', 'frames']) {
-      const cursor = tx
-        .objectStore(name)
-        .index('projectId')
-        .openKeyCursor(IDBKeyRange.only(id));
-      cursor.onsuccess = () => {
-        const c = cursor.result;
-        if (c) {
-          tx.objectStore(name).delete(c.primaryKey);
-          c.continue();
-        }
-      };
-    }
+    const tx = this.db.transaction(PROJECT_STORES, 'readwrite');
+    removeProject(tx, id);
     await done(tx);
   }
   countParts(projectId: string) {
@@ -384,6 +407,241 @@ export class Store {
     };
     await done(tx);
     if (!matched) throw new StorageError(CONFLICT_MESSAGE, false, true);
+  }
+
+  // ── 클라우드 연결·동기화 기록(F5-3 §3). 트랜잭션 안에는 이미 만든 값만 쓴다(인코딩·해시·fetch 금지).
+  async listAllLinks() {
+    const tx = this.db.transaction('links');
+    return request<Link[]>(tx.objectStore('links').getAll());
+  }
+  async listLinks(userId: string) {
+    const tx = this.db.transaction('links');
+    return request<Link[]>(tx.objectStore('links').index('userId').getAll(userId));
+  }
+  async getLink(projectId: string) {
+    const tx = this.db.transaction('links');
+    return (await request<Link | undefined>(tx.objectStore('links').get(projectId))) ?? null;
+  }
+  /** 연결을 쓴다. 지워진 프로젝트면 쓰지 않고 실패로 알린다. */
+  async putLink(link: Link) {
+    const tx = this.db.transaction(['projects', 'links'], 'readwrite');
+    let missing = false;
+    const req = tx.objectStore('projects').get(link.projectId);
+    req.onsuccess = () => {
+      if (req.result) tx.objectStore('links').put(link);
+      else missing = true;
+    };
+    await done(tx);
+    if (missing) throw new StorageError(MISSING_PROJECT);
+  }
+  private async updateLink(projectId: string, change: (l: Link) => Link | null) {
+    const tx = this.db.transaction('links', 'readwrite');
+    const store = tx.objectStore('links');
+    let out: Link | null = null;
+    const req = store.get(projectId);
+    req.onsuccess = () => {
+      const cur = req.result as Link | undefined;
+      const next = cur && change(cur);
+      if (next) store.put((out = next));
+    };
+    await done(tx);
+    return out;
+  }
+  /**
+   * 로컬 문서 id를 바꾼다(F5-3 E14 — v1 이관 문서 `'legacy'`는 서버 UUID 계약에 맞지 않는다).
+   * 그 프로젝트의 지금 문서 프레임을 새 id로 옮기고 메타를 바꾼다. 프레임 revision·내용 불변.
+   */
+  async rekeyDocument(projectId: string, toId: string) {
+    const tx = this.db.transaction(['workspaces', 'frames'], 'readwrite');
+    const metas = tx.objectStore('workspaces'),
+      frames = tx.objectStore('frames');
+    const req = metas.get(projectId);
+    req.onsuccess = () => {
+      const meta = req.result as Workspace | undefined;
+      if (!meta) return;
+      const from = meta.documentId;
+      const cursor = frames.index('projectId').openCursor(IDBKeyRange.only(projectId));
+      cursor.onsuccess = () => {
+        const c = cursor.result;
+        if (!c) return;
+        const f = c.value as FrameRecord;
+        if (f.documentId === from) {
+          frames.put({ ...f, documentId: toId });
+          c.delete();
+        }
+        c.continue();
+      };
+      metas.put({ ...meta, documentId: toId });
+    };
+    await done(tx);
+  }
+  /** 로그아웃: 그 사용자의 연결을 숨긴다(이미 숨긴 것은 처음 시각 유지, E2) */
+  async hideLinks(userId: string, now = Date.now()) {
+    await this.eachLink(userId, (l) => (l.hiddenAt ? null : { ...l, hiddenAt: now }));
+  }
+  async unhideLinks(userId: string) {
+    await this.eachLink(userId, (l) => (l.hiddenAt ? { ...l, hiddenAt: null } : null));
+  }
+  private async eachLink(userId: string, change: (l: Link) => Link | null) {
+    const tx = this.db.transaction('links', 'readwrite');
+    const cursor = tx.objectStore('links').index('userId').openCursor(IDBKeyRange.only(userId));
+    cursor.onsuccess = () => {
+      const c = cursor.result;
+      if (!c) return;
+      const next = change(c.value as Link);
+      if (next) c.update(next);
+      c.continue();
+    };
+    await done(tx);
+  }
+  /**
+   * 숨긴 지 7일이 지난 다른 사용자(`exceptUserId` 아닌)의 클라우드 사본을 한 트랜잭션으로 지운다(E2, 앱을 열 때만).
+   * 지운 프로젝트 id를 돌려준다.
+   */
+  async purgeHidden(exceptUserId: string | null, now = Date.now()) {
+    const tx = this.db.transaction(PROJECT_STORES, 'readwrite');
+    const removed: string[] = [];
+    const cursor = tx.objectStore('links').openCursor();
+    cursor.onsuccess = () => {
+      const c = cursor.result;
+      if (!c) return;
+      const l = c.value as Link;
+      if (l.userId !== exceptUserId && l.hiddenAt !== null && now - l.hiddenAt > HIDDEN_KEEP_MS) {
+        removed.push(l.projectId);
+        removeProject(tx, l.projectId);
+      }
+      c.continue();
+    };
+    await done(tx);
+    return removed;
+  }
+  async listSync(projectId: string, documentId: string) {
+    const tx = this.db.transaction('sync');
+    const all = await request<SyncRecord[]>(tx.objectStore('sync').index('projectId').getAll(projectId));
+    return all.filter((r) => r.documentId === documentId);
+  }
+  /**
+   * 보낼 R9 본문을 먼저 커밋한다(E9). 그 사이 로컬 프레임이 다시 저장돼 revision이 `expectLocalRevision`이 아니면
+   * 쓰지 않고 false. 이미 다른 pending이 있으면(다른 탭) 덮어쓰지 않고 false.
+   */
+  async setPending(key: SyncKey, pending: Pending, expectLocalRevision: number) {
+    const tx = this.db.transaction(['frames', 'sync'], 'readwrite');
+    const sync = tx.objectStore('sync');
+    let ok = false;
+    const fReq = tx.objectStore('frames').get(frameKeyPath(key));
+    fReq.onsuccess = () => {
+      const f = fReq.result as FrameRecord | undefined;
+      if (!f || f.revision !== expectLocalRevision) return;
+      const sReq = sync.get(frameKeyPath(key));
+      sReq.onsuccess = () => {
+        const rec = sReq.result as SyncRecord | undefined;
+        if (!rec || rec.pending || rec.blocked) return;
+        sync.put({ ...rec, pending });
+        ok = true;
+      };
+    };
+    await done(tx);
+    return ok;
+  }
+  /** pending의 saveId가 같을 때만 확정한다(E9). */
+  async settlePending(key: SyncKey, saveId: string, revision: number) {
+    const tx = this.db.transaction('sync', 'readwrite');
+    const sync = tx.objectStore('sync');
+    let ok = false;
+    const req = sync.get(frameKeyPath(key));
+    req.onsuccess = () => {
+      const rec = req.result as SyncRecord | undefined;
+      if (rec?.pending?.saveId !== saveId) return;
+      sync.put({
+        ...rec,
+        serverRevision: revision,
+        syncedLocalRevision: rec.pending.localRevision,
+        pending: null,
+      });
+      ok = true;
+    };
+    await done(tx);
+    return ok;
+  }
+  setPendingDocument(projectId: string, pendingDocument: Link['pendingDocument']) {
+    return this.updateLink(projectId, (l) => ({ ...l, pendingDocument }));
+  }
+  /**
+   * 문서 교체(R7) 확정(E11): 연결의 서버 문서를 바꾸고 대응표를 비우며, 옛 문서 동기화 행을 지우고
+   * 새 프레임마다 R7 생성 기준과 로컬 대응표 값을 기록한다. 대응표가 이 문서 것이 아니면 false.
+   */
+  async settleDocument(
+    projectId: string,
+    documentId: string,
+    revisions: (FrameKey & { revision: number })[]
+  ) {
+    const tx = this.db.transaction(['links', 'sync'], 'readwrite');
+    const links = tx.objectStore('links'),
+      sync = tx.objectStore('sync');
+    let ok = false;
+    const req = links.get(projectId);
+    req.onsuccess = () => {
+      const link = req.result as Link | undefined;
+      const map = link?.pendingDocument;
+      if (!link || map?.documentId !== documentId) return;
+      ok = true;
+      links.put({ ...link, serverDocumentId: documentId, pendingDocument: null });
+      const cursor = sync.index('projectId').openCursor(IDBKeyRange.only(projectId));
+      cursor.onsuccess = () => {
+        const c = cursor.result;
+        if (!c) {
+          for (const r of revisions)
+            sync.put({
+              projectId,
+              documentId,
+              variantId: r.variantId,
+              stateId: r.stateId,
+              // R7 재생은 현재 revision을 돌려준다. 로컬 본문에 대응하는 건 생성 시점(1)이다.
+              serverRevision: 1,
+              syncedLocalRevision: map.localRevisions[frameKeyString(r)] ?? 0,
+              pending: null,
+              blocked: r.revision > 1 ? 'conflict' : null,
+            } satisfies SyncRecord);
+          return;
+        }
+        c.delete();
+        c.continue();
+      };
+    };
+    await done(tx);
+    return ok;
+  }
+  /** 409 충돌: 프레임(키) 또는 문서·프로젝트 전체(프로젝트 id)를 막는다. 자동 재시도 금지(K4) */
+  async setBlocked(target: SyncKey | string) {
+    if (typeof target === 'string') {
+      await this.updateLink(target, (l) => ({ ...l, blocked: 'conflict' }));
+      return;
+    }
+    const tx = this.db.transaction('sync', 'readwrite');
+    const sync = tx.objectStore('sync');
+    const req = sync.get(frameKeyPath(target));
+    req.onsuccess = () => {
+      const rec = req.result as SyncRecord | undefined;
+      if (rec) sync.put({ ...rec, blocked: 'conflict' });
+    };
+    await done(tx);
+  }
+}
+
+export type SyncKey = { projectId: string; documentId: string } & FrameKey;
+const PROJECT_STORES = ['projects', 'parts', 'workspaces', 'frames', 'links', 'sync'];
+/** 한 프로젝트의 모든 행을 지우는 요청을 주어진 트랜잭션에 넣는다. */
+function removeProject(tx: IDBTransaction, id: string) {
+  for (const name of ['projects', 'workspaces', 'links']) tx.objectStore(name).delete(id);
+  for (const name of ['parts', 'frames', 'sync']) {
+    const cursor = tx.objectStore(name).index('projectId').openKeyCursor(IDBKeyRange.only(id));
+    cursor.onsuccess = () => {
+      const c = cursor.result;
+      if (c) {
+        tx.objectStore(name).delete(c.primaryKey);
+        c.continue();
+      }
+    };
   }
 }
 

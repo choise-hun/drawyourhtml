@@ -2,7 +2,12 @@ import React, { useState, useRef, useEffect, useReducer } from 'react';
 import { Editor } from './canvas/editor';
 import { download, sceneFor, type ExportFrame } from './export/download';
 import { Inspector } from './Inspector';
-import { ProjectSession, type SaveStatus } from './store/session';
+import { ProjectSession, type CloudLogin, type SaveStatus } from './store/session';
+import { AccountControl, CloudDialog } from './CloudControls';
+import { cloudConfig } from './cloud/config';
+import { createAuth, LOGIN_FAILED, PROVIDER_KEY, type Auth, type Provider } from './cloud/auth';
+import { CloudApi, fetchMe } from './cloud/api';
+import { describe, type SyncStatus } from './cloud/sync';
 import { StorageError, saveGate, type FrameKey, type Part } from './store/db';
 import { EMPTY_PART, makePart, partName, place } from './store/parts';
 import { restoreLeaves } from './store/serialize';
@@ -28,6 +33,21 @@ const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   error: '저장 실패',
   conflict: '저장 충돌',
 };
+/** 클라우드 프로젝트 표찰(F5-3 §4.2). 로컬 상태가 error·conflict면 기존 문구가 우선한다. */
+const SYNC_LABEL: Record<Exclude<SyncStatus, 'local'>, string> = {
+  synced: '저장됨 · 동기화됨',
+  syncing: '동기화 중…',
+  error: '동기화하지 못했어요',
+  conflict: '동기화 충돌',
+  expired: '클라우드 연결 끊김',
+};
+const UPLOAD_ASKED = 'dyh:uploadAsked:';
+const LOGOUT_WARN = '클라우드에 아직 올라가지 않은 변경이 있어요. 7일 안에 다시 로그인하면 이어서 올려요.';
+type Upload =
+  | { phase: 'ask'; ids: string[] }
+  | { phase: 'run'; ids: string[]; at: number }
+  | { phase: 'done'; text: string }
+  | { phase: 'logout' };
 /** 후보 탭 방향키(WAI-ARIA APG 탭, S-08): 좌우는 순환, Home·End는 처음·끝 */
 function nextTab(key: string, index: number, count: number) {
   if (key === 'ArrowRight') return (index + 1) % count;
@@ -51,6 +71,18 @@ const TABS: Tab[] = ['layers', 'parts'];
 /** 토스트 표시 시간(F4-3 §1, 약 3.5초) */
 const TOAST_MS = 3500;
 type Compare = { seq: number; title: string; documentId: string; cards: CompareCard[] };
+
+/** 보이는 클라우드 프로젝트 중 하나라도 동기화가 끝나지 않았는가(E22) */
+function cloudDirty(ps: ProjectSession) {
+  const cloud = ps.cloud;
+  return (
+    !!cloud &&
+    ps.projects.some((p) => {
+      const st = cloud.sync.status(p.id);
+      return st !== 'local' && st !== 'synced';
+    })
+  );
+}
 
 function candidateName({ id, label }: { id: string; label: string }) {
   const prefix = id + ' · ';
@@ -102,6 +134,11 @@ export function App() {
     previewFrame = useRef<HTMLDivElement>(null),
     compareButton = useRef<HTMLButtonElement>(null);
   const toastTimer = useTimer();
+  // F5-3 클라우드: 인증·API는 앱 수명 동안 하나. 올리기 창·로그아웃 확인은 같은 모달 자리를 쓴다.
+  const auth = useRef<Auth | null>(null);
+  const [loginOpen, setLoginOpen] = useState(false),
+    [upload, setUpload] = useState<Upload | null>(null),
+    [uploading, setUploading] = useState(false);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const e = new Editor(canvas.current!, stage.current!, refresh);
@@ -139,10 +176,51 @@ export function App() {
     session.current = s;
     e.onChange = () => s.changed();
     e.onGlassError = setError;
-    void s.boot();
-    // 자동 저장이 따라잡지 못한 변경이 있을 때만 떠나기를 확인한다.
+    const config = cloudConfig();
+    const a = createAuth(config, (token) => fetchMe(config!.apiBase, token));
+    auth.current = a;
+    const loginOf = (): CloudLogin | null => {
+      const st = a.state;
+      if (!config || (st.status !== 'signed-in' && st.status !== 'expired')) return null;
+      const user = st.user;
+      const api = new CloudApi(config.apiBase, {
+        token: () => a.token(user.id),
+        refresh: () => a.refresh(user.id),
+        expire: () => a.expire(user.id),
+      });
+      return { user, api };
+    };
+    // 로그인 상태와 세션 연결을 맞춘다(E18). 부팅이 끝나기 전 변화는 부팅 뒤 한 번에 맞춘다.
+    let booted = false;
+    let requestedUser: string | null = null;
+    const reconcile = async () => {
+      const login = loginOf();
+      const userId = login?.user.id ?? null;
+      if (userId !== requestedUser) {
+        requestedUser = userId;
+        setUpload(null);
+        await s.setCloud(login);
+      }
+      if (userId && userId === requestedUser && s.cloud?.user.id === userId) void askUpload(s);
+    };
+    const unsubscribe = a.subscribe(() => {
+      const text = a.takeError();
+      if (text) setError(text);
+      if (booted) void reconcile();
+      refresh();
+    });
+    void s
+      .boot(a.restore().then(loginOf))
+      .then(() => {
+        requestedUser = s.cloud?.user.id ?? null;
+        booted = true;
+        const text = a.takeError();
+        if (text) setError(text);
+        return reconcile();
+      });
+    // 자동 저장이 따라잡지 못한 변경이 있거나 클라우드에 아직 반영되지 않은 프로젝트가 있으면 떠나기를 확인한다(E22).
     const leave = (event: BeforeUnloadEvent) => {
-      const unsaved = s.unsaved;
+      const unsaved = s.unsaved || cloudDirty(s);
       void s.flush();
       if (unsaved) {
         event.preventDefault();
@@ -305,6 +383,14 @@ export function App() {
             return all.length;
           },
           heldCompare: () => compareHeld.length,
+          // F5-3 클라우드: 지금 프로젝트의 동기화 상태·끝난 반영 시도 수·인증 상태, 시계 주입(E2 7일)
+          cloudStatus: () =>
+            s.cloud && s.active ? s.cloud.sync.status(s.active.id) : 'local',
+          syncSettled: () => s.cloud?.sync.settled ?? 0,
+          authStatus: () => a.state.status,
+          setNow: (ms: number) => {
+            s.now = () => ms;
+          },
           getParts: () =>
             s.parts.map((p) => ({
               id: p.id,
@@ -319,6 +405,7 @@ export function App() {
       });
     refresh();
     return () => {
+      unsubscribe();
       actionSeq.current++;
       compareSeq.current++;
       pending.current?.abort();
@@ -616,6 +703,85 @@ export function App() {
     partJob.current = null;
     setRegistering(false);
   }
+  /** 로그인 직후 이 사용자로 처음이고 올릴 대상이 있으면 올리기 창을 연다(E13, 자동 업로드 없음). */
+  async function askUpload(ps: ProjectSession) {
+    const cloud = ps.cloud;
+    if (!cloud || cloud.sync.stopped) return;
+    try {
+      if (localStorage.getItem(UPLOAD_ASKED + cloud.user.id)) return;
+    } catch {
+      return;
+    }
+    const ids = (await ps.uploadCandidates()).map((p) => p.id);
+    if (ids.length && ps.cloud === cloud && !cloud.sync.stopped) setUpload((u) => u ?? { phase: 'ask', ids });
+  }
+  function rememberAsked() {
+    try {
+      if (s?.cloud) localStorage.setItem(UPLOAD_ASKED + s.cloud.user.id, '1');
+    } catch {
+      // 기억하지 못하면 다음 로그인 때 한 번 더 묻는다.
+    }
+  }
+  /** 올리기(E14·E15). `dialog`면 창에 진행·결과를, 아니면 프로젝트 줄 버튼 잠금과 오류 알림을 쓴다. */
+  async function runUpload(ids: string[], dialog: boolean) {
+    const cloud = s?.cloud;
+    if (!s || !cloud || uploading) return;
+    setUploading(true);
+    if (dialog) setUpload({ phase: 'run', ids, at: 1 });
+    try {
+      const result = await s.upload(ids, (at) => {
+        if (dialog && !cloud.sync.stopped) setUpload({ phase: 'run', ids, at });
+      });
+      if (cloud.sync.stopped) return;
+      if (!result) {
+        if (dialog) setUpload(null);
+        return;
+      }
+      const parts = [
+        ...(result.stop ? [result.stop.message] : []),
+        ...result.skipped.map((x) =>
+          x.code === 'PAYLOAD_TOO_LARGE'
+            ? `'${x.projectName}'은 너무 커서 올리지 못했어요.`
+            : `'${x.projectName}'은 올리지 못했어요.`
+        ),
+      ];
+      const text =
+        result.stop || result.skipped.length
+          ? [...parts, `${result.total}개 중 ${result.uploaded}개를 올렸어요.`].join(' ')
+          : `${result.uploaded}개를 클라우드에 올렸어요.`;
+      if (dialog) setUpload({ phase: 'done', text });
+      else if (result.stop || result.skipped.length) setError(parts.join(' '));
+    } catch (err) {
+      const text = describe(err);
+      if (dialog) setUpload({ phase: 'done', text });
+      else setError(text);
+    } finally {
+      setUploading(false);
+    }
+  }
+  async function signIn(provider: Provider) {
+    try {
+      await s?.flush();
+      await auth.current?.signIn(provider);
+    } catch {
+      setError(LOGIN_FAILED);
+    }
+  }
+  function relogin() {
+    let provider: Provider = 'google';
+    try {
+      const last = localStorage.getItem(PROVIDER_KEY);
+      if (last === 'google' || last === 'github') provider = last;
+    } catch {
+      // 기본 제공자로 간다.
+    }
+    void signIn(provider);
+  }
+  /** 로그아웃: 아직 올라가지 않은 변경이 있으면 먼저 확인한다(E22). */
+  function signOut() {
+    if (s && (s.unsaved || cloudDirty(s))) setUpload({ phase: 'logout' });
+    else void auth.current?.signOut();
+  }
   function newProject() {
     if (!s) return;
     const name = askName('새 프로젝트 이름', '새 프로젝트 ' + (s.projects.length + 1));
@@ -638,7 +804,8 @@ export function App() {
     if (
       s.active?.id === id &&
       confirm(
-        `'${name}' 프로젝트를 삭제할까요?\n이 프로젝트의 파츠 ${parts}개와 저장된 작업이 함께 삭제됩니다.`
+        `'${name}' 프로젝트를 삭제할까요?\n이 프로젝트의 파츠 ${parts}개와 저장된 작업이 함께 삭제됩니다.` +
+          (s.linkOf(id) ? '\n클라우드에서도 삭제돼요.' : '')
       )
     )
       void s.remove();
@@ -662,6 +829,41 @@ export function App() {
       >
         {n.name}
       </button>
+    );
+  }
+  /** 저장 표찰 + 필요하면 [다시 시도]·[다시 로그인](F5-3 §4.1·§4.2) */
+  function saveBadge(ps: ProjectSession) {
+    const id = ps.active?.id;
+    const sync: SyncStatus = ps.cloud && id && ps.linkOf(id) ? ps.cloud.sync.status(id) : 'local';
+    const local = ps.status as Exclude<SaveStatus, 'off'>;
+    // 로컬 저장 실패·충돌이 우선. 아니면 동기화 상태(로컬 저장 대기 중이면 동기화 중…)
+    const useSync = sync !== 'local' && local !== 'error' && local !== 'conflict';
+    const text = !useSync
+      ? SAVE_LABEL[local]
+      : sync === 'synced' && local !== 'saved'
+        ? SYNC_LABEL.syncing
+        : SYNC_LABEL[sync];
+    return (
+      <>
+        <span
+          className={useSync && sync === 'conflict' ? 'save-state conflict' : 'save-state'}
+          role="status"
+          title={sync === 'error' ? ps.cloud!.sync.errorText(id!) : undefined}
+          data-align-group="header:center-y@1150"
+        >
+          {text}
+        </span>
+        {useSync && sync === 'error' && (
+          <button data-align-group="header:center-y@1150" onClick={() => ps.cloud?.sync.retry(id!)}>
+            다시 시도
+          </button>
+        )}
+        {useSync && sync === 'expired' && (
+          <button data-align-group="header:center-y@1150" onClick={relogin}>
+            다시 로그인
+          </button>
+        )}
+      </>
     );
   }
   async function save() {
@@ -734,7 +936,7 @@ export function App() {
               >
                 {s.projects.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}
+                    {s.cloud && !s.linkOf(p.id) ? p.name + ' · 이 기기' : p.name}
                   </option>
                 ))}
               </select>
@@ -764,6 +966,18 @@ export function App() {
               >
                 삭제
               </button>
+              {s.cloud && s.active && !s.linkOf(s.active.id) && (
+                <button
+                  title="클라우드에 올리기"
+                  disabled={s.busy || !!switching || uploading}
+                  onClick={() => {
+                    rememberAsked();
+                    void runUpload([s.active!.id], false);
+                  }}
+                >
+                  {uploading ? '올리는 중…' : '올리기'}
+                </button>
+              )}
               <span className="crumb" aria-hidden="true">
                 /
               </span>
@@ -809,14 +1023,20 @@ export function App() {
               경고 {board.warnings.length}
             </button>
           )}
-          {s && s.status !== 'off' && (
-            <span className="save-state" role="status">
-              {SAVE_LABEL[s.status]}
-            </span>
+          {s && s.status !== 'off' && saveBadge(s)}
+          {auth.current && (
+            <AccountControl
+              state={auth.current.state}
+              open={loginOpen}
+              setOpen={setLoginOpen}
+              onSignIn={signIn}
+              onSignOut={signOut}
+            />
           )}
           <output>{Math.round((e?.canvas.getZoom() || 1) * 100)}%</output>
           <button
             className="primary"
+            data-align-group="header:center-y@1150"
             disabled={!board || busy || saving || !!switching || !!compare}
             onClick={save}
           >
@@ -1213,6 +1433,66 @@ export function App() {
             ))}
         {compare && (
           <CompareDialog title={compare.title} cards={compare.cards} onClose={closeCompare} />
+        )}
+        {upload?.phase === 'logout' && (
+          <CloudDialog
+            title="로그아웃할까요?"
+            body={LOGOUT_WARN}
+            onEscape={() => setUpload(null)}
+            actions={[
+              {
+                label: '로그아웃',
+                primary: true,
+                onClick: () => {
+                  setUpload(null);
+                  void auth.current?.signOut();
+                },
+              },
+              { label: '취소', onClick: () => setUpload(null) },
+            ]}
+          />
+        )}
+        {upload && upload.phase !== 'logout' && (
+          <CloudDialog
+            title={
+              upload.phase === 'done'
+                ? '클라우드에 올리기'
+                : `이 기기의 프로젝트 ${upload.ids.length}개를 클라우드에 올릴까요?`
+            }
+            body={
+              upload.phase === 'ask'
+                ? '올리지 않으면 이 기기에만 남아요. 나중에 프로젝트 메뉴에서 올릴 수 있어요.'
+                : upload.phase === 'run'
+                  ? `올리는 중… (${upload.at}/${upload.ids.length})`
+                  : upload.text
+            }
+            busy={upload.phase === 'run'}
+            onEscape={() => {
+              if (upload.phase === 'ask') rememberAsked();
+              setUpload(null);
+            }}
+            actions={
+              upload.phase === 'done'
+                ? [{ label: '닫기', primary: true, onClick: () => setUpload(null) }]
+                : [
+                    {
+                      label: '올리기',
+                      primary: true,
+                      onClick: () => {
+                        rememberAsked();
+                        void runUpload(upload.ids, true);
+                      },
+                    },
+                    {
+                      label: '지금은 안 올려요',
+                      onClick: () => {
+                        rememberAsked();
+                        setUpload(null);
+                      },
+                    },
+                  ]
+            }
+          />
         )}
       </div>
     </main>

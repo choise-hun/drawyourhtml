@@ -631,3 +631,107 @@ nav svg {
   border: 1px dashed var(--seam);
   border-radius: var(--radius-card);
 }
+/* F5-3 계정 자리(시안 1-B·5-D): 칩 32px pill, 팝오버 250px, 아바타 28px 원. 파일명이 먼저 줄어든다. */
+.account {
+  position: relative;
+  flex-shrink: 0;
+}
+.account-chip {
+  height: 32px;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: var(--radius-pill);
+}
+.account-avatar {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cream);
+  background: var(--strong);
+  border-color: var(--strong);
+  border-radius: var(--radius-pill);
+}
+.account-avatar.dim {
+  opacity: 0.55;
+}
+.account-pop,
+.account-menu {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 6px);
+  right: 0;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+}
+.account-pop {
+  width: 250px;
+  padding: 12px;
+}
+.account-pop p {
+  margin: 6px 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.account-actions {
+  display: grid;
+  gap: 6px;
+}
+.account-menu {
+  min-width: 200px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+}
+.account-who {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--seam);
+  margin-bottom: 6px;
+}
+.account-who span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.account-menu [role='menuitem'] {
+  width: 100%;
+  text-align: left;
+}
+.save-state.conflict {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--paper));
+}
+/* 올리기·로그아웃 확인 모달 */
+.cloud-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--strong) 50%, transparent);
+}
+.cloud-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: 16px;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+}
+.cloud-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+.cloud-dialog p {
+  margin: 8px 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.cloud-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
