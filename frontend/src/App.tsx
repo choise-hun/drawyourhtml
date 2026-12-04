@@ -29,6 +29,7 @@ import { PANEL_ID, Icon, Svg, TopTabBar, tabId } from './TopTabBar';
 import { MenuButton, NAME_MAX, NameDialog, type MenuEntry } from './ProjectMenu';
 import { HomeView, type HomeItem } from './HomeView';
 import { HistoryPanel } from './HistoryPanel';
+import { McpSettings } from './McpSettings';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -49,6 +50,27 @@ const SYNC_LABEL: Record<Exclude<SyncStatus, 'local'>, string> = {
 /** 충돌 창(F5-4 §9) */
 type Conflict = { target: ConflictTarget; busy: boolean; error: string };
 const UPLOAD_ASKED = 'dyh:uploadAsked:';
+// F6-3 첫 실행 안내 플래그(이 브라우저·계정별). 저장소가 막혀도 앱은 계속 돈다
+const MCP_INTRO = 'dyh:mcpIntro:';
+function readIntro(userId: string) {
+  try {
+    return !!localStorage.getItem(MCP_INTRO + userId);
+  } catch {
+    return true;
+  }
+}
+function writeIntro(userId: string) {
+  try {
+    localStorage.setItem(MCP_INTRO + userId, '1');
+  } catch {
+    // 저장 실패: 다음에 다시 안내될 수 있다
+  }
+}
+/** View SKILL.md 주소: API 주소(`…/api/v1`)의 출처 + `/SKILL.md`(서버 §3.5) */
+function skillUrlOf() {
+  const base = cloudConfig()?.apiBase ?? '';
+  return base.replace(/\/api\/v1$/, '') + '/SKILL.md';
+}
 const LOGOUT_WARN = '클라우드에 아직 올라가지 않은 변경이 있어요. 7일 안에 다시 로그인하면 이어서 올려요.';
 type Upload =
   | { phase: 'ask'; ids: string[] }
@@ -192,7 +214,9 @@ export function App() {
   const [loginOpen, setLoginOpen] = useState(false),
     [upload, setUpload] = useState<Upload | null>(null),
     [uploading, setUploading] = useState(false),
-    [conflict, setConflict] = useState<Conflict | null>(null);
+    [conflict, setConflict] = useState<Conflict | null>(null),
+    // F6-3 §5.2: `MCP AI 설정` 창(계정 메뉴) / 이 PC 첫 실행 안내(예외 7)
+    [mcp, setMcp] = useState<'settings' | 'intro' | null>(null);
   const conflictJob = useRef<AbortController | null>(null);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   // F6-1: Home/편집기 화면과 열린 탭. 탭은 화면 상태일 뿐 프로젝트 데이터와 별개다(닫아도 데이터 유지).
@@ -283,6 +307,19 @@ export function App() {
       });
       return { user, api };
     };
+    /**
+     * F6-3 첫 실행(기획 §4.0-1 ①②③): 로그인 상태에서 이 브라우저에 `dyh:mcpIntro:<userId>` 플래그가 없고 T2가 비었으면 1회 연다.
+     * 늦게 온 응답이 다른 계정에 열리지 않게 응답 때 같은 계정인지 다시 본다. 실패하면 조용히 넘어간다(다음 로그인 때 다시 확인).
+     */
+    const introFor = async (login: CloudLogin | null) => {
+      if (!login || readIntro(login.user.id)) return;
+      try {
+        const list = await login.api.listTokens();
+        if (!list.length && s.cloud?.user.id === login.user.id && !readIntro(login.user.id)) setMcp('intro');
+      } catch {
+        // 오프라인·만료: 안내를 건너뛴다
+      }
+    };
     // 로그인 상태와 세션 연결을 맞춘다(E18). 부팅이 끝나기 전 변화는 부팅 뒤 한 번에 맞춘다.
     let booted = false;
     let requestedUser: string | null = null;
@@ -292,7 +329,9 @@ export function App() {
       if (userId !== requestedUser) {
         requestedUser = userId;
         setUpload(null);
+        setMcp(null);
         await s.setCloud(login);
+        void introFor(s.cloud && s.cloud.user.id === userId ? s.cloud : null);
       }
       if (userId && userId === requestedUser && s.cloud?.user.id === userId) void askUpload(s);
     };
@@ -307,6 +346,7 @@ export function App() {
       .then(() => {
         requestedUser = s.cloud?.user.id ?? null;
         booted = true;
+        void introFor(s.cloud);
         // 열린 탭 복원(§4.1): 중복·무효·다른 계정 ID를 빼고 8개까지. 비었으면 Home, 최근 프로젝트가 탭에 있으면 그 탭.
         const saved = readTabs();
         const visible = new Set(s.projects.map((p) => p.id));
@@ -352,6 +392,10 @@ export function App() {
     const hide = () => {
       if (document.visibilityState === 'hidden') void s.flush();
     };
+    // F6-3 E5: 창이 다시 보이면 활성 클라우드 프로젝트 갱신(AI가 쓴 revision 반영, 5초 간격은 세션이 지킨다)
+    const back = () => {
+      if (document.visibilityState === 'visible') void s.refreshOnReturn();
+    };
     // 원격 프로젝트를 받는 중 Esc는 대기 중인 읽기를 취소한다(§9).
     const escape = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape' && s.opening) s.cancelOpen();
@@ -362,6 +406,8 @@ export function App() {
     window.addEventListener('keydown', escape);
     window.addEventListener('keydown', exportKey);
     document.addEventListener('visibilitychange', hide);
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('focus', back);
     const glassHeld: (() => void)[] = [];
     const docHeld: ((fail: boolean) => void)[] = [];
     const saveHeld: ((fail: boolean) => void)[] = [];
@@ -571,6 +617,8 @@ export function App() {
       window.removeEventListener('keydown', escape);
       window.removeEventListener('keydown', exportKey);
       document.removeEventListener('visibilitychange', hide);
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('focus', back);
       dropJob.current?.abort();
       conflictJob.current?.abort();
     };
@@ -1456,6 +1504,7 @@ export function App() {
               setOpen={setLoginOpen}
               onSignIn={signIn}
               onSignOut={signOut}
+              onMcp={() => setMcp('settings')}
             />
           )}
         </TopTabBar>
@@ -2043,6 +2092,20 @@ export function App() {
                 : []),
               { label: '나중에 결정', onClick: closeConflict },
             ]}
+          />
+        )}
+        {mcp && s?.cloud && !(mcp === 'intro' && upload) && (
+          <McpSettings
+            key={s.cloud.user.id}
+            api={s.cloud.api}
+            intro={mcp === 'intro'}
+            skillUrl={skillUrlOf()}
+            onClose={() => {
+              // 건너뛰기·닫기 모두 플래그를 세워 다시 자동으로 열지 않는다(§5.2 첫 실행)
+              if (s.cloud) writeIntro(s.cloud.user.id);
+              setMcp(null);
+              document.querySelector<HTMLElement>('.account-avatar')?.focus();
+            }}
           />
         )}
         {upload?.phase === 'logout' && (

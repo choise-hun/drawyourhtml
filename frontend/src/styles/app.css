@@ -1523,3 +1523,152 @@ aside.history {
   letter-spacing: 0.08em;
   color: var(--muted);
 }
+
+/* ---------- F6-3 MCP AI 설정 창(F5 시안 5-D·예외 5·7, 명세 §5.2) ---------- */
+.cloud-dialog.mcp-dialog {
+  position: relative;
+  width: min(520px, calc(100% - 32px));
+}
+.mcp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mcp-x {
+  min-width: 32px;
+}
+.cloud-dialog p.mcp-state,
+.cloud-dialog .mcp-muted,
+.mcp-muted {
+  margin: 8px 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.mcp-split {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  margin: 8px 0;
+}
+.mcp-menu {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 200px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+}
+.mcp-menu [role='menuitem'] {
+  width: 100%;
+  text-align: left;
+}
+.mcp-steps {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  font-size: 13px;
+}
+.mcp-steps li + li {
+  margin-top: 8px;
+}
+.mcp-sec {
+  margin: 16px 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.mcp-tokens {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.mcp-token {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+  border-top: 1px solid var(--seam);
+}
+.mcp-token-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-token .mcp-muted {
+  margin: 0;
+  font-size: 12px;
+}
+.mcp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+.mcp-row input {
+  flex: 1;
+  min-width: 0;
+}
+.mcp-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.mcp-link {
+  padding-left: 0;
+  padding-right: 0;
+  background: none;
+  border-color: transparent;
+  text-decoration: underline;
+}
+.cloud-dialog p.mcp-toast {
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--ink);
+}
+.cloud-dialog p.mcp-warn {
+  margin: 0 0 8px;
+  color: var(--strong);
+  font-weight: 500;
+}
+.mcp-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: 12px;
+}
+.mcp-fallback textarea {
+  width: 100%;
+  font-size: 12px;
+  resize: none;
+}
+.mcp-created {
+  margin: 8px 0;
+  padding: 8px;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.cloud-dialog .mcp-created p {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+.mcp-confirm {
+  position: absolute;
+  inset: auto 16px 16px;
+  padding: 12px;
+  background: var(--paper);
+  border: 1px solid var(--strong);
+  border-radius: var(--radius-info);
+}
+.cloud-dialog .mcp-confirm p {
+  margin: 4px 0 8px;
+}

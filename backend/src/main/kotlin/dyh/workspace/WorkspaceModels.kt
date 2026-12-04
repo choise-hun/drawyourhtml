@@ -22,6 +22,9 @@ data class FrameKey(val variantId: String, val stateId: String)
 const val RULE_MESSAGE = "요청 내용이 규칙에 맞지 않습니다."
 const val SOURCE_USER = "user"
 
+/** F6-3: MCP(`/mcp`, PAT 인증)로 쓴 본문 */
+const val SOURCE_AI = "ai"
+
 /** §4.3·W4 규칙 위반: 400 `INVALID_INPUT` + `detail{path, reason}` */
 fun rule(path: String, reason: String): Nothing = throw InvalidInputException(
     RULE_MESSAGE,

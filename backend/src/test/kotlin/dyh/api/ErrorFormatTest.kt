@@ -125,7 +125,7 @@ class ErrorFormatTest {
         val freshUrl = base.jdbcUrl.substringBeforeLast('/') + "/" + dbName
         DatabaseFactory.createDataSource(base.copy(jdbcUrl = freshUrl, maximumPoolSize = 2)).use { ds ->
             val result = DatabaseFactory.migrate(ds)
-            assertEquals(3, result.migrationsExecuted)
+            assertEquals(4, result.migrationsExecuted) // V1~V4(F6-3 setup_tickets)
         }
 
         DriverManager.getConnection(freshUrl, base.username, base.password).use { conn ->
@@ -145,6 +145,7 @@ class ErrorFormatTest {
                     "frame_history",
                     "project_assets",
                     "project_parts",
+                    "setup_tickets",
                     "flyway_schema_history"
                 ),
                 tables("dyh")

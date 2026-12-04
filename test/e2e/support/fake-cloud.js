@@ -11,11 +11,18 @@ const REF = /^sha256:[0-9a-f]{64}$/;
 /**
  * @param {import('@playwright/test').Page} page
  * @param {object} [shared] 다른 페이지와 같은 서버 상태를 쓰려면 그 상태
+ * @param {{mcpIntro?: boolean}} [opts] `mcpIntro`: F6-3 첫 실행 안내를 막지 않는다(기본은 본 것으로 둠)
  * @returns {Promise<object>} 상태 객체. `log`(요청 기록: method·path·user·status·outcome), `hooks`(요청마다 부르는 함수:
  *   'drop-before'|'drop-after'|undefined), `beforeResponse`(응답 직전 대기), `projects`(Map), `assets`(Map),
  *   `unauthorized`(true면 401 고정), `projectLimit`, `bump(pid, key)`(다른 기기 편집 흉내), `replaceDocument(pid)`(다른 기기 문서 교체)
  */
-async function installFakeCloud(page, shared) {
+async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
+  // F6-3 첫 실행 안내는 로그인 직후 자동으로 열린다. 그 흐름을 보는 테스트(mcp-settings A12)만 켜고,
+  // 나머지는 이 브라우저에서 이미 본 것으로 둔다(앱의 `dyh:mcpIntro:<userId>` 플래그).
+  if (!mcpIntro)
+    await page.addInitScript((ids) => {
+      for (const id of ids) localStorage.setItem('dyh:mcpIntro:' + id, '1');
+    }, ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2']);
   if (shared) {
     await route(page, shared);
     return shared;
@@ -33,6 +40,17 @@ async function installFakeCloud(page, shared) {
     unauthorized: false,
     projectLimit: 10,
     partLimit: 200,
+    // F6-3 T1~T4: 토큰(폐기 포함)·발급한 티켓. ticketTtlMs로 만료를 앞당길 수 있다
+    tokens: [],
+    tickets: [],
+    ticketTtlMs: 5 * 60 * 1000,
+  };
+  /** AI 클라이언트가 티켓을 교환(T5)하고 바로 MCP를 한 번 쓴 것 흉내: 그 사용자의 새 토큰 + lastUsedAt */
+  state.connect = (userKey = 'u1', name = 'Claude Code') => {
+    const now = new Date().toISOString();
+    const t = { id: crypto.randomUUID(), userId: state.users[userKey].id, name, tokenHint: 'AbCd', createdAt: now, lastUsedAt: now, revoked: false };
+    state.tokens.push(t);
+    return t;
   };
   state.handle = handle;
   /**
@@ -136,6 +154,34 @@ async function installFakeCloud(page, shared) {
       const np = { id: body.id, name: body.name, owner: user.id, createdAt: now, updatedAt: now, documentId: null, kind: null, specVersion: null, variants: [], frames: new Map() };
       state.projects.set(np.id, np);
       return { status: 201, body: dto(np, user.id) };
+    }
+    // F6-3 T1~T4(명세 §3.2)
+    const tokenDto = (t) => ({ id: t.id, name: t.name, tokenHint: t.tokenHint, createdAt: t.createdAt, lastUsedAt: t.lastUsedAt });
+    const mine = () => state.tokens.filter((t) => t.userId === user.id && !t.revoked);
+    if (path === '/mcp/tokens' && method === 'GET')
+      return { status: 200, body: { tokens: mine().slice().reverse().map(tokenDto) } };
+    if (path === '/mcp/tokens' && method === 'POST') {
+      const name = typeof body?.name === 'string' ? body.name.trim() : '';
+      if (!name || [...name].length > 60) return err(400, 'INVALID_INPUT', '요청 내용이 규칙에 맞지 않습니다.', { path: 'name', reason: '1~60자여야 합니다' });
+      if (mine().length >= 10) return err(409, 'TOKEN_LIMIT', '토큰은 10개까지 만들 수 있습니다.', { limit: 10 });
+      const raw = 'dyh_pat_' + crypto.randomBytes(32).toString('base64url');
+      const t = { id: crypto.randomUUID(), userId: user.id, name, tokenHint: raw.slice(8, 12), createdAt: now, lastUsedAt: null, revoked: false };
+      state.tokens.push(t);
+      return { status: 201, body: { id: t.id, name, tokenHint: t.tokenHint, createdAt: now, token: raw } };
+    }
+    const tm = path.match(/^\/mcp\/tokens\/([^/]+)$/);
+    if (tm && method === 'DELETE') {
+      const t = state.tokens.find((x) => x.id === tm[1] && x.userId === user.id);
+      if (t) t.revoked = true;
+      return { status: 204, body: null };
+    }
+    if (path === '/mcp/setup-tickets' && method === 'POST') {
+      const ticket = 'dyh_tkt_' + crypto.randomBytes(32).toString('base64url');
+      state.tickets.push({ ticket, userId: user.id, at: now });
+      return {
+        status: 201,
+        body: { ticket, expiresAt: new Date(Date.now() + state.ticketTtlMs).toISOString(), mcpUrl: 'http://cloud.test/mcp', skillUrl: 'http://cloud.test/SKILL.md' },
+      };
     }
     const m = path.match(/^\/projects\/([^/]+)(\/.*)?$/);
     const p = m && state.projects.get(m[1]);

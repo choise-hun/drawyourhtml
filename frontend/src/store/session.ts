@@ -537,6 +537,20 @@ export class ProjectSession {
     return { ...target, dirty: target.dirty || this.unsaved };
   }
 
+  private lastReturn = -Infinity;
+  /**
+   * F6-3 E5: 창이 다시 보일 때(visibilitychange → visible, focus) 활성 클라우드 프로젝트를 갱신한다. 최소 간격 5초, 주기 폴링 없음.
+   * AI가 쓴 새 revision은 기존 갱신 경로(R6/R8)로 받고, 로컬 편집과 겹치면 기존 충돌 처리(그 프레임만 막음)를 따른다.
+   */
+  refreshOnReturn(now = Date.now()): Promise<void> {
+    const pid = this.active?.id;
+    const cloud = this.cloud;
+    if (!pid || !cloud || cloud.sync.stopped || !this.linkOf(pid)) return Promise.resolve();
+    if (now - this.lastReturn < 5000) return Promise.resolve();
+    this.lastReturn = now;
+    return this.refreshActive(pid);
+  }
+
   /** 활성 클라우드 프로젝트를 서버 최신으로 맞춘다(이력 409 뒤 `최신 상태 불러오기`) */
   refreshHistoryTarget(): Promise<void> {
     const pid = this.active?.id;

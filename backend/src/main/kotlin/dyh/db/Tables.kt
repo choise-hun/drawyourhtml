@@ -123,3 +123,14 @@ object ProjectPartsTable : Table("project_parts") {
 
     override val primaryKey = PrimaryKey(id)
 }
+
+/** `dyh.setup_tickets` (V4, F6-3 §3.2). 티켓 원문은 저장하지 않는다 */
+object SetupTicketsTable : Table("setup_tickets") {
+    val ticketHash = binary("ticket_hash")
+    val userId = uuid("user_id")
+    val createdAt = timestampWithTimeZone("created_at")
+    val expiresAt = timestampWithTimeZone("expires_at")
+    val usedAt = timestampWithTimeZone("used_at").nullable()
+
+    override val primaryKey = PrimaryKey(ticketHash)
+}

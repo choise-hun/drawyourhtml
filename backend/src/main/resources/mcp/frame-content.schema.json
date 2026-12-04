@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dyh://schema/frame-content",
+  "title": "drawyourhtml 프레임 본문 (update_frame content)",
+  "description": "서버 검증 규칙 요약(F6-2 명세 §4). board는 read_frame이 준 값 그대로여야 하고, 새 리프는 origin=drawn이다. AI가 손대지 않은 리프는 받은 그대로 돌려주면 된다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["board", "nodes", "groups"],
+  "properties": {
+    "board": { "description": "읽은 값과 같아야 한다(바꾸면 400 path=content.board)", "type": ["object", "null"] },
+    "nodes": { "type": "array", "maxItems": 5000, "items": { "$ref": "#/$defs/leaf" } },
+    "groups": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "name": { "type": "string", "maxLength": 100 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "color": { "type": "string", "pattern": "^(#[0-9A-Fa-f]{6}|rgba\\(\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*,\\s*\\d*\\.?\\d+\\s*\\))$" },
+    "coord": { "type": "number", "minimum": -100000, "maximum": 100000 },
+    "bbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h", "rotation"],
+      "properties": {
+        "x": { "$ref": "#/$defs/coord" },
+        "y": { "$ref": "#/$defs/coord" },
+        "w": { "type": "number", "minimum": 0, "maximum": 100000 },
+        "h": { "type": "number", "minimum": 0, "maximum": 100000 },
+        "rotation": { "$ref": "#/$defs/coord" }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fill", "stroke", "strokeWidth", "radius", "opacity", "shadow"],
+      "properties": {
+        "fill": { "oneOf": [{ "$ref": "#/$defs/color" }, { "type": "null" }] },
+        "stroke": { "oneOf": [{ "$ref": "#/$defs/color" }, { "type": "null" }] },
+        "strokeWidth": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "radius": { "type": "number", "minimum": 0, "maximum": 10000 },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "shadow": { "type": ["string", "null"], "maxLength": 200 },
+        "glass": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["blur", "tint", "tintOpacity", "highlight"],
+          "properties": {
+            "blur": { "type": "number", "minimum": 0, "maximum": 40 },
+            "tint": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+            "tintOpacity": { "type": "number", "minimum": 0, "maximum": 1 },
+            "highlight": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        }
+      }
+    },
+    "text": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["content", "fontFamily", "fontSize", "fontWeight", "color", "align", "lineHeight", "letterSpacing"],
+          "properties": {
+            "content": { "type": "string", "maxLength": 10000 },
+            "fontFamily": { "type": "string", "maxLength": 200 },
+            "fontSize": { "type": "number", "minimum": 1, "maximum": 1000 },
+            "fontWeight": { "type": "number", "minimum": 100, "maximum": 900 },
+            "color": { "$ref": "#/$defs/color" },
+            "align": { "enum": ["left", "center", "right"] },
+            "lineHeight": { "type": "number", "minimum": 0.5, "maximum": 10 },
+            "letterSpacing": { "type": "number", "minimum": -100, "maximum": 100 }
+          }
+        }
+      ]
+    },
+    "leaf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name", "origin", "bbox", "style", "text"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "description": "nodes 안에서 고유" },
+        "kind": { "enum": ["text", "box", "button", "input", "image", "mask", "group"] },
+        "name": { "type": "string", "maxLength": 200 },
+        "origin": { "enum": ["imported", "drawn", "library"], "description": "새 리프는 drawn만, 기존 리프는 바꿀 수 없음" },
+        "source": { "description": "origin=imported면 {tag,selector,text,bbox}(기존 값 그대로), 아니면 null" },
+        "bbox": { "$ref": "#/$defs/bbox" },
+        "style": { "$ref": "#/$defs/style" },
+        "text": { "$ref": "#/$defs/text" },
+        "groupId": { "type": "string", "description": "groups[].id 중 하나" },
+        "original": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bbox", "style", "text"],
+          "properties": { "bbox": { "$ref": "#/$defs/bbox" }, "style": { "$ref": "#/$defs/style" }, "text": { "$ref": "#/$defs/text" } }
+        },
+        "inset": { "type": "object", "additionalProperties": false, "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" } } },
+        "imageAsset": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "kind=image만, 이 프로젝트에 있는 자산" },
+        "icons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["asset", "bbox"],
+            "properties": { "asset": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }, "bbox": { "type": "object" } }
+          }
+        }
+      }
+    }
+  }
+}
