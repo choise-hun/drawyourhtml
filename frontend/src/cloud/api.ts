@@ -1,4 +1,4 @@
-// 작업공간 API 클라이언트(F5-2 §4.2 R1~R16, `/me`). 에러는 공통 규격 `{error:{code,message,detail}}`을
+// 작업공간 API 클라이언트(F5-2 §4.2 R1~R16, F6-2 R17~R19, `/me`). 에러는 공통 규격 `{error:{code,message,detail}}`을
 // `CloudError`로 바꾼다. 401이면 토큰을 한 번 갱신해 같은 요청을 한 번만 다시 보낸다(F5-3 E4).
 import type { Auth, CloudUser } from './auth';
 import type { FrameKey } from '../store/db';
@@ -91,6 +91,19 @@ export type PartSummary = {
   createdBy: UserRef | null;
 };
 export type PartDto = { id: string; nodes: unknown };
+// F6-2 §3.1 이력. 모양 검증은 받는 쪽(HistoryPanel·content)이 렌더 전에 한다.
+export type HistoryItem = {
+  revision: number;
+  createdAt: string;
+  author: UserRef | null;
+  source: 'user' | 'ai';
+  contentBytes: number;
+};
+export type HistoryList = {
+  current: { revision: number; updatedAt: string; updatedBy: UserRef | null; source: 'user' | 'ai' };
+  items: HistoryItem[];
+};
+export type HistoryFrame = Omit<HistoryItem, 'contentBytes'> & { content: unknown };
 export type PartPutBody = Omit<PartSummary, 'id' | 'createdAt' | 'createdBy'> & { nodes: unknown[] };
 
 const HEX_RE = /^[0-9a-f]{64}$/;
@@ -101,6 +114,10 @@ function seg(value: string, re: RegExp = UUID_PATH) {
   return value;
 }
 export const STATE_RE = /^[a-z0-9-]{1,64}$/;
+function rev(n: number) {
+  if (!Number.isSafeInteger(n) || n < 1) throw new CloudError(400, 'INVALID_INPUT', '잘못된 식별자예요.', null);
+  return String(n);
+}
 
 async function failure(res: Response): Promise<CloudError> {
   let code = 'HTTP_' + res.status,
@@ -228,6 +245,39 @@ export class CloudApi {
       signal,
     });
     return (await res.json()) as FrameDto;
+  }
+  private framePath(pid: string, did: string, key: FrameKey) {
+    return `/projects/${seg(pid)}/documents/${seg(did)}/frames/${seg(key.variantId, /^(single|A|B|C)$/)}/${seg(key.stateId, STATE_RE)}`;
+  }
+  /** R17 */
+  async listHistory(pid: string, did: string, key: FrameKey, signal?: AbortSignal): Promise<HistoryList> {
+    const res = await this.call({ method: 'GET', path: this.framePath(pid, did, key) + '/history', signal });
+    const out = (await res.json()) as HistoryList;
+    if (!out || typeof out.current?.revision !== 'number' || !Array.isArray(out.items))
+      throw new CloudError(0, 'INVALID_RESPONSE', '서버 응답 형식이 올바르지 않아요.', null);
+    return out;
+  }
+  /** R18 */
+  async getHistory(pid: string, did: string, key: FrameKey, revision: number, signal?: AbortSignal): Promise<HistoryFrame> {
+    const res = await this.call({ method: 'GET', path: this.framePath(pid, did, key) + '/history/' + rev(revision), signal });
+    return (await res.json()) as HistoryFrame;
+  }
+  /** R19. 본문은 보내지 않는다(서버가 스냅샷에서 복사). 응답이 사라지면 같은 saveId·base로 다시 보내 재생 200을 받는다 */
+  async restoreHistory(
+    pid: string,
+    did: string,
+    key: FrameKey,
+    revision: number,
+    body: { baseRevision: number; saveId: string },
+    signal?: AbortSignal
+  ) {
+    const res = await this.call({
+      method: 'POST',
+      path: this.framePath(pid, did, key) + '/history/' + rev(revision) + '/restore',
+      json: body,
+      signal,
+    });
+    return (await res.json()) as { revision: number; updatedAt: string };
   }
   /**
    * R12: 원시 바이트. 받은 바이트 수를 스트림으로 세어 `limit`을 넘으면 읽기를 끊는다(§3.1).

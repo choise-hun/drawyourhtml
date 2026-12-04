@@ -1,4 +1,4 @@
-// F5-3 E21: 가짜 작업공간 서버(메모리 상태). `page.route('http://cloud.test/api/v1/**')`로 R1~R16·`/me`의
+// F5-3 E21: 가짜 작업공간 서버(메모리 상태). `page.route('http://cloud.test/api/v1/**')`로 R1~R19·`/me`의
 // 상태 코드·`detail` 모양을 F5-2 명세 §5(F5-4 §3)대로 흉내 낸다. 실제 Ktor·Supabase 연동 근거가 아니다(가짜 API 화면 검증).
 // 두 기기(브라우저 컨텍스트)를 한 서버로 보려면 첫 호출의 상태를 둘째 호출에 넘긴다: `installFakeCloud(page2, state)`.
 // 토큰은 앱의 인증 대역(frontend/src/cloud/fakeAuth.ts)이 만드는 `fake:<사용자>:<번호>`.
@@ -35,13 +35,25 @@ async function installFakeCloud(page, shared) {
     partLimit: 200,
   };
   state.handle = handle;
-  /** 다른 기기의 편집: 그 프레임 revision +1, 첫 리프를 dx만큼 옮긴다 */
-  state.bump = (pid, key = 'single/default', dx = 40) => {
+  /**
+   * F6-2 이력(R17~R19) 흉내: 덮어쓰기 직전 본문을 늘 남긴다(실서버 W12의 간격·작성자 조건은 흉내 내지 않는다), 최근 20개.
+   * `force`와 무관하게 같다 — 가짜 서버는 스냅샷 판정을 검증하지 않는다(Kotlin H3·WT9가 본다).
+   */
+  const snapshot = (f, at) => {
+    f.history ??= [];
+    f.history.push({ revision: f.revision, content: f.content, source: f.source ?? 'user', author: f.updatedBy ?? null, createdAt: at });
+    if (f.history.length > 20) f.history.splice(0, f.history.length - 20);
+  };
+  state.snapshot = snapshot;
+  /** 다른 기기의 편집: 그 프레임 revision +1, 첫 리프를 dx만큼 옮긴다. `source`가 'ai'면 AI 쓰기 흉내 */
+  state.bump = (pid, key = 'single/default', dx = 40, source = 'user') => {
     const p = state.projects.get(pid);
     const f = p.frames.get(key);
     const content = JSON.parse(JSON.stringify(f.content));
     if (content.nodes[0]) content.nodes[0].bbox.x += dx;
-    Object.assign(f, { content, revision: f.revision + 1, lastSaveId: null, updatedAt: new Date().toISOString(), updatedBy: { id: state.users.u1.id, displayName: 'Kim' } });
+    const now = new Date().toISOString();
+    snapshot(f, now);
+    Object.assign(f, { content, revision: f.revision + 1, lastSaveId: null, updatedAt: now, updatedBy: { id: state.users.u1.id, displayName: 'Kim' }, source });
     return f.revision;
   };
   /** 다른 기기의 문서 교체: 같은 내용으로 새 documentId(revision 1) */
@@ -159,6 +171,45 @@ async function installFakeCloud(page, shared) {
       );
       return { status: 200, body: docDto(p) };
     }
+    // F6-2 R17~R19
+    const hm = rest.match(/^\/documents\/([^/]+)\/frames\/([^/]+)\/([^/]+)\/history(?:\/([^/]+)(\/restore)?)?$/);
+    if (hm) {
+      if (hm[1] !== p.documentId)
+        return err(409, 'DOCUMENT_REPLACED', '문서가 새로 바뀌었습니다.', { currentDocumentId: p.documentId });
+      const f = p.frames.get(hm[2] + '/' + hm[3]);
+      if (!f) return err(404, 'NOT_FOUND', '프레임을 찾을 수 없습니다.');
+      const items = f.history ?? [];
+      if (!hm[4] && method === 'GET')
+        return {
+          status: 200,
+          body: {
+            current: { revision: f.revision, updatedAt: f.updatedAt, updatedBy: f.updatedBy ?? null, source: f.source ?? 'user' },
+            items: [...items].reverse().map((h) => ({
+              revision: h.revision,
+              createdAt: h.createdAt,
+              author: h.author,
+              source: h.source,
+              contentBytes: JSON.stringify(h.content).length,
+            })),
+          },
+        };
+      const h = items.find((x) => String(x.revision) === hm[4]);
+      if (!hm[5] && method === 'GET') {
+        if (!h) return err(404, 'NOT_FOUND', '이력을 찾을 수 없습니다.');
+        return { status: 200, body: { revision: h.revision, createdAt: h.createdAt, author: h.author, source: h.source, content: h.content } };
+      }
+      if (hm[5] && method === 'POST') {
+        if (f.revision === body.baseRevision + 1 && f.lastSaveId === body.saveId)
+          return { status: 200, body: { revision: f.revision, updatedAt: f.updatedAt }, replay: true };
+        if (f.revision !== body.baseRevision)
+          return err(409, 'REVISION_CONFLICT', '다른 사람이 먼저 저장했습니다.', { currentRevision: f.revision, updatedAt: f.updatedAt, updatedBy: f.updatedBy ?? null, source: f.source ?? 'user' });
+        if (!h) return err(404, 'NOT_FOUND', '이력을 찾을 수 없습니다.');
+        snapshot(f, now);
+        Object.assign(f, { content: JSON.parse(JSON.stringify(h.content)), revision: f.revision + 1, lastSaveId: body.saveId, updatedAt: now, updatedBy: { id: user.id, displayName: user.displayName }, source: 'user' });
+        p.updatedAt = now;
+        return { status: 200, body: { revision: f.revision, updatedAt: now } };
+      }
+    }
     const fm = rest.match(/^\/documents\/([^/]+)\/frames\/([^/]+)\/([^/]+)$/);
     if (fm && method === 'GET') {
       if (fm[1] !== p.documentId) return err(404, 'NOT_FOUND', '문서를 찾을 수 없습니다.');
@@ -178,6 +229,7 @@ async function installFakeCloud(page, shared) {
         return err(409, 'REVISION_CONFLICT', '다른 사람이 먼저 저장했습니다.', { currentRevision: f.revision, updatedAt: f.updatedAt, updatedBy: f.updatedBy ?? null, source: f.source ?? 'user' });
       const bad = check(p.id, body.content, 'content');
       if (bad) return bad;
+      snapshot(f, now);
       Object.assign(f, { content: body.content, revision: f.revision + 1, lastSaveId: body.saveId, updatedAt: now, updatedBy: { id: user.id, displayName: user.displayName }, source: 'user' });
       p.updatedAt = now;
       return { status: 200, body: { revision: f.revision, updatedAt: now } };

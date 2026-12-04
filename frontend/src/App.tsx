@@ -28,6 +28,7 @@ import {
 import { PANEL_ID, Icon, Svg, TopTabBar, tabId } from './TopTabBar';
 import { MenuButton, NAME_MAX, NameDialog, type MenuEntry } from './ProjectMenu';
 import { HomeView, type HomeItem } from './HomeView';
+import { HistoryPanel } from './HistoryPanel';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -176,6 +177,8 @@ export function App() {
     docsSettled = useRef(0);
   // F4-3 보기: 미리보기는 그 문서 ID에 묶인 세션 상태(문서가 바뀌면 렌더 때 편집으로 정규화). 동작·비교는 요청 순번으로 늦은 결과를 버린다.
   const [preview, setPreview] = useState<string | null>(null),
+    // F6-2 버전 이력 패널(시안 A). 활성 프로젝트가 클라우드일 때만 보인다(렌더 때 정규화).
+    [history, setHistory] = useState(false),
     [toast, setToast] = useState(''),
     [compare, setCompare] = useState<Compare | null>(null);
   const actionSeq = useRef(0),
@@ -514,6 +517,8 @@ export function App() {
           cloudStatus: () =>
             s.cloud && s.active ? s.cloud.sync.status(s.active.id) : 'local',
           syncSettled: () => s.cloud?.sync.settled ?? 0,
+          // F6-2: 이력 미리보기 중인 revision(없으면 null)
+          historyState: () => (s.historyView ? { revision: s.historyView.revision } : null),
           authStatus: () => a.state.status,
           setNow: (ms: number) => {
             s.now = () => ms;
@@ -587,7 +592,8 @@ export function App() {
     viewLocked = !!switching || busy || !!s?.busy;
   useEffect(() => {
     // 문서가 바뀌어 미리보기가 무효가 되면 편집기 읽기 전용도 푼다(가져오기·프로젝트 전환은 미리 풀지만 안전망).
-    if (!previewing && e?.readonly) e.setReadonly(false);
+    // 이력 미리보기(F6-2)는 세션이 읽기 전용을 켜고 끈다.
+    if (!previewing && !s?.historyView && e?.readonly) e.setReadonly(false);
   });
   useEffect(() => {
     // 비교 모달을 연 동안 문서가 바뀌면 캡처를 버리고 닫는다.
@@ -599,8 +605,14 @@ export function App() {
     toastTimer.clear();
     setToast('');
   }
+  /** 이력 패널을 닫고 미리보기 캔버스를 거둔다(미리보기·비교는 지금 편집 상태를 본다) */
+  function closeHistory() {
+    s?.endHistoryPreview();
+    setHistory(false);
+  }
   function enterPreview() {
     if (!e || !s || !doc || viewLocked || previewing || compare) return;
+    closeHistory();
     // 진행 중인 글자 편집을 먼저 확정한다(blur → update). 캔버스 글자 편집은 편집기가 확정한다.
     const active = document.activeElement;
     if (active instanceof HTMLInputElement && active.classList.contains('inline-edit')) active.blur();
@@ -662,6 +674,7 @@ export function App() {
    */
   async function openCompare() {
     if (!s || !e || !doc || !frame || viewLocked || compare) return;
+    closeHistory();
     dropActions();
     dropGen.current++; // 진행 중인 파츠 놓기가 모달 뒤에서 편집기에 삽입되지 않게 무효화한다
     const seq = ++compareSeq.current;
@@ -729,7 +742,8 @@ export function App() {
     void goFrame(variantId, 'default', focus);
   }
   async function open(input?: File) {
-    if (!input || !e || !s) return;
+    // 이력 미리보기 중에는 문서를 바꾸지 않는다(편집·저장 0, F6-2 §5.1).
+    if (!input || !e || !s || s.historyView) return;
     // 부팅 복구·프로젝트 전환이 끝난 뒤에 가져온다(복구 결과가 가져온 내용을 덮지 않게).
     await s.idle();
     if (e.board && !confirm('현재 편집 내용이 사라집니다. 계속할까요?')) return;
@@ -1240,7 +1254,11 @@ export function App() {
   const active = s?.active ?? null;
   const selectedTab = !home && active && shownTabs.includes(active.id) ? active.id : null;
   const navLocked = !!s?.busy || !!switching;
-  const exportOff = !board || busy || saving || !!switching || !!compare;
+  // F6-2: 이력 패널은 클라우드 프로젝트·편집 모드에서만. 미리보기 중에는 내보내기·가져오기·놓기를 막는다.
+  const historyView = s?.historyView ?? null;
+  const cloudState = s?.cloud && active ? s.cloud.sync.status(active.id) : 'local';
+  const historyShown = history && !home && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
+  const exportOff = !board || busy || saving || !!switching || !!compare || !!historyView;
   const shownAsk = nameAsk && nameAsk.account === account ? nameAsk : null;
   // 저장할 키: 렌더마다 같은 값이면 쓰지 않는다.
   const tabsKey = shownTabs.join('\n');
@@ -1283,7 +1301,7 @@ export function App() {
           {
             type: 'item',
             label: 'HTML 가져오기…',
-            disabled: !!switching || s.busy || busy,
+            disabled: !!switching || s.busy || busy || !!historyView,
             onSelect: () => file.current?.click(),
           },
           {
@@ -1307,6 +1325,30 @@ export function App() {
                   label: uploading ? '올리는 중…' : '클라우드에 올리기',
                   disabled: s.busy || !!switching || uploading,
                   onSelect: () => uploadOne(active.id),
+                },
+                { type: 'separator' as const },
+              ]
+            : []),
+          // F6-2 §5.1: F6-1 D3 예약 자리(클라우드 묶음, 관리 묶음 위). 클라우드에 연결된 프로젝트만
+          ...(s.cloud && s.linkOf(active.id)
+            ? [
+                {
+                  type: 'item' as const,
+                  label: '버전 이력 보기',
+                  disabled:
+                    cloudState === 'offline' || cloudState === 'conflict' || cloudState === 'expired' ||
+                    previewing || !!compare || !!switching || s.busy,
+                  title:
+                    cloudState === 'offline'
+                      ? '오프라인이라 이력을 볼 수 없어요'
+                      : cloudState === 'conflict'
+                        ? '충돌을 먼저 해결해 주세요'
+                        : cloudState === 'expired'
+                          ? '다시 로그인해 주세요'
+                          : previewing || compare
+                            ? '미리보기·비교를 닫은 뒤 열 수 있어요'
+                            : undefined,
+                  onSelect: () => setHistory(true),
                 },
                 { type: 'separator' as const },
               ]
@@ -1366,7 +1408,7 @@ export function App() {
         }}
         onDrop={(ev) => {
           ev.preventDefault();
-          if (home) return;
+          if (home || s?.historyView) return;
           if (ev.dataTransfer.types.includes(PART_MIME)) {
             const id = ev.dataTransfer.getData(PART_MIME);
             if (id && stage.current?.contains(ev.target as Node))
@@ -1712,8 +1754,19 @@ export function App() {
               )}
             </aside>
           )}
-          <section className="stage" ref={stage}>
+          <section
+            className="stage"
+            ref={stage}
+            data-align-group={historyView ? 'stageCol:left,right' : undefined}
+          >
             <canvas ref={canvas} />
+            {historyView && (
+              <div className="history-band" data-align-group="stageCol:left,right" role="status">
+                <b>미리보기</b>
+                <span>REV {historyView.revision} · 편집 잠금</span>
+                <span className="history-esc">ESC로 닫기</span>
+              </div>
+            )}
             {!layers && !previewing && active && (
               <div className="float-btns" data-canvas-keys="off">
                 <button
@@ -1888,7 +1941,20 @@ export function App() {
               </nav>
             )}
           </section>
-          {!previewing && (
+          {historyShown && s && active && (
+            <HistoryPanel
+              session={s}
+              targetKey={active.id + '|' + (s.doc?.documentId ?? '') + '|' + (s.frameKey ? s.frameKey.variantId + '/' + s.frameKey.stateId : '')}
+              sync={cloudState}
+              waiting={s.unsaved || cloudState === 'syncing'}
+              onClose={() => {
+                setHistory(false);
+                document.querySelector<HTMLElement>('.side-head [aria-label="프로젝트 메뉴"]')?.focus();
+              }}
+              onRelogin={relogin}
+            />
+          )}
+          {!previewing && !historyShown && (
             <aside
               className="properties"
               data-align-group="panels:top"
