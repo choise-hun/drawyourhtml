@@ -173,10 +173,12 @@ export class CloudApi {
       throw new CloudError(401, 'UNAUTHORIZED', '로그인이 필요해요.', null);
     }
     let res = await send(this.fetchImpl, this.base, token, req);
+    req.signal?.throwIfAborted();
     if (res.status === 401) {
       token = await this.auth.refresh();
       req.signal?.throwIfAborted();
       if (token) res = await send(this.fetchImpl, this.base, token, req);
+      req.signal?.throwIfAborted();
       if (!token || res.status === 401) {
         this.auth.expire();
         throw token ? await failure(res) : new CloudError(401, 'UNAUTHORIZED', '로그인이 필요해요.', null);
