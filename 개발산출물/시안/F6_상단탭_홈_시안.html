@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="명세" content="개발산출물/명세/F6-1_상단탭_홈_구현명세.md §3·§4·§6">
+<title>drawyourhtml · F6-1 시안 — 상단 탭·Home·프로젝트 메뉴 (라이트 무광)</title>
+<style>
+  :root {
+    /* frontend/src/styles/tokens.css (modern 룩) 그대로 + DESIGN.md 파생식 */
+    --bg:#cdcdcb; --surface:#bdbdba; --paper:#e6e6e4; --cream:#e9e9e6; --ink:#1d1d1f; --strong:#1c1e2a;
+    --muted:#60605e; --accent:#fb5102; --seam:#b4b4b3; --panel:#dbdbd9;
+    --relief:color-mix(in srgb, var(--strong) 15%, var(--surface));
+    --lit:color-mix(in srgb, var(--paper) 84%, var(--cream));      /* panelLit */
+    --frost:color-mix(in srgb, var(--paper) 58%, var(--bg));      /* panelFrosted */
+    --r3:3px; --r6:6px; --r9:9px; --pill:9999px;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.5 "Noto Sans KR", system-ui, sans-serif; }
+  main { max-width:1360px; margin:auto; padding:24px 20px 64px; }
+  h1,h2,h3,p { margin:0; } h1 { font-size:24px; font-weight:400; } h2 { font-size:18px; font-weight:500; } h3 { font-size:15px; font-weight:500; }
+  button, select, input { font:inherit; color:inherit; }
+  button { cursor:pointer; }
+  :focus-visible { outline:1.5px solid var(--strong); outline-offset:2px; }
+  svg.i { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  /* ---- 시안 문서 틀 ---- */
+  .how, .flow, .decided { background:var(--paper); border:1px solid var(--seam); border-radius:var(--r9); padding:10px 14px; margin-top:10px; }
+  .decided { border-left:3px solid var(--strong); }
+  section.element { margin-top:40px; } #except, #fullflow, #spec, #align { margin-top:48px; }
+  .status { display:inline-block; font-size:12px; padding:0 10px; border-radius:var(--pill); background:var(--surface); margin-left:6px; font-weight:400; vertical-align:middle; }
+  .pick { margin:10px 0 0; } .pick select { padding:2px 8px; border:1px solid var(--seam); border-radius:var(--r6); background:var(--cream); }
+  .cands { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-top:12px; }
+  .cands.stack { grid-template-columns:minmax(0,1fr); }
+  .cand { display:flex; flex-direction:column; gap:6px; background:var(--paper); border:3px solid var(--seam); border-radius:var(--r9); padding:12px; min-width:0; }
+  .cand.recommended { border-color:var(--accent); } .cand.chosen { border-color:var(--strong); }
+  .badge { display:inline-block; font-size:12px; padding:0 8px; border-radius:var(--pill); background:var(--accent); color:var(--strong); margin-left:4px; }
+  .badge.adopted { background:var(--strong); color:var(--cream); }
+  .cand p, .cand li { font-size:13px; margin:2px 0; } .cand ul { margin:2px 0; padding-left:18px; }
+  .lbl { font-weight:500; font-size:12px; color:var(--muted); margin-top:6px; display:block; }
+  .src { color:var(--muted); font-size:12px; }
+  .twocol { display:grid; grid-template-columns:1fr 1fr; gap:10px 18px; }
+  .cands.stack .twocol { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .scroller { overflow-x:auto; }
+  .px { font-size:11px; color:var(--muted); letter-spacing:.06em; }
+
+  /* ================= 앱 부품 (라이트 무광) ================= */
+  .tb { position:relative; display:flex; align-items:center; height:40px; background:var(--frost); border-bottom:1px solid var(--seam); padding:0 8px 0 4px; gap:4px; white-space:nowrap; }
+  .ibtn { display:inline-grid; place-items:center; width:32px; height:32px; padding:0; border:1px solid transparent; border-radius:var(--r3); background:transparent; color:var(--ink); }
+  .ibtn:hover { border-color:var(--seam); }
+  .ibtn[aria-current="page"] { background:var(--lit); border-color:var(--seam); }
+  .tabs { position:relative; display:flex; align-items:stretch; height:40px; min-width:0; flex:0 1 auto; }
+  .tab { position:relative; display:flex; align-items:center; height:40px; border-right:1px solid var(--seam); color:var(--muted); min-width:0; }
+  .tab:first-child { border-left:1px solid var(--seam); }
+  .tab .nm { display:flex; align-items:center; gap:6px; height:40px; min-width:0; flex:1; padding:0 4px 0 12px; border:0; background:transparent; color:inherit; text-align:left; }
+  .tab .nm span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tab .x { display:inline-grid; place-items:center; width:24px; height:24px; margin-right:6px; padding:0; border:0; border-radius:var(--r3); background:transparent; color:inherit; flex:none; }
+  .tab .x:hover { background:var(--panel); }
+  .tab.on { background:var(--lit); color:var(--ink); box-shadow:inset 0 2px 0 var(--strong); }
+  .tab:not(.on):not(:hover):not(:focus-within) .x { visibility:hidden; }   /* 비활성 탭 ×는 올림·초점 때만 */
+  .right { margin-left:auto; display:flex; align-items:center; gap:8px; flex:none; padding-left:8px; }
+  .chip { display:inline-flex; align-items:center; gap:4px; height:24px; padding:0 8px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--cream); font-size:12px; color:var(--muted); }
+  .chip.warn { color:var(--ink); }
+  .zoom { font-size:11px; letter-spacing:.08em; color:var(--muted); min-width:40px; text-align:right; }
+  .av { display:inline-grid; place-items:center; width:28px; height:28px; border-radius:var(--pill); background:var(--strong); color:var(--cream); font-size:11px; border:0; }
+  .login { height:28px; padding:0 12px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--frost); font-size:13px; }
+  .primary { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:48px; padding:0 20px; border:1px solid var(--seam); border-bottom:2px solid var(--relief); border-radius:var(--pill); background:var(--lit); color:var(--strong); font-size:15px; font-weight:500; white-space:nowrap; }
+  .primary:active { border-bottom-width:1px; transform:translateY(1px); }
+  .primary.sm { height:28px; padding:0 14px; font-size:13px; }
+  .sec-btn { height:32px; padding:0 12px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--frost); font-size:13px; }
+  /* 에디터 */
+  .ed { position:absolute; inset:40px 0 0 0; display:flex; }
+  .side { position:relative; width:204px; flex:none; background:var(--panel); border-right:1px solid var(--seam); }
+  .phead { padding:8px 8px 8px 16px; border-bottom:1px solid var(--seam); }
+  .prow { display:flex; align-items:center; gap:2px; height:32px; }
+  .ptitle { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+  .psub { font-size:11px; color:var(--muted); letter-spacing:.04em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .ltabs { display:flex; gap:16px; padding:12px 16px 4px; font-size:14px; color:var(--muted); } .ltabs b { color:var(--ink); font-weight:500; }
+  .lrow { padding:5px 16px; font-size:13px; color:var(--ink); } .lrow.dim { color:var(--muted); }
+  .canvas { position:relative; flex:1; min-width:0; background:radial-gradient(var(--seam) 1px, transparent 1px) 0 0/12px 12px, var(--surface); overflow:hidden; }
+  .board { position:absolute; left:48px; top:40px; right:48px; bottom:84px; background:var(--paper); border:1px solid var(--seam); }
+  .board i { position:absolute; display:block; background:var(--panel); }
+  .dock { position:absolute; left:50%; bottom:16px; margin-left:-110px; width:220px; height:42px; background:var(--lit); border:1px solid var(--seam); border-bottom:2px solid var(--relief); border-radius:var(--r6); display:flex; align-items:center; justify-content:space-around; color:var(--muted); font-size:12px; }
+  .float { position:absolute; left:12px; top:12px; display:flex; gap:6px; z-index:3; }
+  .fbtn { display:inline-flex; align-items:center; gap:4px; height:32px; padding:0 10px; max-width:220px; border:1px solid var(--seam); border-radius:var(--r6); background:var(--lit); }
+  .fbtn span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .props { position:relative; width:256px; flex:none; background:var(--panel); border-left:1px solid var(--seam); }
+  .xhead { padding:12px 16px; border-bottom:1px solid var(--seam); }
+  .xhead .primary { width:100%; }
+  .fld { padding:12px 16px 0; font-size:12px; color:var(--muted); letter-spacing:.06em; }
+  .fld div { margin-top:6px; height:28px; border:1px solid var(--seam); border-radius:var(--r3); background:var(--paper); }
+  .band { display:flex; align-items:center; gap:12px; height:56px; padding:0 16px; background:var(--frost); border-bottom:1px solid var(--seam); }
+  /* 메뉴 (라이트 무광: panelLit + 1px seam, 그림자 없음) */
+  .menu { position:absolute; z-index:6; min-width:220px; padding:4px; background:var(--lit); border:1px solid var(--seam); border-radius:var(--r6); }
+  .mi { display:flex; align-items:center; justify-content:space-between; gap:16px; width:100%; height:32px; padding:0 10px; border:0; border-radius:var(--r3); background:transparent; text-align:left; font-size:13px; }
+  .mi:hover, .mi.hl { background:var(--panel); }
+  .mi .k { font-size:11px; color:var(--muted); letter-spacing:.06em; }
+  .mi[aria-disabled="true"] { color:var(--muted); cursor:default; } .mi[aria-disabled="true"]:hover { background:transparent; }
+  .msep { height:1px; margin:4px 6px; background:var(--seam); }
+  .mi .ck { width:14px; display:inline-block; }
+  /* Home */
+  .home { position:absolute; inset:40px 0 0 0; overflow:hidden; background:var(--frost); padding:24px 32px; }
+  .hhead { display:flex; align-items:center; justify-content:space-between; }
+  .hhead h1 { font-size:24px; font-weight:400; color:var(--muted); }
+  .htool { display:flex; align-items:center; gap:8px; margin-top:16px; }
+  .search { display:flex; align-items:center; gap:6px; width:260px; height:32px; padding:0 10px; border:1px solid var(--seam); border-radius:var(--r9); background:var(--paper); }
+  .search input { border:0; background:transparent; min-width:0; flex:1; outline:none; font-size:13px; }
+  .seg { display:inline-flex; padding:2px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--paper); }
+  .seg button { height:26px; padding:0 10px; border:0; border-radius:var(--pill); background:transparent; font-size:13px; color:var(--muted); }
+  .seg button.on { background:var(--strong); color:var(--cream); }
+  .sel { height:32px; padding:0 8px; border:1px solid var(--seam); border-radius:var(--r9); background:var(--paper); font-size:13px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:16px; margin-top:16px; align-items:start; }
+  .card { position:relative; display:flex; flex-direction:column; justify-content:flex-start; background:var(--lit); border:1px solid var(--seam); border-bottom:2px solid var(--relief); border-radius:var(--r9); overflow:hidden; cursor:pointer; text-align:left; }
+  .thumb { position:relative; aspect-ratio:16/10; background:var(--paper); border-bottom:1px solid var(--seam); }
+  .thumb i { position:absolute; display:block; background:var(--panel); }
+  .thumb.none { display:grid; place-items:center; color:var(--muted); font-size:12px; background:var(--cream); }
+  .cbody { display:flex; align-items:flex-start; gap:4px; padding:8px 8px 10px 12px; }
+  .cname { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cmeta { font-size:11px; color:var(--muted); letter-spacing:.04em; }
+  .ctext { flex:1; min-width:0; }
+  .kebab { width:28px; height:28px; display:inline-grid; place-items:center; border:0; border-radius:var(--r3); background:transparent; flex:none; }
+  .kebab:hover { background:var(--panel); }
+  .cstate { margin:0 12px 10px; padding:8px 10px; border-radius:var(--r6); background:var(--cream); border:1px solid var(--seam); font-size:12px; }
+  .cstate.err { border-left:3px solid var(--accent); }
+  .cstate .row { display:flex; gap:6px; margin-top:6px; }
+  .bar { height:3px; margin-top:6px; background:var(--seam); border-radius:var(--pill); overflow:hidden; } .bar i { display:block; width:45%; height:3px; background:var(--strong); }
+  .list .card { flex-direction:row; align-items:center; border-bottom-width:1px; border-radius:var(--r3); }
+  .list { grid-template-columns:1fr; gap:4px; }
+  .list .thumb { width:48px; height:32px; aspect-ratio:auto; margin:6px 0 6px 8px; border:1px solid var(--seam); }
+  .list .thumb.none { font-size:0; }
+  .list .cbody { flex:1; align-items:center; padding:6px 8px; }
+  .list .cmeta.lst { width:180px; }
+  .banner { display:flex; align-items:center; gap:10px; margin-top:12px; padding:8px 12px; border:1px solid var(--seam); border-left:3px solid var(--accent); border-radius:var(--r6); background:var(--cream); font-size:13px; }
+  .emptybox { margin-top:64px; text-align:center; color:var(--muted); }
+  .emptybox p { margin-bottom:12px; }
+  /* 이름 입력 대화상자 */
+  .scrim { position:absolute; inset:0; z-index:8; background:color-mix(in srgb, var(--strong) 28%, transparent); display:grid; place-items:center; }
+  .dlg { width:360px; padding:20px; background:var(--lit); border:1px solid var(--seam); border-radius:var(--r9); }
+  .dlg h2 { font-size:22px; font-weight:400; color:var(--muted); }
+  .dlg label { display:block; margin-top:14px; font-size:12px; color:var(--muted); }
+  .dlg input { width:100%; height:36px; margin-top:4px; padding:0 10px; border:1.5px solid var(--strong); border-radius:var(--r9); background:var(--paper); outline:none; }
+  .dlg .hint { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin-top:4px; }
+  .dlg .acts { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
+  .dlg .primary { height:40px; }
+  /* 전체 화면 프레임 */
+  .app { position:relative; width:1280px; height:660px; border:1px solid var(--seam); border-radius:var(--r6); overflow:hidden; background:var(--frost); }
+  .app.w1150 { width:1150px; }
+  .stateBtns { display:flex; flex-wrap:wrap; gap:4px; margin:8px 0; }
+  .stateBtns button { height:28px; padding:0 10px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--cream); font-size:13px; }
+  .stateBtns button[aria-pressed="true"] { background:var(--strong); color:var(--cream); border-color:var(--strong); }
+  .note { margin-top:8px; font-size:13px; color:var(--muted); }
+  /* 탭 밀도 후보 */
+  .strip { width:1150px; border:1px solid var(--seam); border-radius:var(--r6); overflow:hidden; }
+  .d-A .tab { flex:1 1 180px; max-width:180px; min-width:96px; }
+  .d-A .tabs { flex:0 1 auto; }
+  .d-B .tab, .d-C .tab { flex:none; width:180px; }
+  .d-C .tab { width:140px; }
+  .d-B .tabs { flex:1 1 auto; overflow-x:auto; scrollbar-width:none; }
+  .d-B .tabs::-webkit-scrollbar { display:none; }
+  .rail { position:relative; flex:1 1 auto; min-width:0; display:flex; }
+  .rail .tabs { flex:1 1 auto; }
+  .navc { position:absolute; top:6px; z-index:2; width:28px; height:28px; display:grid; place-items:center; padding:0; border:1px solid color-mix(in srgb, var(--seam) 70%, transparent); border-radius:var(--pill); background:color-mix(in srgb, var(--lit) 72%, transparent); backdrop-filter:blur(6px); }
+  .navc.l { left:4px; } .navc.r { right:4px; }
+  .ovf { display:inline-flex; align-items:center; gap:2px; height:28px; padding:0 8px; border:1px solid var(--seam); border-radius:var(--pill); background:var(--lit); font-size:12px; margin-left:4px; }
+  /* 표 */
+  table { border-collapse:collapse; width:100%; font-size:13px; background:var(--paper); }
+  th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--seam); } th { background:var(--panel); font-weight:500; }
+  .st { font-size:12px; padding:1px 8px; border-radius:var(--pill); background:var(--surface); white-space:nowrap; }
+  .crop { position:relative; height:220px; border:1px solid var(--seam); border-radius:var(--r6); overflow:hidden; background:var(--frost); }
+  .crop .ed { inset:40px 0 0 0; }
+  .crop.c .ed { inset:96px 0 0 0; }
+  @media (max-width:1100px) { .cands { grid-template-columns:minmax(0,1fr); } }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="decided"><b>확정 2026-12-04.</b> 정할 것 1 = A(속성 패널 머리), 정할 것 2 = A(균등 축소), 나머지 상태 화면·배치 약속 그대로 확정. 탈락안은 선택 상자로 다시 볼 수 있어요.</div>
+  <h1 style="margin-top:12px">drawyourhtml · F6-1 시안 — 상단 탭 바 · Home · 프로젝트 메뉴 (라이트 무광)</h1>
+  <div class="how"><b>보는 법.</b> 정할 것 두 가지(① 48px 주 버튼 <code>내보내기</code> 자리, ② 탭 8개일 때 밀도)를 후보 3개씩 비교하세요. 주황 테두리가 <b>추천</b>이에요. 아래 <b>전체 화면</b>은 1:1 크기(1280·1150px)이고, 위에서 고른 후보가 그대로 반영돼요. 상태 버튼으로 탭 8개·사이드바 접힘·메뉴·Home·원격 열기 실패를 눌러 볼 수 있어요.</div>
+  <div class="flow"><b>이미 확정(명세 D1~D9, 2026-12-04).</b> 최상단 40px 탭 바(<code>Home</code> + 열린 탭 + <code>+</code> + 우측 전역 상태), 좌측 사이드바 프로젝트 헤더(<code>프로젝트명 ▾</code> + <code>◧</code>), 탭 최대 8개, <code>▾</code>·우클릭 메뉴는 라이트 무광 판(<code>panelLit</code> + 1px <code>seamHairline</code>, 그림자 없음), 사이드바 접힘 시 캔버스 좌상단 플로팅 <code>[◧] [프로젝트명 ▾]</code>, <code>공유…</code>는 F7.</div>
+</header>
+
+<!-- ===================== 정할 것 1 ===================== -->
+<section class="element" id="el-export" data-chosen="A">
+  <h2>정할 것 1. 40px 탭 바에 48px 주 버튼 <code>내보내기</code>는 어디에 둘까요? <span class="status">확인</span></h2>
+  <div class="flow"><b>충돌.</b> <code>DESIGN.md</code> 주 버튼은 높이 48px·무광 판+받침·화면 유일인데, 확정된 탭 바는 40px이라 그대로는 들어가지 않아요. 아래는 오른쪽 위 구석을 <b>1:1 크기</b>로 잘라 본 모습이에요.</div>
+  <div class="pick">다시 보기: <select data-for="el-export">
+    <option value="A">후보 A — 우측 속성 패널 머리로</option>
+    <option value="B">후보 B — 탭 바 안 작은 주 버튼(28px)</option>
+    <option value="C">후보 C — 탭 바 아래 56px 작업 띠</option>
+  </select></div>
+  <div class="cands">
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 우측 속성 패널 머리로 이동 <span class="badge">추천</span></h3>
+      <div class="crop">
+        <div class="tb"><div class="right"><span class="chip warn">경고 2</span><span class="chip">저장됨</span><output class="zoom">100%</output><button class="av" aria-label="계정">SC</button></div></div>
+        <div class="ed" style="justify-content:flex-end"><div class="canvas"></div><div class="props"><div class="xhead"><button class="primary">내보내기</button></div><div class="fld">위치·크기<div></div></div></div></div>
+      </div>
+      <p class="src">참조: Figma UI3 — 우측 속성 패널 맨 위 <code>Share</code> 버튼 배치 기반</p>
+      <p>탭 바는 40px 그대로 이동·상태 전용으로 두고, 48px 주 버튼은 속성 패널(256px) 맨 위 12px 여백 띠에 전폭으로 둡니다. 탭 바·주 버튼 두 규칙을 모두 지켜요.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>편집 → 오른쪽 위 <code>내보내기</code>(또는 <code>▾</code> 메뉴·<code>⌘⇧E</code>) → 기존 저장 창 → 완료 표찰</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul><li>속성 패널 머리 72px(12+48+12)만큼 아래 입력 구역이 내려감</li><li>Home에는 속성 패널이 없으므로 <code>내보내기</code>도 없음(명세 §3.2 "에디터 뷰"와 일치)</li><li>탭 바 우측은 <code>경고·저장·확대율·계정</code> 4개 → 탭 자리 약 800px(1150폭)</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>DESIGN 예외 없음, 탭 자리 최대 / 상단 바만 보던 습관과 달라짐(속성 패널을 봐야 함)</p>
+      <p><b>추천 이유:</b> 40px·48px 규칙을 둘 다 지키는 유일한 안이고, 8개 탭이 1150px에서도 스크롤 없이 들어갈 자리를 가장 많이 남겨요.</p>
+    </article>
+    <article class="cand" data-id="B">
+      <h3>후보 B — 탭 바 안 작은 주 버튼(28px)</h3>
+      <div class="crop">
+        <div class="tb"><div class="right"><span class="chip warn">경고 2</span><span class="chip">저장됨</span><output class="zoom">100%</output><button class="av" aria-label="계정">SC</button><button class="primary sm">내보내기</button></div></div>
+        <div class="ed" style="justify-content:flex-end"><div class="canvas"></div><div class="props"><div class="fld">위치·크기<div></div></div></div></div>
+      </div>
+      <p class="src">참조: Figma UI2(이전 판) 상단 툴바 우측 <code>Share</code> · 지금 앱 위치 계승</p>
+      <p>지금 앱처럼 탭 바 맨 오른쪽에 두되 높이 28px로 줄입니다(무광 판·받침 유지). <code>DESIGN.md</code>에 "탭 바 안 주 버튼 28px" 예외를 적어야 해요.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>편집 → 탭 바 맨 오른쪽 <code>내보내기</code> → 저장 창 → 완료 표찰</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul><li>탭 자리 약 90px 줄어듦 → 8개면 탭 하나 90px 안팎(최소폭 하향 필요)</li><li>Home에서는 사라져 우측 끝이 비어 보임</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>지금 위치 그대로라 익숙함, E2E 셀렉터 이동 최소 / 48px 규칙 예외, 탭 자리 감소</p>
+    </article>
+    <article class="cand" data-id="C">
+      <h3>후보 C — 탭 바 아래 56px 작업 띠</h3>
+      <div class="crop c">
+        <div class="tb"><div class="right"><span class="chip">저장됨</span><button class="av" aria-label="계정">SC</button></div></div>
+        <div class="band" style="position:absolute;left:0;right:0;top:40px"><span class="chip warn">경고 2</span><output class="zoom">100%</output><button class="primary" style="margin-left:auto">내보내기</button></div>
+        <div class="ed" style="justify-content:flex-end"><div class="canvas"></div><div class="props"><div class="fld">위치·크기<div></div></div></div></div>
+      </div>
+      <p class="src">참조: Google Docs·Canva 2단 머리(탭/메뉴 + 작업 띠) 기반</p>
+      <p>탭 바 아래 56px 띠를 하나 더 두고 확대율·경고·주 버튼을 모읍니다. 48px 버튼은 지키지만 상단이 96px로 두꺼워져요.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>편집 → 둘째 띠 오른쪽 <code>내보내기</code> → 저장 창 → 완료 표찰</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul><li>캔버스 높이 54px 감소(42 → 96px 머리)</li><li>D1 "미니멀화"와 반대 방향</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>규칙 예외 없음, 작업 도구가 한 띠에 모임 / 캔버스 면적·미니멀 감소</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===================== 정할 것 2 ===================== -->
+<section class="element" id="el-tabs" data-chosen="A">
+  <h2>정할 것 2. 탭이 8개 열렸을 때 1150px에서 어떻게 보일까요? <span class="status">확인</span></h2>
+  <div class="flow"><b>조건.</b> 가장 좁은 데스크톱 1150px, 정할 것 1 = 후보 A 기준(우측 4개 표찰), 긴 이름 포함 8개. 문서 전체 가로 스크롤 0, 활성 탭 항상 접근 가능(명세 §3.2·T2·T8). 아래 띠는 <b>실제 1150px</b>이에요.</div>
+  <div class="pick">다시 보기: <select data-for="el-tabs">
+    <option value="A">후보 A — 균등 축소(180→최소 96px)</option>
+    <option value="B">후보 B — 180px 고정 + 가로 레일(&lt; &gt; 버튼)</option>
+    <option value="C">후보 C — 140px 고정 + 넘침 목록 ⌄</option>
+  </select></div>
+  <div class="cands stack">
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 균등 축소 (최대 180 · 최소 96px) <span class="badge">추천</span></h3>
+      <div class="scroller"><div class="strip d-A"><div class="tb" data-tabbar></div></div></div>
+      <p class="src">참조: Chrome·Figma 데스크톱 앱 탭 축소 방식 기반</p>
+      <div class="twocol">
+        <div><span class="lbl">어떻게 다른가</span><p>탭이 늘수록 모두 같은 폭으로 줄어듭니다. 8개×96px = 768px라 1150px(탭 자리 약 800px)에서도 <b>스크롤이 아예 생기지 않아요</b>.</p></div>
+        <div><span class="lbl">누르면 이렇게 이어져요</span><p>9번째를 열면 가장 오래 안 본 탭이 닫히고(D2) 나머지가 다시 균등 배분 → 활성 탭은 늘 보임</p></div>
+        <div><span class="lbl">화면을 열어야 보이는 것</span><ul><li>96px에서 이름 약 4~5글자 + 말줄임, <code>title</code>로 전체명</li><li>비활성 탭 <code>×</code>는 올림·초점 때만, 활성 탭은 항상</li></ul></div>
+        <div><span class="lbl">얻는 것 / 포기하는 것</span><p>숨는 탭 0, 추가 버튼 0 / 8개일 때 이름이 짧게 보임</p><p><b>추천 이유:</b> 상한 8이 있어 최소폭이 수학적으로 보장되고, 숨은 탭·레일 버튼 없이 가장 단순해요.</p></div>
+      </div>
+    </article>
+    <article class="cand" data-id="B">
+      <h3>후보 B — 180px 고정 + 가로 레일 (스크롤바 숨김 · 좌우 &lt; &gt;)</h3>
+      <div class="scroller"><div class="strip d-B"><div class="tb" data-tabbar data-rail></div></div></div>
+      <p class="src">참조: 전역 프론트 규칙(가로 레일 = 스크롤바 숨김 + 원형 &lt; &gt; 오버레이) · VS Code 탭 스크롤</p>
+      <div class="twocol">
+        <div><span class="lbl">어떻게 다른가</span><p>이름이 늘 180px로 길게 보이고, 넘친 탭은 레일 안에서 스와이프·<code>&lt; &gt;</code>로 이동해요.</p></div>
+        <div><span class="lbl">누르면 이렇게 이어져요</span><p><code>&gt;</code> → 레일이 밀림 → 숨은 탭 클릭 → 활성 탭이 보이도록 자동 스크롤</p></div>
+        <div><span class="lbl">화면을 열어야 보이는 것</span><ul><li>1150px에서 약 4개만 동시에 보임</li><li>반투명 글라스 원형 버튼이 탭 위에 겹침</li></ul></div>
+        <div><span class="lbl">얻는 것 / 포기하는 것</span><p>이름이 잘 읽힘 / 탭 절반이 가려짐, 레일 버튼 조작 추가</p></div>
+      </div>
+    </article>
+    <article class="cand" data-id="C">
+      <h3>후보 C — 140px 고정 + 넘침 목록 <code>⌄ N</code></h3>
+      <div class="scroller"><div class="strip d-C"><div class="tb" data-tabbar data-ovf></div></div></div>
+      <p class="src">참조: VS Code·JetBrains 편집기 탭 넘침 목록 기반</p>
+      <div class="twocol">
+        <div><span class="lbl">어떻게 다른가</span><p>들어가는 만큼(5개) 보이고, 나머지는 <code>⌄ 3</code> 목록에 넣어요. 숨은 탭을 고르면 보이는 줄로 올라와요.</p></div>
+        <div><span class="lbl">누르면 이렇게 이어져요</span><p><code>⌄ 3</code> → 목록 → 탭 선택 → 그 탭이 보이는 줄 끝으로 이동·활성</p></div>
+        <div><span class="lbl">화면을 열어야 보이는 것</span><ul><li>보이는 개수가 창 폭에 따라 바뀜</li><li>넘침 목록 메뉴 하나 추가(키보드 메뉴 계약 필요)</li></ul></div>
+        <div><span class="lbl">얻는 것 / 포기하는 것</span><p>이름 길이와 개수 균형 / 탭이 숨음, 메뉴 하나 추가</p></div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- ===================== 전체 화면 · 상태 ===================== -->
+<section id="except">
+  <h2>전체 화면 1:1 — 상태별로 눌러 보기</h2>
+  <p class="note">정할 것 1·2에서 고른 후보가 반영돼요. 프레임 안의 <code>Home</code>·탭·<code>×</code>·<code>▾</code>·<code>◧</code>·카드·<code>⋯</code>도 직접 눌러 볼 수 있어요.</p>
+  <div class="stateBtns" id="stateBtns">
+    <button data-st="editor" aria-pressed="true">에디터 기본(탭 3)</button>
+    <button data-st="many">탭 8개·긴 이름</button>
+    <button data-st="collapsed">사이드바 접힘</button>
+    <button data-st="menu">▾ 프로젝트 메뉴</button>
+    <button data-st="width">렌더 폭 서브메뉴</button>
+    <button data-st="rename">이름 변경 창</button>
+    <button data-st="preview">미리보기 모드</button>
+    <button data-st="home">Home 그리드</button>
+    <button data-st="list">Home 리스트</button>
+    <button data-st="ctx">카드 우클릭 메뉴</button>
+    <button data-st="opening">원격 열기 중</button>
+    <button data-st="openfail">원격 열기 실패</button>
+    <button data-st="r1fail">클라우드 목록 실패</button>
+    <button data-st="empty">검색 결과 없음</button>
+    <button data-st="guest">비로그인 Home</button>
+  </div>
+  <div class="stateBtns">폭: <button data-w="1280" aria-pressed="true">1280</button><button data-w="1150">1150</button></div>
+  <div class="scroller"><div class="app" id="app"></div></div>
+  <p class="note" id="stNote"></p>
+</section>
+
+<!-- ===================== 처음부터 끝까지 ===================== -->
+<section id="fullflow">
+  <h2>처음부터 끝까지 이렇게 써요</h2>
+  <ol>
+    <li>앱을 열면 저장된 열린 탭(<code>dyh:openTabs</code>)을 복원해 에디터로, 탭이 없으면 <b>Home</b>으로 시작해요.</li>
+    <li>Home에서 카드를 누르면(또는 Enter) 탭이 추가·활성되고 에디터로 가요. 이미 열린 프로젝트면 그 탭만 활성.</li>
+    <li>다른 기기 프로젝트는 Home에 머문 채 카드 안에 진행 막대 → 성공하면 탭으로 열림 / 실패하면 카드 안에 이유 + <code>다시 시도</code>.</li>
+    <li>에디터에서 사이드바 <code>프로젝트명 ▾</code>로 가져오기·렌더 폭·내보내기·이름 변경·삭제. 사이드바를 접으면 캔버스 좌상단 플로팅 버튼으로 같은 메뉴.</li>
+    <li>마무리는 <code>내보내기</code>(정할 것 1의 자리) 또는 <code>⌘⇧E</code>.</li>
+    <li>탭 <code>×</code>는 목록에서만 닫음(데이터 유지). 마지막 탭을 닫으면 Home.</li>
+  </ol>
+</section>
+
+<!-- ===================== 배치 약속 ===================== -->
+<section id="align">
+  <h2>배치 약속 (<code>data-align-group</code>) — 확정 2026-12-04</h2>
+  <p class="note">확정되면 명세 §3.6과 <code>test/e2e/layout/home-tabs.spec.js</code>에 그대로 옮겨요. 허용 오차 1px(정렬 규격 §3).</p>
+  <div class="scroller"><table>
+    <tr><th>그룹</th><th>구성원</th><th>맞출 선</th><th>상태</th></tr>
+    <tr><td><code>tbRow</code></td><td>Home 버튼 · 각 탭 이름 버튼 · <code>+</code> · 경고 · 저장 표찰 · 확대율 · 계정</td><td><code>center-y</code></td><td>에디터·Home 공통(Home은 탭 선택 없음)</td></tr>
+    <tr><td><code>tabCell</code></td><td>열린 탭 전부</td><td><code>top,height,width</code></td><td>후보 A: 같은 폭(96~180) — B/C면 <code>top,height</code>만</td></tr>
+    <tr><td><code>sideHead</code></td><td>프로젝트명 · <code>▾</code> · <code>◧</code></td><td><code>center-y</code></td><td>사이드바 펼침</td></tr>
+    <tr><td><code>sideLeft</code></td><td>프로젝트명 · 2행(저장 위치·파일명) · <code>레이어</code> 탭 글자</td><td><code>left</code></td><td>사이드바 펼침 (좌 16px 기준선)</td></tr>
+    <tr><td><code>floatBtns</code></td><td><code>[◧]</code> · <code>[프로젝트명 ▾]</code></td><td><code>top,height</code></td><td>사이드바 접힘(미리보기 제외)</td></tr>
+    <tr><td><code>xCol</code></td><td><code>내보내기</code> · 속성 패널 첫 입력 구역</td><td><code>left,right</code></td><td>편집 모드. 미리보기 모드는 캔버스 우상단 플로팅(그룹 없음, 우 16 · 위 12px)</td></tr>
+    <tr><td><code>homeHead</code></td><td>제목 <code>프로젝트</code> · <code>+ 새 프로젝트</code></td><td><code>center-y</code></td><td>Home</td></tr>
+    <tr><td><code>homeLeft</code></td><td>제목 · 검색 칸 · 첫 카드(또는 첫 행)</td><td><code>left</code></td><td>Home (좌 32px)</td></tr>
+    <tr><td><code>homeTool</code></td><td>검색 · 범위 필터 · 정렬 · 보기 전환</td><td><code>center-y</code></td><td>Home(비로그인은 필터 제외)</td></tr>
+    <tr><td><code>cardRow</code></td><td>그리드 첫 행 카드</td><td><code>top@1150</code> · 썸네일 <code>height</code></td><td>Home 그리드. 원격 열기 중·실패 카드는 아래로만 늘어남(윗선 유지)</td></tr>
+  </table></div>
+  <h3 style="margin-top:16px">폭별 열 구성</h3>
+  <div class="scroller"><table>
+    <tr><th>폭</th><th>에디터</th><th>Home 그리드</th><th>탭(8개, 추천안)</th></tr>
+    <tr><td>390 · 768</td><td colspan="3">기존 FR-SHL-02 데스크톱 전용 안내만 표시(탭 바·Home 없음), 가로 스크롤 0</td></tr>
+    <tr><td>1150</td><td>사이드 204 + 캔버스 가변 + 속성 256</td><td><code>auto-fill minmax(220px,1fr)</code> = 4열</td><td>약 110px씩, 스크롤 0</td></tr>
+    <tr><td>1280</td><td>동일</td><td>5열</td><td>약 126px씩</td></tr>
+    <tr><td>1440 · 1920</td><td>동일</td><td>5열 · 7열</td><td>136px · 180px(상한)</td></tr>
+  </table></div>
+</section>
+
+<!-- ===================== 명세 ===================== -->
+<section id="spec">
+  <h2>명세</h2>
+  <div class="scroller"><table>
+    <tr><th>요소</th><th>채택안(기본 선택)</th><th>차선</th><th>탈락안</th><th>이유</th><th>값</th><th>유저 플로우</th><th>상태</th></tr>
+    <tr data-el="el-export"><td>1. 48px 주 버튼 자리</td><td>A 속성 패널 머리</td><td>차선 없음</td><td>B 탭 바 안 28px · C 56px 작업 띠</td><td>사용자 결정(2026-12-04)</td><td>패널 머리 12+48+12, 버튼 전폭 224px, 무광 판+2px 받침</td><td>편집 → 내보내기 → 저장 창</td><td><span class="st">확인</span></td></tr>
+    <tr data-el="el-tabs"><td>2. 탭 8개 밀도</td><td>A 균등 축소</td><td>차선 없음</td><td>B 180 고정 레일 · C 140 고정 넘침 목록</td><td>사용자 결정(2026-12-04)</td><td>탭 폭 <code>flex:1 1 180px; min 96; max 180</code>, 높이 40, 활성 위 2px <code>strong</code></td><td>9번째 열기 → 가장 오래된 비활성 탭 닫힘</td><td><span class="st">확인</span></td></tr>
+    <tr><td>원격 열기 실패 표시</td><td>해당 카드 안 인라인 문구 + <code>다시 시도</code>, Home 유지</td><td>—</td><td>토스트 단독</td><td><code>S-16</code> 오류는 해당 항목 옆 글자로 · <code>S-15</code> 처리 필요한 오류는 토스트만으로 알리지 않음</td><td>왼쪽 3px <code>accent</code> 선, 12px 글자</td><td>열기 → 진행 막대(Esc 취소) → 실패 문구 → 다시 시도</td><td><span class="st">확인</span></td></tr>
+    <tr><td>클라우드 목록(R1) 실패</td><td>툴바 아래 한 줄 띠 + <code>다시 시도</code>, 이 기기·설치된 클라우드 카드 유지(원격 전용만 빠짐)</td><td>—</td><td>—</td><td>명세 §3.5 · <code>S-16</code></td><td>띠 높이 36, 왼쪽 3px <code>accent</code></td><td>다시 시도 → 목록 갱신</td><td><span class="st">확인</span></td></tr>
+    <tr><td>미리보기 중 내보내기</td><td>캔버스 오른쪽 위 플로팅(우 16 · 위 12px), 48px 무광 판</td><td>차선 없음</td><td>속성 패널 머리만 남김 · 미리보기에선 없음(단축키만)</td><td>사용자 결정(2026-12-04, PR #28 Codex 리뷰 대응)</td><td>높이 48, 받침 2px, 활성 조건은 편집과 동일</td><td>미리보기 → 오른쪽 위 내보내기 → 저장 창</td><td><span class="st">확인</span></td></tr>
+    <tr><td>사이드바 접힘 복귀</td><td>캔버스 좌상단 12px <code>[◧]</code> + <code>[프로젝트명 ▾]</code> (높이 32, 무광 판)</td><td>—</td><td>—</td><td>명세 D7 확정</td><td>프로젝트명 최대 220px 말줄임</td><td><code>◧</code> → 사이드바 다시 열림 / <code>▾</code> → 같은 메뉴</td><td><span class="st">확인</span></td></tr>
+    <tr><td>메뉴 톤</td><td>라이트 무광 판, 곡률 6, 그림자 없음, 항목 32px</td><td>—</td><td>—</td><td>명세 D9 확정</td><td><code>panelLit</code> + 1px <code>seam</code></td><td>Enter/↑↓/Esc(<code>S-09</code>)</td><td><span class="st">확인</span></td></tr>
+    <tr><td>비활성 탭 <code>×</code></td><td>올림·초점 때만 보임, 활성 탭은 항상</td><td>—</td><td>항상 보임</td><td>8개×96px에서 이름 자리 확보(Chrome 관례)</td><td>× 24×24 (<code>S-22</code>)</td><td>× → 목록에서만 닫힘</td><td><span class="st">확인</span></td></tr>
+    <tr><td>이름 변경 창</td><td>360px 모달, 1~40자, 글자 수 표시</td><td>—</td><td>—</td><td>명세 D8 · <code>S-03</code></td><td>입력 36px, 확정 버튼 40px</td><td>Enter 변경 / Esc 취소</td><td><span class="st">확인</span></td></tr>
+    <tr><td>세부 문구·간격·아이콘</td><td>이 시안 값</td><td>—</td><td>—</td><td>묻지 않음</td><td>여백 4의 배수</td><td>—</td><td><span class="st">기본값(AI)</span></td></tr>
+  </table></div>
+</section>
+</main>
+
+<script>
+/* ---------- 후보 선택 (양식 그대로) ---------- */
+function mark(el, id) {
+  el.querySelectorAll('.cand').forEach(function (c) {
+    c.classList.toggle('chosen', c.dataset.id === id);
+    var old = c.querySelector('.badge.adopted'); if (old) old.remove();
+    if (id && c.dataset.id === el.dataset.chosen) {
+      var s = document.createElement('span'); s.className = 'badge adopted'; s.textContent = '채택';
+      c.querySelector('h3').appendChild(s);
+    }
+  });
+  var sel = el.querySelector('select[data-for]'); if (sel && id) sel.value = id;
+}
+document.querySelectorAll('section.element').forEach(function (el) {
+  mark(el, el.dataset.chosen || '');
+  var sel = el.querySelector('select[data-for]');
+  if (!el.dataset.chosen) sel.insertAdjacentHTML('afterbegin', '<option value="" selected>(아직 고르지 않음)</option>');
+  sel.addEventListener('change', function () { mark(el, sel.value || el.dataset.chosen); render(); });
+});
+function pick(id) { var el = document.getElementById(id); var v = el.querySelector('select').value || el.dataset.chosen; return v || 'A'; }
+
+/* ---------- 아이콘 ---------- */
+var I = {
+  home:'<svg class="i" viewBox="0 0 16 16"><path d="M2.5 7.5 8 3l5.5 4.5V13H9.5v-3h-3v3h-4z"/></svg>',
+  plus:'<svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>',
+  x:'<svg class="i" viewBox="0 0 16 16" style="width:12px;height:12px"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
+  file:'<svg class="i" viewBox="0 0 16 16" style="width:14px;height:14px"><path d="M4 2h5l3 3v9H4z"/></svg>',
+  cloud:'<svg class="i" viewBox="0 0 16 16" style="width:14px;height:14px"><path d="M4.5 12h7a2.5 2.5 0 0 0 .3-5A4 4 0 0 0 4 7.6 2.2 2.2 0 0 0 4.5 12z"/></svg>',
+  down:'<svg class="i" viewBox="0 0 16 16" style="width:12px;height:12px"><path d="m4 6 4 4 4-4"/></svg>',
+  right:'<svg class="i" viewBox="0 0 16 16" style="width:12px;height:12px"><path d="m6 4 4 4-4 4"/></svg>',
+  left:'<svg class="i" viewBox="0 0 16 16" style="width:12px;height:12px"><path d="m10 4-4 4 4 4"/></svg>',
+  panel:'<svg class="i" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1"/><path d="M6.5 3v10"/></svg>',
+  kebab:'<svg class="i" viewBox="0 0 16 16"><path d="M4 8h.01M8 8h.01M12 8h.01" stroke-width="2.2"/></svg>',
+  search:'<svg class="i" viewBox="0 0 16 16" style="width:14px;height:14px"><circle cx="7" cy="7" r="4"/><path d="m10 10 3 3"/></svg>',
+  grid:'<svg class="i" viewBox="0 0 16 16" style="width:14px;height:14px"><rect x="3" y="3" width="4" height="4"/><rect x="9" y="3" width="4" height="4"/><rect x="3" y="9" width="4" height="4"/><rect x="9" y="9" width="4" height="4"/></svg>',
+  list:'<svg class="i" viewBox="0 0 16 16" style="width:14px;height:14px"><path d="M3 4h10M3 8h10M3 12h10"/></svg>'
+};
+var TABS = ['랜딩 페이지 리뉴얼','결제 플로우 v2 — 모바일 체크아웃 시안 최종본','온보딩','관리자 대시보드','가격표','블로그 템플릿','이벤트 배너 12월','고객센터 FAQ'];
+
+function tabHtml(names, active) {
+  return names.map(function (n, i) {
+    return '<div class="tab' + (i === active ? ' on' : '') + '" data-i="' + i + '"><button class="nm" role="tab" aria-selected="' + (i === active) + '" title="' + n + '">' + I.file + '<span>' + n + '</span></button><button class="x" aria-label="' + n + ' 탭 닫기">' + I.x + '</button></div>';
+  }).join('');
+}
+function rightHtml(opt) {
+  var h = '';
+  if (opt.editor) h += '<span class="chip warn">경고 2</span><span class="chip">저장됨</span><output class="zoom">100%</output>';
+  h += opt.guest ? '<button class="login">로그인</button>' : '<button class="av" aria-label="계정">SC</button>';
+  if (opt.editor && opt.exp === 'B') h += '<button class="primary sm">내보내기</button>';
+  return '<div class="right">' + h + '</div>';
+}
+function tabbar(opt) {
+  var d = opt.density, names = opt.names, active = opt.active;
+  var left = '<button class="ibtn" aria-label="홈"' + (opt.home ? ' aria-current="page"' : '') + ' data-act="home">' + I.home + '</button>';
+  var tabs;
+  if (d === 'C' && names.length > 5) {
+    var vis = names.slice(0, 5), rest = names.length - 5;
+    tabs = '<div class="tabs" role="tablist" aria-label="열린 프로젝트">' + tabHtml(vis, active < 5 ? active : -1) + '</div><button class="ovf" data-act="ovf">' + I.down + ' ' + rest + '</button>';
+  } else if (d === 'B') {
+    tabs = '<div class="rail"><button class="navc l" aria-label="이전 탭" hidden data-act="railL">' + I.left + '</button><div class="tabs" role="tablist" aria-label="열린 프로젝트">' + tabHtml(names, active) + '</div><button class="navc r" aria-label="다음 탭" data-act="railR">' + I.right + '</button></div>';
+  } else {
+    tabs = '<div class="tabs" role="tablist" aria-label="열린 프로젝트">' + tabHtml(names, active) + '</div>';
+  }
+  var plus = '<button class="ibtn" aria-label="새 프로젝트" title="새 프로젝트">' + I.plus + '</button>';
+  return left + tabs + plus + rightHtml(opt);
+}
+/* 정할 것 2 띠 */
+document.querySelectorAll('[data-tabbar]').forEach(function (tb) {
+  var d = tb.parentNode.className.match(/d-(\w)/)[1];
+  tb.innerHTML = tabbar({ density:d, names:TABS, active:1, editor:true, exp:'A' });
+  initRail(tb);
+});
+function initRail(root) {
+  var rail = root.querySelector('.rail'); if (!rail) return;
+  var t = rail.querySelector('.tabs'), l = rail.querySelector('.l'), r = rail.querySelector('.r');
+  function upd() { l.hidden = t.scrollLeft <= 0; r.hidden = t.scrollLeft + t.clientWidth >= t.scrollWidth - 1; }
+  l.onclick = function () { t.scrollBy({ left:-300, behavior:'smooth' }); };
+  r.onclick = function () { t.scrollBy({ left:300, behavior:'smooth' }); };
+  t.addEventListener('scroll', upd); upd();
+}
+
+/* ---------- 전체 화면 ---------- */
+var S = { st:'editor', w:1280, active:1, collapsed:false };
+var NOTES = {
+  editor:'탭 3개. 사이드바 머리 1행 = 프로젝트명 · ▾ · ◧, 2행 = 저장 위치 · 파일명.',
+  many:'탭 8개(긴 이름 포함). 활성 탭은 위 2px 진한 선, 비활성 탭 ×는 올림 때만. 9번째를 열면 가장 오래 안 본 탭이 닫혀요(D2).',
+  collapsed:'좌측 사이드바를 접은 상태(D7). 캔버스 좌상단 [◧]로 다시 열고, [프로젝트명 ▾]로 같은 메뉴를 열어요.',
+  menu:'▾ 프로젝트 메뉴 — 파일(가져오기·렌더 폭·내보내기) / 클라우드(로그인+로컬 전용일 때) / 관리. 라이트 무광, 그림자 없음.',
+  width:'렌더 폭 ▸ 서브메뉴 — menuitemradio, 선택값 체크. ← 또는 Esc로 부모 항목 복귀.',
+  preview:'미리보기 모드 — 좌·우 패널이 숨으므로 내보내기는 캔버스 오른쪽 위 12px에 같은 48px 무광 판으로 띄워요(편집 때와 같은 오른쪽 위 자리, S-20).',
+  rename:'이름 변경 창(D8). 열면 입력 전체 선택, 1~40자, Enter 변경 · Esc 취소, 닫히면 연 버튼으로 초점 복귀.',
+  home:'Home 그리드. 탭은 그대로 두고 선택된 탭 없음. 속성 패널이 없으니 내보내기도 없음.',
+  list:'Home 리스트 보기 — 48×32 썸네일 + 이름 + 저장 위치 + 수정 시각 + ⋯.',
+  ctx:'카드 우클릭(또는 ⋯) 메뉴 — 열기 · 이름 수정 · 클라우드에 올리기(조건부) · 삭제. 포인터 위치에 열고 화면 안으로 맞춤.',
+  opening:'다른 기기 프로젝트 열기 중 — Home 유지, 카드 안 진행 막대, Esc·다른 카드 선택 시 취소. 탭·에디터는 아직 그대로.',
+  openfail:'원격 열기 실패 — 해당 카드 안에 이유(글자)와 다시 시도. 다른 카드·열린 탭은 영향 없음(S-16).',
+  r1fail:'클라우드 목록(R1) 실패 — 이 기기·설치된 클라우드 프로젝트는 계속 보이고(원격 전용만 빠짐), 툴바 아래 한 줄로 이유와 다시 시도.',
+  empty:'검색 결과 없음 — 안내 한 줄 + 검색 초기화(검색어·범위 필터를 기본값으로).',
+  guest:'비로그인 Home — 범위 필터 숨김, 클라우드 요청 0건, 계정 자리는 로그인 버튼.'
+};
+var CARDS = [
+  { n:'랜딩 페이지 리뉴얼', m:'이 기기 · 3분 전' },
+  { n:'결제 플로우 v2 — 모바일 체크아웃 시안 최종본', m:'클라우드 · 1시간 전' },
+  { n:'온보딩', m:'클라우드 · 어제' },
+  { n:'관리자 대시보드', m:'이 기기 · 2일 전' },
+  { n:'모바일 메인 개편', m:'다른 기기 · 3일 전', remote:true },
+  { n:'가격표', m:'이 기기 · 1주 전' },
+  { n:'블로그 템플릿', m:'클라우드 · 2주 전' },
+  { n:'이벤트 배너 12월', m:'이 기기 · 2주 전' }
+];
+function thumb(c, k) {
+  if (c.remote) return '<div class="thumb none">' + I.cloud + ' 미리보기 없음</div>';
+  var a = 12 + (k * 7) % 30;
+  return '<div class="thumb"><i style="left:8%;top:10%;width:84%;height:14%"></i><i style="left:8%;top:32%;width:' + a + '%;height:40%"></i><i style="left:' + (14 + a) + '%;top:32%;width:' + (78 - a) + '%;height:8%"></i><i style="left:' + (14 + a) + '%;top:46%;width:' + (60 - a) + '%;height:8%"></i></div>';
+}
+function cardHtml(c, k, st) {
+  var extra = '';
+  if (c.remote && st === 'opening') extra = '<div class="cstate" role="status">내려받는 중… <span class="px">ESC 취소</span><div class="bar"><i></i></div></div>';
+  if (c.remote && st === 'openfail') extra = '<div class="cstate err" role="alert">열지 못했어요. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.<div class="row"><button class="sec-btn" style="height:28px">다시 시도</button></div></div>';
+  return '<div class="card" tabindex="0" data-card="' + k + '">' + thumb(c, k) + '<div class="cbody"><div class="ctext"><div class="cname" title="' + c.n + '">' + c.n + '</div><div class="cmeta">' + c.m + '</div></div><button class="kebab" aria-label="' + c.n + ' 메뉴" data-act="ctx">' + I.kebab + '</button></div>' + extra + '</div>';
+}
+function homeHtml(st) {
+  var guest = st === 'guest', list = st === 'list', empty = st === 'empty';
+  var h = '<div class="home"><div class="hhead"><h1>프로젝트</h1><button class="primary">' + I.plus + ' 새 프로젝트</button></div>';
+  h += '<div class="htool"><label class="search">' + I.search + '<input aria-label="프로젝트 검색" placeholder="프로젝트 검색" value="' + (empty ? '견적서' : '') + '"></label>';
+  if (!guest) h += '<div class="seg" role="group" aria-label="범위"><button class="on">모든 프로젝트</button><button>클라우드</button><button>이 기기</button></div>';
+  h += '<select class="sel" aria-label="정렬"><option>마지막으로 수정됨</option><option>이름순</option><option>생성순</option></select>';
+  h += '<div class="seg" role="group" aria-label="보기" style="margin-left:auto"><button class="' + (list ? '' : 'on') + '" aria-label="그리드" data-act="grid">' + I.grid + '</button><button class="' + (list ? 'on' : '') + '" aria-label="리스트" data-act="list">' + I.list + '</button></div></div>';
+  if (st === 'r1fail') h += '<div class="banner" role="alert">클라우드 목록을 새로 불러오지 못했어요. 이 기기에 있는 프로젝트만 보여요.<button class="sec-btn" style="height:28px;margin-left:auto">다시 시도</button></div>';
+  if (empty) return h + '<div class="emptybox"><p>일치하는 프로젝트가 없어요</p><button class="sec-btn">검색 초기화</button></div></div>';
+  var cards = CARDS.filter(function (c) { if (st === 'r1fail') return !c.remote; return !(guest && (c.remote || /클라우드/.test(c.m))); });
+  h += '<div class="grid' + (list ? ' list' : '') + '">' + cards.map(function (c, k) {
+    if (!list) return cardHtml(c, CARDS.indexOf(c), st);
+    var p = c.m.split(' · ');
+    return '<div class="card" tabindex="0" data-card="' + CARDS.indexOf(c) + '">' + thumb(c, k) + '<div class="cbody"><div class="ctext"><div class="cname" title="' + c.n + '">' + c.n + '</div></div><div class="cmeta lst">' + p[0] + '</div><div class="cmeta lst">' + p[1] + '</div><button class="kebab" aria-label="' + c.n + ' 메뉴" data-act="ctx">' + I.kebab + '</button></div></div>';
+  }).join('') + '</div>';
+  if (st === 'ctx') h += '<div class="menu" role="menu" aria-label="프로젝트 카드 메뉴" style="left:520px;top:250px"><button class="mi hl" role="menuitem">열기</button><button class="mi" role="menuitem">이름 수정</button><button class="mi" role="menuitem">클라우드에 올리기</button><div class="msep" role="separator"></div><button class="mi" role="menuitem">삭제</button></div>';
+  return h + '</div>';
+}
+function editorHtml(st, exp, names) {
+  var collapsed = S.collapsed || st === 'collapsed';
+  if (st === 'preview') return '<div class="ed"><div class="canvas"><button class="primary" style="position:absolute;right:16px;top:12px;z-index:3">내보내기</button><div class="board" style="left:120px;right:120px"><i style="left:4%;top:5%;width:92%;height:9%"></i><i style="left:4%;top:20%;width:44%;height:46%"></i><i style="left:52%;top:20%;width:44%;height:10%"></i></div></div></div>';
+  var name = names[S.active] || names[0];
+  var h = '<div class="ed"' + (exp === 'C' ? ' style="top:96px"' : '') + '>';
+  if (!collapsed) {
+    h += '<aside class="side"><div class="phead"><div class="prow"><span class="ptitle" title="' + name + '">' + name + '</span><button class="ibtn" aria-label="프로젝트 메뉴" aria-haspopup="menu" aria-expanded="' + (st === 'menu' || st === 'width') + '" data-act="menu">' + I.down + '</button><button class="ibtn" aria-label="좌측 패널" aria-expanded="true" data-act="collapse">' + I.panel + '</button></div><div class="psub">' + (S.active === 1 ? '클라우드' : '이 기기') + ' · landing.html</div></div>';
+    h += '<div class="ltabs"><b>레이어</b><span>파츠</span></div><div class="lrow">헤더</div><div class="lrow">히어로 이미지</div><div class="lrow">가격 카드 ×3</div><div class="lrow dim">배경(잠김)</div></aside>';
+  }
+  h += '<div class="canvas">';
+  if (collapsed) h += '<div class="float"><button class="fbtn" aria-label="좌측 패널" aria-expanded="false" data-act="collapse">' + I.panel + '</button><button class="fbtn" aria-label="프로젝트 메뉴" aria-haspopup="menu" data-act="menu"><span>' + name + '</span>' + I.down + '</button></div>';
+  h += '<div class="board"><i style="left:4%;top:5%;width:92%;height:9%"></i><i style="left:4%;top:20%;width:44%;height:46%"></i><i style="left:52%;top:20%;width:44%;height:10%"></i><i style="left:52%;top:34%;width:30%;height:6%"></i></div><div class="dock">V&nbsp;&nbsp;M&nbsp;&nbsp;Space&nbsp;&nbsp;↶&nbsp;&nbsp;Z</div></div>';
+  h += '<aside class="props">' + (exp === 'A' ? '<div class="xhead"><button class="primary">내보내기</button></div>' : '') + '<div class="fld">위치·크기<div></div></div><div class="fld">외형·채우기<div></div></div><div class="fld">글자<div></div></div></aside></div>';
+  if (exp === 'C') h += '<div class="band" style="position:absolute;left:0;right:0;top:40px"><span class="chip warn">경고 2</span><output class="zoom">100%</output><button class="primary" style="margin-left:auto">내보내기</button></div>';
+  if (st === 'menu' || st === 'width') {
+    var pos = collapsed ? 'left:12px;top:' + (exp === 'C' ? 146 : 90) + 'px' : 'left:16px;top:' + (exp === 'C' ? 136 : 80) + 'px';
+    h += '<div class="menu" role="menu" aria-label="프로젝트 메뉴" style="' + pos + '"><button class="mi" role="menuitem">HTML 가져오기…</button><button class="mi' + (st === 'width' ? ' hl' : '') + '" role="menuitem" aria-haspopup="menu" aria-expanded="' + (st === 'width') + '">렌더 폭 <span class="k">1440PX ▸</span></button><button class="mi" role="menuitem">내보내기… <span class="k">⌘⇧E</span></button><div class="msep" role="separator"></div><button class="mi" role="menuitem">클라우드에 올리기</button><div class="msep" role="separator"></div><button class="mi" role="menuitem">이름 변경</button><button class="mi" role="menuitem">프로젝트 삭제</button></div>';
+    if (st === 'width') h += '<div class="menu" role="menu" aria-label="렌더 폭" style="min-width:140px;left:' + (collapsed ? 238 : 242) + 'px;top:' + ((exp === 'C' ? 136 : 80) + 36) + 'px">' + [390,768,1280,1440,1920].map(function (w) { return '<button class="mi' + (w === 1440 ? ' hl' : '') + '" role="menuitemradio" aria-checked="' + (w === 1440) + '"><span><span class="ck">' + (w === 1440 ? '✓' : '') + '</span>' + w + 'px</span></button>'; }).join('') + '</div>';
+  }
+  if (st === 'rename') h += '<div class="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="rnT"><h2 id="rnT">이름 변경</h2><label>프로젝트 이름<input value="' + name + '" maxlength="40"></label><div class="hint"><span>1~40자</span><span>' + Math.min(name.length, 40) + '/40</span></div><div class="acts"><button class="sec-btn" style="height:40px">취소</button><button class="primary">변경</button></div></div></div>';
+  return h;
+}
+function render() {
+  var exp = pick('el-export'), dens = pick('el-tabs'), st = S.st;
+  var app = document.getElementById('app');
+  app.className = 'app d-' + dens + (S.w === 1150 ? ' w1150' : '');
+  var homeView = /^(home|list|ctx|opening|openfail|r1fail|empty|guest)$/.test(st);
+  var names = (st === 'many') ? TABS : TABS.slice(0, 3);
+  if (S.active >= names.length) S.active = 0;
+  var tb = '<div class="tb">' + tabbar({ density:dens, names:names, active:homeView ? -1 : S.active, home:homeView, editor:!homeView, guest:st === 'guest', exp:exp }) + '</div>';
+  app.innerHTML = tb + (homeView ? homeHtml(st) : editorHtml(st, exp, names));
+  initRail(app);
+  document.getElementById('stNote').textContent = NOTES[st] + '  [주 버튼 ' + exp + ' · 탭 밀도 ' + dens + ' · ' + S.w + 'px]';
+  document.querySelectorAll('#stateBtns button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.st === st); });
+}
+function setSt(st) { S.st = st; render(); }
+document.getElementById('stateBtns').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) { S.collapsed = b.dataset.st === 'collapsed'; setSt(b.dataset.st); } });
+document.querySelectorAll('[data-w]').forEach(function (b) { b.onclick = function () { S.w = +b.dataset.w; document.querySelectorAll('[data-w]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); render(); }; });
+document.getElementById('app').addEventListener('click', function (e) {
+  var a = e.target.closest('[data-act]'), tab = e.target.closest('.tab'), card = e.target.closest('[data-card]');
+  if (a) {
+    var k = a.dataset.act;
+    if (k === 'home') return setSt('home');
+    if (k === 'menu') { if (S.st === 'menu' || S.st === 'width') { S.st = S.collapsed ? 'collapsed' : 'editor'; } else { S.collapsed = S.collapsed || S.st === 'collapsed'; S.st = 'menu'; } return render(); }
+    if (k === 'collapse') { S.collapsed = !(S.collapsed || S.st === 'collapsed'); S.st = S.collapsed ? 'collapsed' : 'editor'; return render(); }
+    if (k === 'ctx') { e.stopPropagation(); return setSt('ctx'); }
+    if (k === 'list') return setSt('list');
+    if (k === 'grid') return setSt('home');
+    return;
+  }
+  if (tab) {
+    if (e.target.closest('.x')) { tab.remove(); return; }
+    S.active = +tab.dataset.i; if (/^(home|list|ctx|opening|openfail|r1fail|empty|guest)$/.test(S.st)) S.st = 'editor'; return render();
+  }
+  if (card) { var c = CARDS[+card.dataset.card]; if (c.remote) return setSt('opening'); S.active = Math.min(+card.dataset.card, 2); return setSt('editor'); }
+  if (S.st === 'menu' || S.st === 'width' || S.st === 'ctx') { setSt(S.st === 'ctx' ? 'home' : (S.collapsed ? 'collapsed' : 'editor')); }
+});
+document.getElementById('app').addEventListener('contextmenu', function (e) { if (e.target.closest('[data-card]')) { e.preventDefault(); setSt('ctx'); } });
+document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && /^(menu|width|ctx|rename|opening)$/.test(S.st)) setSt(S.st === 'ctx' || S.st === 'opening' ? 'home' : (S.collapsed ? 'collapsed' : 'editor')); });
+render();
+</script>
+</body>
+</html>
