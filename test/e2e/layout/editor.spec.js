@@ -224,16 +224,81 @@ for (const width of [390, 768, 1150, 1280]) {
     expect((await checkLayout(page, { width })).fails).toEqual([]);
     await page.screenshot({ path: info.outputPath('cloud-upload-dialog.png') });
 
-    // 3) 올리기 완료 후 R9 실패 → 가장 긴 표찰("동기화하지 못했어요" + [다시 시도]) + 아바타 상단 바 한 줄
+    // 3) 올리기 완료 후 R9 실패 → 오프라인 표찰("오프라인 · 이 기기에 저장됨" + [다시 시도]) + 아바타 상단 바 한 줄
     await dialog.getByRole('button', { name: '올리기' }).click();
     await expect(page.getByRole('dialog')).toContainText('1개를 클라우드에 올렸어요.');
     await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
     cloud.hooks.push((req) => (req.method === 'PUT' && /\/frames\//.test(req.path) ? 'drop-before' : undefined));
     await page.locator('.layer').first().click();
     await page.keyboard.press('Shift+ArrowRight');
-    await expect(page.locator('.save-state')).toHaveText('동기화하지 못했어요');
+    await expect(page.locator('.save-state')).toHaveText('오프라인 · 이 기기에 저장됨');
     await expect(page.getByRole('button', { name: '다시 시도' })).toBeVisible();
     expect((await checkLayout(page, { width })).fails).toEqual([]);
     await page.screenshot({ path: info.outputPath('cloud-error-header.png') });
+  });
+}
+
+// F5-4 L2: 오프라인·충돌 창·파츠 4폭 검사(390·768·1150·1280), 1150·1280 상단 정렬, 포커스 복귀 및 스크린샷
+for (const width of [390, 768, 1150, 1280]) {
+  test('클라우드 동기화·충돌 창·파츠 배치 ' + width, async ({ page }, info) => {
+    const cloud = await installFakeCloud(page);
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/');
+    if (width < 1150) {
+      await expect(page.getByText('데스크톱(폭 1150px 이상)에서 열어 주세요')).toBeVisible();
+      expect((await checkLayout(page, { width })).fails).toEqual([]);
+      await page.screenshot({ path: info.outputPath('f5-4-mobile.png') });
+      return;
+    }
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'l2.html',
+      mimeType: 'text/html',
+      buffer: Buffer.from(
+        '<style>body{margin:0;height:300px;background:#aec0d2}button{position:absolute;left:20px;top:20px;width:80px;height:40px}</style><button>확인</button>'
+      ),
+    });
+    await expect(page.locator('.layer')).toHaveCount(1);
+    await page.getByRole('button', { name: '이 기기에만 저장 ▾' }).click();
+    await page.getByRole('dialog', { name: '로컬 모드' }).getByRole('button', { name: 'Google로 계속' }).click();
+    const uploadDialog = page.getByRole('dialog', { name: '이 기기의 프로젝트 1개를 클라우드에 올릴까요?' });
+    await expect(uploadDialog).toBeVisible();
+    await uploadDialog.getByRole('button', { name: '올리기' }).click();
+    await expect(page.getByRole('dialog')).toContainText('1개를 클라우드에 올렸어요.');
+    await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
+    await page.evaluate(() => window.__DYH_TEST__.retryUnit(1e7));
+
+    // 1) 오프라인 표찰 + [다시 시도] 상단 한 줄
+    let dropR9 = true;
+    cloud.hooks.push((req) => (req.method === 'PUT' && /\/frames\//.test(req.path) && dropR9 ? 'drop-before' : undefined));
+    await page.locator('.layer').first().click();
+    await page.keyboard.press('Shift+ArrowRight');
+    const badge = page.locator('.save-state');
+    await expect(badge).toHaveText('오프라인 · 이 기기에 저장됨');
+    await expect(page.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('f5-4-offline-header.png') });
+
+    // 2) 충돌 창 열기(409) + 세 버튼·제목 포커스 + Esc 포커스 복귀
+    dropR9 = false;
+    const pid = await page.evaluate(() => window.__DYH_TEST__.activeProject());
+    cloud.bump(pid);
+    await page.getByRole('button', { name: '다시 시도' }).click();
+    await expect(badge).toHaveText('충돌 · 확인하기');
+    await badge.click();
+    const conflictDialog = page.getByRole('dialog', { name: '다른 기기에서 먼저 바뀌었어요' });
+    await expect(conflictDialog).toBeVisible();
+    await expect(conflictDialog.getByRole('heading')).toBeFocused();
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('f5-4-conflict-dialog.png') });
+
+    await page.keyboard.press('Escape');
+    await expect(conflictDialog).toHaveCount(0);
+    await expect(badge).toBeFocused();
+
+    // 3) 좌측 파츠 탭 표시
+    await page.getByRole('tab', { name: /^파츠/ }).click();
+    await expect(page.getByText('등록된 파츠가 없어요')).toBeVisible();
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('f5-4-parts.png') });
   });
 }

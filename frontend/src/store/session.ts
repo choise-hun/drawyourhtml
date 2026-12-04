@@ -136,7 +136,7 @@ export class ProjectSession {
   private openCtl: AbortController | null = null;
   private refreshCtl: AbortController | null = null;
   private thumbCtl = new AbortController();
-  private editLock: { pid: string; release: () => void } | null = null;
+  private editLock: { pid: string; release: () => void; done: Promise<void> } | null = null;
 
   constructor(
     private editor: Editor,
@@ -441,7 +441,7 @@ export class ProjectSession {
       if (cloud !== this.cloud) return;
       const active = this.active?.id === pid;
       if (active && !(await this.flush())) return;
-      if (active) this.releaseEdit();
+      if (active) await this.releaseEdit();
       const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
       const out = locks
         ? await locks.request('dyh-edit:' + pid, { mode: 'exclusive', ifAvailable: true }, (lock) =>
@@ -472,23 +472,29 @@ export class ProjectSession {
   /** 열린 클라우드 편집기는 편집 허용 전부터 전환이 끝날 때까지 `dyh-edit:<pid>` 공유 잠금을 가진다(§4). */
   private async holdEdit(pid: string) {
     if (this.editLock?.pid === pid) return;
-    this.releaseEdit();
+    await this.releaseEdit();
     const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
     if (!locks) return;
     let release = () => undefined as void;
     const held = new Promise<void>((r) => (release = r));
-    const granted = new Promise<void>((ok) =>
-      void locks.request('dyh-edit:' + pid, { mode: 'shared' }, () => {
+    let ok = () => undefined as void;
+    const granted = new Promise<void>((r) => (ok = r));
+    const done = locks
+      .request('dyh-edit:' + pid, { mode: 'shared' }, () => {
         ok();
         return held;
-      }).catch(() => ok())
-    );
-    this.editLock = { pid, release };
+      })
+      .catch(() => ok())
+      .then(() => undefined);
+    this.editLock = { pid, release, done };
     await granted;
   }
-  private releaseEdit() {
-    this.editLock?.release();
+  private releaseEdit(): Promise<void> {
+    const cur = this.editLock;
     this.editLock = null;
+    if (!cur) return Promise.resolve();
+    cur.release();
+    return cur.done;
   }
 
   switchTo(id: string) {
