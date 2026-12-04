@@ -22,6 +22,11 @@ export type Project = {
    * 목록·직접 선택·파츠·올리기 후보에 보인다. 일반 로컬 프로젝트는 키 없음.
    */
   recoveredForUserId?: string;
+  /**
+   * Home 카드 미리보기(F6-1 D6): 앱이 정적 렌더로 만든 PNG data URL(가로 ≤ 480, 세로 ≤ 720). 기존·원격 항목에는 없을 수 있다.
+   * `putThumbnail`만 쓰고, 문서 교체는 지운다(이전 문서 그림을 보이지 않게).
+   */
+  thumbnailDataUrl?: string;
 };
 export type Part = {
   id: string;
@@ -419,7 +424,9 @@ export class Store {
         };
         for (const f of frames) store.put(f);
         tx.objectStore('workspaces').put(meta);
-        projects.put({ ...project, updatedAt: meta.updatedAt });
+        // 이전 문서의 썸네일은 새 문서에 맞지 않는다(F6-1 §4.2): 새 그림이 생길 때까지 자리 표시를 쓴다.
+        const { thumbnailDataUrl: _old, ...rest } = project;
+        projects.put({ ...rest, updatedAt: meta.updatedAt });
       };
     };
     try {
@@ -429,6 +436,32 @@ export class Store {
     } finally {
       signal.removeEventListener('abort', stop);
     }
+  }
+  /**
+   * Home 썸네일만 기록한다(F6-1 §4.2). 프로젝트가 있고, 지금 문서가 `documentId`이고, 그 프레임 리비전이 `revision`일 때만
+   * 쓰고 `true`. 이름·수정 시각·프레임·동기화 기록은 바꾸지 않는다(늦은 그림이 삭제된 행을 다시 만들지 않는다).
+   */
+  async putThumbnail(projectId: string, url: string, at: { documentId: string; key: FrameKey; revision: number }) {
+    const tx = this.db.transaction(['projects', 'workspaces', 'frames'], 'readwrite');
+    const projects = tx.objectStore('projects');
+    let wrote = false;
+    const projectReq = projects.get(projectId);
+    projectReq.onsuccess = () => {
+      const project = projectReq.result as Project | undefined;
+      if (!project) return;
+      const metaReq = tx.objectStore('workspaces').get(projectId);
+      metaReq.onsuccess = () => {
+        if ((metaReq.result as Workspace | undefined)?.documentId !== at.documentId) return;
+        const frameReq = tx.objectStore('frames').get(frameKeyPath({ projectId, documentId: at.documentId, ...at.key }));
+        frameReq.onsuccess = () => {
+          if ((frameReq.result as FrameRecord | undefined)?.revision !== at.revision) return;
+          projects.put({ ...project, thumbnailDataUrl: url });
+          wrote = true;
+        };
+      };
+    };
+    await done(tx);
+    return wrote;
   }
   /**
    * 마지막으로 연 프레임만 기록한다(F4-2 §2.3, R10): 리비전·프로젝트 `updatedAt`은 바꾸지 않고,

@@ -20,6 +20,7 @@ import {
   type Workspace,
 } from './db';
 import { recompose, restore, serializeBoard, serializeLeaf } from './serialize';
+import { renderStatic } from '../export/download';
 import type { CloudApi, ProjectDto } from '../cloud/api';
 import type { CloudUser } from '../cloud/auth';
 import { CloudSync, describe, transient, type ConflictTarget, type PartRow } from '../cloud/sync';
@@ -62,6 +63,18 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** 세션에 연결할 로그인 정보. 반영 줄(`CloudSync`)은 세션이 저장소와 함께 만든다. */
 export type CloudLogin = { user: CloudUser; api: CloudApi };
 export type CloudBinding = CloudLogin & { sync: CloudSync };
+/** ID 지정 프로젝트 명령(F6-1 §4.1)의 결과. 취소·숨김 대상은 `error: ''`(따로 알릴 것 없음). */
+export type Outcome = { ok: true } | { ok: false; error: string };
+const fail = (error: string): Outcome => ({ ok: false, error });
+/** Home 썸네일 최대 크기(F6-1 §4.2)와 저장 뒤 렌더까지의 디바운스 */
+const THUMB_W = 480,
+  THUMB_H = 720,
+  THUMB_DELAY = 800;
+/** 계약된 404(`NOT_FOUND` 봉투)만 "서버에 없음"으로 본다. 규격 밖 HTML 404·프록시 오류는 아니다. */
+function notFound(err: unknown) {
+  const e = err as { name?: string; status?: number; code?: string } | null;
+  return e?.name === 'CloudError' && e.status === 404 && e.code === 'NOT_FOUND';
+}
 
 function message(err: unknown) {
   if (err instanceof StorageError) return err.message;
@@ -138,6 +151,16 @@ export class ProjectSession {
   private partsCtl: AbortController | null = null;
   private thumbCtl = new AbortController();
   private editLock: { pid: string; release: () => void; done: Promise<void> } | null = null;
+  /**
+   * Home에 있는 동안(F6-1 §4.1): 지금 프로젝트는 저장을 마친 뒤 편집 공유 잠금을 내려놓는다(다른 탭이 정리·삭제할 수 있게).
+   * 편집기로 돌아올 때 `enter`가 다시 잡는다.
+   */
+  private parked = false;
+  /** 프로젝트별 최신 썸네일 요청 순번(늦은 그림 버리기) */
+  private thumbSeq = new Map<string, number>();
+  private thumbTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** 끝난 썸네일 작업 수(성공·버림·실패). E2E 대기용 */
+  thumbsSettled = 0;
 
   constructor(
     private editor: Editor,
@@ -474,7 +497,7 @@ export class ProjectSession {
       if (cloud !== this.cloud) return;
       if (out === null || out === 'none') {
         // 정리하지 못했다: 편집을 이어 가도록 공유 잠금을 다시 잡는다(다음 열기·재연결 때 다시 확인).
-        if (active && this.active?.id === pid) await this.holdEdit(pid);
+        if (active && this.active?.id === pid && !this.parked) await this.holdEdit(pid);
         if (out === null) this.notice = GONE_TEXT;
         this.notify();
         return;
@@ -531,6 +554,46 @@ export class ProjectSession {
     });
   }
 
+  /**
+   * 탭·Home 카드로 편집기에 들어간다(F6-1 §4.1). 대상이 지금 프로젝트가 아니면 지금 편집을 flush한 뒤 연다.
+   * 현재 계정의 보이는 프로젝트를 이 명령 안에서 다시 확인하고, 실제로 그 프로젝트가 열렸을 때만 `true`.
+   */
+  enter(id: string): Promise<boolean> {
+    this.cancelOpen();
+    return this.run(async (gen) => {
+      const target = this.projects.find((p) => p.id === id);
+      if (!target) return false;
+      if (target.id !== this.active?.id) {
+        this.interrupt();
+        if (!(await this.flush()) || gen !== this.gen) return false;
+        await this.open(target, gen);
+        if (gen !== this.gen || this.active?.id !== id) return false;
+      }
+      this.parked = false;
+      if (this.linkOf(id)) await this.holdEdit(id);
+      return gen === this.gen && this.active?.id === id;
+    }).then((ok) => ok === true);
+  }
+  /**
+   * Home으로 나간다(F6-1 §4.1): 원격 열기·가져오기 등을 취소하고 지금 편집을 flush한다. 저장에 실패하면 `false`(편집기 유지).
+   * 성공하면 편집 공유 잠금을 내려놓는다.
+   */
+  leave(): Promise<boolean> {
+    this.cancelOpen();
+    return this.run(async (gen) => {
+      this.interrupt();
+      if (!(await this.flush()) || gen !== this.gen) return false;
+      this.parked = true;
+      await this.releaseEdit();
+      return true;
+    }).then((ok) => ok === true);
+  }
+  /** 부팅 직후 Home으로 시작할 때(저장할 편집 없음): 잠금만 내려놓는다. */
+  park() {
+    this.parked = true;
+    void this.serial(() => (this.parked ? this.releaseEdit() : Promise.resolve()));
+  }
+
   create(name: string) {
     this.cancelOpen();
     return this.run(async (gen) => {
@@ -564,27 +627,37 @@ export class ProjectSession {
       this.projects = [...this.projects, project];
       if (gen !== this.gen) return;
       await this.open(project, gen);
+      return gen === this.gen && this.active?.id === project.id ? project.id : undefined;
     });
   }
 
-  rename(name: string) {
-    return this.run(async (gen) => {
-      const store = this.need(),
-        current = this.active;
-      if (!current) return;
-      if (this.linkOf(current.id)) await this.cloud!.api.renameProject(current.id, name);
-      const project = await store.renameProject(current.id, name);
-      if (gen !== this.gen) return;
-      this.projects = this.projects.map((p) => (p.id === project.id ? project : p));
-      if (this.active?.id === project.id) this.active = project;
-    });
+  /**
+   * 프로젝트 이름을 바꾼다(F6-1 §4.1, 활성·비활성 모두). UI가 잡은 ID를 이 명령 안에서 보이는 설치 프로젝트와 다시 대조한다.
+   * 클라우드 프로젝트는 서버(R4)가 받은 뒤 로컬을 바꾼다. 실패 문구는 호출부(이름 창)가 보여 준다.
+   */
+  renameById(id: string, name: string): Promise<Outcome> {
+    const cloud = this.cloud;
+    return this.run(async (): Promise<Outcome> => {
+      const store = this.need();
+      if (cloud !== this.cloud || !this.projects.some((p) => p.id === id)) return fail('');
+      try {
+        if (this.linkOf(id)) await cloud!.api.renameProject(id, name);
+        const project = await store.renameProject(id, name);
+        // 계정이 바뀌었으면 새 계정 화면을 이전 응답으로 고치지 않는다.
+        if (cloud === this.cloud) {
+          this.projects = this.projects.map((p) => (p.id === id ? project : p));
+          if (this.active?.id === id) this.active = project;
+        }
+        return { ok: true };
+      } catch (err) {
+        return fail(message(err));
+      }
+    }).then((out) => out ?? fail(''));
   }
 
-  /** 지금 프로젝트의 파츠 수(삭제 확인 문구용). */
-  countParts() {
-    return this.store && this.active
-      ? this.store.countParts(this.active.id)
-      : Promise.resolve(0);
+  /** 프로젝트의 파츠 수(삭제 확인 문구용). */
+  countParts(id = this.active?.id) {
+    return this.store && id ? this.store.countParts(id) : Promise.resolve(0);
   }
 
   /**
@@ -618,35 +691,84 @@ export class ProjectSession {
     this.notify();
   }
 
-  /** 지금 프로젝트를 지운다. 마지막 1개는 지울 수 없다. */
-  remove() {
-    return this.run(async (gen) => {
-      const store = this.need(),
-        target = this.active;
-      if (!target || this.projects.length < 2) return;
-      // 클라우드 프로젝트는 서버에서 먼저 지운다(E16). 실패하면 로컬은 그대로(이미 서버에 없으면 404 → 로컬만 지운다).
-      if (this.linkOf(target.id))
-        await this.cloud!.api.deleteProject(target.id).catch((err: { status?: number }) => {
-          if (err?.status !== 404) throw err;
-        });
-      this.interrupt();
-      // 지우는 프로젝트에 늦은 자동 저장이 쓰이지 않게 저장을 멈춘다(쓰기 트랜잭션도 프로젝트 존재를 확인한다).
-      clearTimeout(this.timer);
-      this.token++;
-      this.active = null;
+  /**
+   * 프로젝트를 지운다(F6-1 §4.1, 활성·비활성 모두). 마지막 1개 보호와 보이는 설치 프로젝트 여부를 명령 안에서 다시 확인한다.
+   * 활성이면 먼저 flush하고, 지운 뒤 `next`(보이면) 또는 최근 프로젝트를 연다. 비활성 대상은 편집기를 건드리지 않는다.
+   * 클라우드 프로젝트는 `dyh-edit:<id>` 배타 잠금을 얻을 때만(다른 탭이 편집 중이 아니면) 서버(R5)를 먼저 지우고 로컬을 지운다.
+   */
+  removeById(id: string, next: string | null = null): Promise<Outcome> {
+    const cloud = this.cloud;
+    return this.run(async (gen): Promise<Outcome> => {
+      const store = this.need();
+      const target = this.projects.find((p) => p.id === id);
+      if (cloud !== this.cloud || !target) return fail('');
+      if (this.projects.length < 2) return fail('마지막 프로젝트는 삭제할 수 없어요.');
+      const active = this.active?.id === id;
+      if (active && !(await this.flush())) return fail('이 기기에 먼저 저장하지 못해 삭제하지 않았어요. 다시 시도해 주세요.');
+      if (gen !== this.gen) return fail('');
+      const erase = async () => {
+        if (cloud && this.linkOf(id)) await this.deleteRemote(cloud, id);
+        if (active) {
+          this.interrupt();
+          // 지우는 프로젝트에 늦은 자동 저장이 쓰이지 않게 저장을 멈춘다(쓰기 트랜잭션도 프로젝트 존재를 확인한다).
+          clearTimeout(this.timer);
+          this.token++;
+          this.active = null;
+        }
+        this.dropThumb(id);
+        try {
+          await store.deleteProject(id);
+        } catch (err) {
+          if (active) {
+            this.active = target;
+            this.changed();
+          }
+          throw err;
+        }
+        this.projects = this.projects.filter((p) => p.id !== id);
+        this.links.delete(id);
+        this.allIds.delete(id);
+        cloud?.sync.forget(id);
+      };
+      if (cloud && this.linkOf(id)) {
+        const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+        if (!locks) return fail('이 브라우저에서는 클라우드 프로젝트를 안전하게 삭제할 수 없어요.');
+        let got = false;
+        if (active) await this.releaseEdit();
+        try {
+          await locks.request('dyh-edit:' + id, { mode: 'exclusive', ifAvailable: true }, async (lock) => {
+            if (!lock) return;
+            got = true;
+            await erase();
+          });
+        } finally {
+          // 지우지 못했으면 편집을 이어 가도록 공유 잠금을 다시 잡는다.
+          if (active && this.active?.id === id && !this.parked) await this.holdEdit(id);
+        }
+        if (!got) return fail('다른 탭에서 이 프로젝트를 편집하고 있어 삭제하지 못했어요. 그 탭을 닫고 다시 시도해 주세요.');
+      } else await erase();
+      if (active && gen === this.gen)
+        await this.open(this.projects.find((p) => p.id === next) ?? this.latest(), gen);
+      return { ok: true };
+    }).then((out) => out ?? fail(''));
+  }
+  /**
+   * 서버 삭제(R5). 204면 끝. 계약된 404면 같은 계정 R3로 서버에 정말 없는지 확인한 뒤에만 로컬 삭제로 넘어간다
+   * (서버 성공 뒤 로컬 삭제가 실패해도 다시 시도하면 이 경로로 같은 대상만 정리된다).
+   */
+  private async deleteRemote(cloud: CloudBinding, id: string) {
+    try {
+      await cloud.api.deleteProject(id);
+    } catch (err) {
+      if (!notFound(err)) throw err;
       try {
-        await store.deleteProject(target.id);
-      } catch (err) {
-        this.active = target;
-        this.changed();
-        throw err;
+        await cloud.api.getProject(id);
+      } catch (again) {
+        if (notFound(again)) return;
+        throw again;
       }
-      this.projects = this.projects.filter((p) => p.id !== target.id);
-      this.links.delete(target.id);
-      this.cloud?.sync.forget(target.id);
-      if (gen !== this.gen) return;
-      await this.open(this.latest(), gen);
-    });
+      throw err;
+    }
   }
 
   private need() {
@@ -773,7 +895,7 @@ export class ProjectSession {
             await store.rekeyDocument(id, crypto.randomUUID());
             if (gen === this.gen && this.active?.id === id) await this.open(this.active, gen);
           }
-          if (this.active?.id === id) {
+          if (this.active?.id === id && !this.parked) {
             // 연결이 IDB에 생기기 전부터 다른 탭의 서버 삭제 정리를 막는다.
             holding = id;
             await this.holdEdit(id);
@@ -888,7 +1010,8 @@ export class ProjectSession {
       this.thumbs.clear();
       this.partsState = null;
     }
-    if (linked) await this.holdEdit(project.id);
+    // Home에 있는 동안(parked)은 잠금 없이 열어 둔다. 편집기로 돌아갈 때 `enter`가 잡는다.
+    if (linked && !this.parked) await this.holdEdit(project.id);
     else this.releaseEdit();
     const [doc, parts, rows] = await Promise.all([
       store.getWorkspace(project.id),
@@ -991,6 +1114,7 @@ export class ProjectSession {
       this.saved = { board, nodes };
       const p = this.projects.find((x) => x.id === project.id);
       if (p) p.updatedAt = record.updatedAt;
+      if (board) this.queueThumb(project.id, slot.meta.documentId, slot.meta, revision, board, nodes);
       this.status =
         this.editor.board === board && this.editor.nodes === nodes ? 'saved' : 'pending';
       return true;
@@ -1214,16 +1338,25 @@ export class ProjectSession {
       };
       if (store) await store.replaceDocument(meta, frames, this.doc?.documentId ?? null, signal);
       committed = true;
-      if (project) this.cloud?.sync.saved(project.id);
+      if (project) {
+        this.cloud?.sync.saved(project.id);
+        this.dropThumb(project.id);
+      }
       if (this.disposed || (project && this.active?.id !== project.id)) return true;
       if (project) {
         const p = this.projects.find((x) => x.id === project.id);
-        if (p) p.updatedAt = now;
+        if (p) {
+          p.updatedAt = now;
+          p.thumbnailDataUrl = undefined; // 저장소에서도 지웠다(이전 문서 그림을 보이지 않게)
+        }
       }
       this.doc = meta;
       this.slots = slots;
       this.editor.setLocked(false);
-      this.show(slots.get(keyOf(activeFrame))!);
+      const first = slots.get(keyOf(activeFrame))!;
+      this.show(first);
+      if (project && first.state.board)
+        this.queueThumb(project.id, documentId, activeFrame, 0, first.state.board, first.state.nodes);
       return true;
     } catch (err) {
       if (!signal.aborted) this.onError(message(err));
@@ -1236,7 +1369,55 @@ export class ProjectSession {
     }
   }
 
+  /**
+   * 커밋된 스냅샷으로 Home 썸네일을 만든다(F6-1 §4.2). 렌더는 트랜잭션 밖에서 하고, 끝나면 같은 계정·보이는 프로젝트·
+   * 최신 요청인지 본 뒤 저장소가 문서 ID·프레임 리비전을 다시 대조해 그 필드만 쓴다. 실패해도 저장 결과에는 영향이 없다.
+   */
+  private queueThumb(pid: string, documentId: string, key: FrameKey, revision: number, board: Board, nodes: Leaf[]) {
+    const seq = (this.thumbSeq.get(pid) ?? 0) + 1;
+    this.thumbSeq.set(pid, seq);
+    clearTimeout(this.thumbTimers.get(pid));
+    const user = this.cloud?.user.id ?? null;
+    const at = { documentId, key: { variantId: key.variantId, stateId: key.stateId }, revision };
+    const live = () =>
+      !this.disposed &&
+      this.thumbSeq.get(pid) === seq &&
+      (this.cloud?.user.id ?? null) === user &&
+      this.projects.some((p) => p.id === pid);
+    this.thumbTimers.set(
+      pid,
+      setTimeout(() => {
+        this.thumbTimers.delete(pid);
+        void (async () => {
+          try {
+            if (!live() || !this.store) return;
+            const { width, height } = board.artboard;
+            const ratio = Math.min(1, THUMB_W / width, THUMB_H / height);
+            const url = await renderStatic(board, nodes, ratio, (el) => el.toDataURL('image/png'));
+            if (!live() || !this.store) return;
+            if (!(await this.store.putThumbnail(pid, url, at)) || !live()) return;
+            const p = this.projects.find((x) => x.id === pid);
+            if (p) p.thumbnailDataUrl = url;
+            this.notify();
+          } catch (err) {
+            // 렌더·용량 오류는 저장 실패가 아니다: 자리 표시를 그대로 쓴다.
+            console.warn('프로젝트 썸네일을 만들지 못했어요', err);
+          } finally {
+            this.thumbsSettled++;
+          }
+        })();
+      }, THUMB_DELAY)
+    );
+  }
+  /** 대기 중인 썸네일 작업을 버린다(삭제·문서 교체). */
+  private dropThumb(pid: string) {
+    this.thumbSeq.set(pid, (this.thumbSeq.get(pid) ?? 0) + 1);
+    clearTimeout(this.thumbTimers.get(pid));
+    this.thumbTimers.delete(pid);
+  }
+
   dispose() {
+    for (const t of this.thumbTimers.values()) clearTimeout(t);
     void this.flush();
     this.cloud?.sync.dispose();
     this.openCtl?.abort();

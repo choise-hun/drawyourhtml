@@ -43,26 +43,6 @@ nav,
   align-items: center;
   gap: 8px;
 }
-header {
-  height: 42px;
-  background: var(--paper);
-  border-bottom: 1px solid var(--seam);
-  padding: 0 12px;
-}
-.project {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-.project select {
-  width: 148px;
-  text-overflow: ellipsis;
-}
-.crumb {
-  color: var(--muted);
-  padding-left: 4px;
-}
 .save-state {
   font-size: 12px;
   color: var(--muted);
@@ -72,19 +52,12 @@ header {
   border-radius: var(--radius-pill);
   background: var(--cream);
 }
-.filename {
-  min-width: 0;
-  max-width: 24vw;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
-}
 .spacer {
   flex: 1;
 }
 .workspace {
   display: flex;
-  height: calc(100dvh - 42px);
+  height: calc(100dvh - 40px);
 }
 aside {
   padding: 16px;
@@ -408,7 +381,7 @@ nav svg {
   position: absolute;
   z-index: 2;
   right: 16px;
-  top: 46px;
+  top: 44px;
   max-width: 420px;
   padding: 12px;
   background: var(--cream);
@@ -486,10 +459,10 @@ nav svg {
   gap: 8px;
 }
 .has-frames .workspace {
-  height: calc(100dvh - 42px - 44px);
+  height: calc(100dvh - 40px - 44px);
 }
 .has-frames .notice {
-  top: 90px;
+  top: 88px;
 }
 @media (max-width: 1149px) {
   .desktop {
@@ -740,14 +713,6 @@ button.save-state {
   color: var(--strong);
   cursor: pointer;
 }
-.project-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-}
 .cloud-dialog {
   max-height: calc(100dvh - 32px);
   overflow: auto;
@@ -762,4 +727,645 @@ button.save-state {
   width: 100%;
   height: 100%;
   background: var(--seam);
+}
+/* ===== F6-1 상단 탭·사이드바 프로젝트 헤더·메뉴·Home (시안 F6_상단탭_홈_시안.html, 라이트 무광 판) ===== */
+.ico {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ico.sm {
+  width: 12px;
+  height: 12px;
+}
+.desktop {
+  position: relative;
+}
+/* Home 동안 편집 영역은 크기를 유지한 채 숨긴다(캔버스 재맞춤 없음, 초점·보조기술에서도 빠짐) */
+.at-home .editor-area {
+  visibility: hidden;
+}
+/* 최상단 탭 바 40px(D1): Home · 열린 탭(균등 축소 96~180, D11) · + · 우측 전역 상태 */
+header.tabbar {
+  height: 40px;
+  gap: 4px;
+  padding: 0 8px 0 4px;
+  background: var(--frost);
+  border-bottom: 1px solid var(--seam);
+  white-space: nowrap;
+}
+.tb-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-block);
+}
+.tb-icon:hover:not(:disabled) {
+  border-color: var(--seam);
+}
+.tb-icon[aria-current='page'] {
+  background: var(--lit);
+  border-color: var(--seam);
+}
+.tb-icon[aria-disabled='true'],
+.ptab [aria-disabled='true'] {
+  cursor: default;
+}
+.tabstrip {
+  display: flex;
+  align-items: stretch;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 40px;
+  overflow: hidden;
+}
+.ptab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 180px;
+  min-width: 96px;
+  max-width: 180px;
+  height: 40px;
+  color: var(--muted);
+  border-right: 1px solid var(--seam);
+}
+.ptab:first-child {
+  border-left: 1px solid var(--seam);
+}
+.ptab.on {
+  color: var(--ink);
+  background: var(--lit);
+  box-shadow: inset 0 2px 0 var(--strong);
+}
+.ptab-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 4px 0 12px;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.ptab-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ptab-close {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-block);
+}
+.ptab-close:hover {
+  background: var(--panel);
+}
+/* 비활성 탭 ×는 올림·초점 때만(Chrome 관례), 활성 탭은 항상 */
+.ptab:not(.on):not(:hover):not(:focus-within) .ptab-close {
+  visibility: hidden;
+}
+.tb-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+  padding-left: 8px;
+}
+.tb-chip {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  border-radius: var(--radius-pill);
+}
+.tb-zoom {
+  min-width: 40px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-align: right;
+  color: var(--muted);
+}
+/* 좌측 사이드바 프로젝트 헤더(§3.3): 1행 이름 · ▾ · ◧, 2행 저장 위치 · 파일명 */
+.side-head {
+  margin: -16px -16px 16px;
+  padding: 4px 4px 8px 16px;
+  border-bottom: 1px solid var(--seam);
+}
+.side-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.side-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.side-sub {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 사이드바 접힘(D7): 캔버스 좌상단 12px 플로팅 [◧] [프로젝트명 ▾], 높이 32 */
+.float-btns {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  gap: 8px;
+}
+.float-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.float-btn.name {
+  max-width: 220px;
+  padding: 0 12px;
+}
+.float-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 주 버튼(무광 판 + 받침, 높이 48, 완전한 필). 내보내기는 속성 패널 머리(D10), 미리보기 중에는 캔버스 우상단 */
+.primary.main {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 20px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--strong);
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-bottom: 2px solid var(--relief);
+  border-radius: var(--radius-pill);
+}
+.primary.main:active:not(:disabled) {
+  border-bottom-width: 1px;
+  transform: translateY(1px);
+}
+.export-head {
+  margin: -16px -16px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--seam);
+}
+.export-head .primary.main {
+  width: 100%;
+}
+.export-float {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  right: 16px;
+}
+/* 메뉴(D9): 라이트 무광 판, 곡률 6, 그림자 없음, 항목 32px. 사이드바 스크롤에 잘리지 않게 고정 위치 */
+.menu {
+  position: fixed;
+  z-index: 6;
+  min-width: 220px;
+  padding: 4px;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-block);
+}
+.menu-item:hover:not([aria-disabled='true']),
+.menu-item:focus {
+  background: var(--panel);
+  outline: none;
+}
+.menu-item[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+.menu-hint {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.menu-check {
+  width: 16px;
+  text-align: center;
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--seam);
+}
+/* 이름 입력 창(D8): 360px, 입력 36px, 1~40자 */
+.name-dialog {
+  width: 360px;
+  max-width: calc(100% - 32px);
+  padding: 20px;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+}
+.name-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.name-field {
+  display: grid;
+  gap: 4px;
+  margin-top: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.name-field input {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--paper);
+  border-radius: var(--radius-info);
+}
+.name-field input:focus {
+  outline: none;
+  border-color: var(--strong);
+  box-shadow: 0 0 0 0.5px var(--strong);
+}
+.name-hint {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.name-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--strong);
+}
+.name-dialog .cloud-dialog-actions {
+  margin-top: 16px;
+}
+.name-dialog .cloud-dialog-actions button {
+  height: 40px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+}
+.name-dialog .primary {
+  background: var(--lit);
+}
+/* Home 프로젝트 허브(§3.4): 좌 32px 기준선, 그리드 auto-fill minmax(220px, 1fr) */
+.home {
+  position: absolute;
+  z-index: 1;
+  top: 40px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 24px 32px 32px;
+  overflow: auto;
+  background: var(--frost);
+}
+.home-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.home-head h1 {
+  margin: 0;
+  color: var(--muted);
+}
+.home-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.home-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 260px;
+  height: 32px;
+  padding: 0 12px;
+  color: var(--muted);
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+}
+.home-search:focus-within {
+  border-color: var(--strong);
+}
+.home-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+.home-sort {
+  height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  background: var(--paper);
+  border-radius: var(--radius-info);
+}
+.pill-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-pill);
+}
+.pill-seg button {
+  height: 26px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+.pill-seg button[aria-pressed='true'] {
+  color: var(--cream);
+  background: var(--strong);
+}
+.views-seg {
+  margin-left: auto;
+}
+.views-seg button {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+}
+.home-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  margin-top: 12px;
+  padding: 4px 4px 4px 12px;
+  font-size: 13px;
+  background: var(--cream);
+  border: 1px solid var(--seam);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-card);
+}
+.home-banner button,
+.home-state button,
+.home-empty button {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+  border-radius: var(--radius-pill);
+}
+.home-banner button {
+  margin-left: auto;
+}
+.home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  align-items: start;
+  gap: 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.home-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-bottom: 2px solid var(--relief);
+  border-radius: var(--radius-info);
+}
+.home-main {
+  position: relative;
+}
+.home-open {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.home-open[aria-disabled='true'] {
+  cursor: default;
+}
+.home-thumb {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--paper);
+  border-bottom: 1px solid var(--seam);
+}
+.home-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.home-thumb-none {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.home-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 44px 12px 12px;
+}
+.home-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-meta {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-kebab {
+  position: absolute;
+  right: 8px;
+  bottom: 10px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-block);
+}
+.home-kebab:hover {
+  background: var(--panel);
+}
+.home-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 12px 12px;
+  padding: 8px 12px;
+  font-size: 12px;
+  background: var(--cream);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.home-state.err {
+  border-left: 3px solid var(--accent);
+}
+.home-key {
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.home-bar {
+  display: block;
+  align-self: stretch;
+  height: 3px;
+  overflow: hidden;
+  background: var(--seam);
+  border-radius: var(--radius-pill);
+}
+.home-bar i {
+  display: block;
+  width: 45%;
+  height: 3px;
+  background: var(--strong);
+  animation: home-bar 1.2s ease-in-out infinite;
+}
+@keyframes home-bar {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(230%);
+  }
+}
+.home-empty {
+  margin-top: 64px;
+  text-align: center;
+  color: var(--muted);
+}
+.home-empty p {
+  margin: 0 0 12px;
+}
+/* 리스트 보기: 48×32 썸네일 + 이름 + 저장 위치 + 수정 시각 + ⋯ */
+.home-grid.list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.list .home-card {
+  border-bottom-width: 1px;
+  border-radius: var(--radius-block);
+}
+.list .home-open {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 44px 4px 8px;
+}
+.list .home-thumb {
+  flex: none;
+  width: 48px;
+  height: 32px;
+  aspect-ratio: auto;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-block);
+}
+.list .home-text {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+}
+.list .home-name {
+  flex: 1;
+  min-width: 0;
+}
+.list .home-meta.col {
+  flex: none;
+  width: 160px;
+}
+.list .home-kebab {
+  top: 6px;
+  bottom: auto;
+}
+.list .home-state {
+  margin: 0 8px 8px;
 }
