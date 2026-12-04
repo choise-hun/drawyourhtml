@@ -146,6 +146,14 @@ fun Application.module(
                 message = "요청 형식이 올바르지 않습니다."
             )
         }
+        // CORS 거부처럼 플러그인이 직접 만든 빈 403도 같은 규격으로 다시 쓴다
+        status(HttpStatusCode.Forbidden) { call, _ ->
+            call.respondApiError(
+                status = HttpStatusCode.Forbidden,
+                code = "FORBIDDEN",
+                message = "허용되지 않은 요청입니다."
+            )
+        }
         exception<Throwable> { call, cause ->
             call.application.environment.log.error("Unhandled server error", cause)
             call.respondApiError(

@@ -127,6 +127,39 @@ class AuthApiTest {
     }
 
     @Test
+    fun `T4b 헤더와 페이로드 클레임이 비원시 JSON 타입이어도 500이 아니라 401`() = testApplication {
+        configureApiTestApp()
+        val sub = UUID.randomUUID().toString()
+        val exp = TestJwt.FIXED_NOW.epochSecond + 3600
+        fun payload(extra: String) =
+            """{"iss":"${TestJwt.TEST_ISSUER}","aud":"authenticated","sub":"$sub","exp":$exp,$extra}"""
+        val okHeader = """{"alg":"ES256","typ":"JWT","kid":"${TestJwt.EC_KID}"}"""
+        val okPayloadBase = payload(""""email":"a@example.com"""")
+
+        val tokens = listOf(
+            "alg 배열" to TestJwt.rawToken("""{"alg":[],"kid":"${TestJwt.EC_KID}"}""", okPayloadBase),
+            "alg 객체" to TestJwt.rawToken("""{"alg":{},"kid":"${TestJwt.EC_KID}"}""", okPayloadBase),
+            "kid 배열" to TestJwt.rawToken("""{"alg":"ES256","kid":[]}""", okPayloadBase),
+            "iss 객체" to TestJwt.rawToken(okHeader, """{"iss":{},"aud":"authenticated","sub":"$sub","exp":$exp}"""),
+            "exp 배열" to TestJwt.rawToken(
+                okHeader, """{"iss":"${TestJwt.TEST_ISSUER}","aud":"authenticated","sub":"$sub","exp":[]}"""
+            ),
+            "nbf 객체" to TestJwt.rawToken(okHeader, payload(""""nbf":{}""")),
+            "sub 배열" to TestJwt.rawToken(
+                okHeader, """{"iss":"${TestJwt.TEST_ISSUER}","aud":"authenticated","sub":[],"exp":$exp}"""
+            ),
+            "email 배열" to TestJwt.rawToken(okHeader, payload(""""email":[]""")),
+            "full_name 객체" to TestJwt.rawToken(okHeader, payload(""""user_metadata":{"full_name":{}}"""))
+        )
+        for ((name, token) in tokens) {
+            val res = client.get("/api/v1/me") { header(HttpHeaders.Authorization, "Bearer $token") }
+            assertEquals(HttpStatusCode.Unauthorized, res.status, name)
+            assertStandardError(res.bodyAsText(), "UNAUTHORIZED")
+        }
+        assertEquals(0, TestDb.userCount())
+    }
+
+    @Test
     fun `T5 익명 로그인 토큰은 401`() = testApplication {
         configureApiTestApp()
         val res = client.get("/api/v1/me") {
@@ -303,6 +336,38 @@ class AuthApiTest {
             clock.now = t0.plusSeconds(61)
             call()
             assertEquals(t0.plusSeconds(61), TestPat.lastUsedAt(raw))
+        }
+    }
+
+    @Test
+    fun `T13b 같은 PAT의 동시 요청은 사용 기록을 한 번만 쓴다`() = runBlocking<Unit> {
+        val owner = UUID.randomUUID()
+        TestDb.insertUser(owner)
+        val raw = TestPat.insert(owner)
+        val service = UserService(TestDb.database, MutableClock())
+        transaction(TestDb.database) {
+            exec("CREATE TABLE dyh.pat_update_log (n INT)")
+            exec(
+                "CREATE FUNCTION dyh.pat_update_log_fn() RETURNS trigger AS \$\$ " +
+                    "BEGIN INSERT INTO dyh.pat_update_log VALUES (1); RETURN NEW; END \$\$ LANGUAGE plpgsql"
+            )
+            exec(
+                "CREATE TRIGGER pat_update_log_trg BEFORE UPDATE ON dyh.personal_access_tokens " +
+                    "FOR EACH ROW EXECUTE FUNCTION dyh.pat_update_log_fn()"
+            )
+        }
+        try {
+            coroutineScope { (1..20).map { async { service.verifyPat(raw) } }.awaitAll() }
+            val writes = transaction(TestDb.database) {
+                exec("SELECT count(*) FROM dyh.pat_update_log") { rs -> rs.next(); rs.getLong(1) }
+            }
+            assertEquals(1L, writes, "조건부 UPDATE로 원자화하면 동시 요청 중 하나만 쓴다")
+        } finally {
+            transaction(TestDb.database) {
+                exec("DROP TRIGGER pat_update_log_trg ON dyh.personal_access_tokens")
+                exec("DROP FUNCTION dyh.pat_update_log_fn()")
+                exec("DROP TABLE dyh.pat_update_log")
+            }
         }
     }
 

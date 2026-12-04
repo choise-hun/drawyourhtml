@@ -285,13 +285,13 @@ class SupabaseJwtVerifier(private val config: SupabaseAuthConfig) {
         val signatureB64 = parts[2]
 
         val headerObj = decodeJsonObject(headerB64, "JWT 헤더")
-        val alg = headerObj["alg"]?.jsonPrimitive?.contentOrNull
+        val alg = headerObj["alg"].primitiveContent()
             ?: throw UnauthorizedException("JWT 헤더에 alg가 없습니다.")
         if (alg !in ALLOWED_ALGORITHMS) {
             throw UnauthorizedException("지원하지 않는 서명 알고리즘입니다.")
         }
 
-        val kid = headerObj["kid"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val kid = headerObj["kid"].primitiveContent()?.takeIf { it.isNotBlank() }
             ?: throw UnauthorizedException("JWT 헤더에 kid가 없습니다.")
 
         val jwkKey = config.jwksProvider.resolveKey(kid)
@@ -316,7 +316,7 @@ class SupabaseJwtVerifier(private val config: SupabaseAuthConfig) {
         val payloadObj = decodeJsonObject(payloadB64, "JWT 페이로드")
 
         // 1. iss 검증
-        val iss = payloadObj["iss"]?.jsonPrimitive?.contentOrNull
+        val iss = payloadObj["iss"].primitiveContent()
         if (iss != config.issuer) {
             throw UnauthorizedException("유효하지 않은 토큰 발급자(iss)입니다.")
         }
@@ -335,19 +335,23 @@ class SupabaseJwtVerifier(private val config: SupabaseAuthConfig) {
 
         // 3. exp 및 nbf 검증
         val nowEpochSec = config.clock.instant().epochSecond
-        val exp = payloadObj["exp"]?.jsonPrimitive?.longOrNull
+        val exp = payloadObj["exp"].primitiveLong()
             ?: throw UnauthorizedException("토큰에 만료 시각(exp) 클레임이 없습니다.")
         if (nowEpochSec >= exp) {
             throw UnauthorizedException("만료된 인증 토큰입니다.")
         }
 
-        val nbf = payloadObj["nbf"]?.jsonPrimitive?.longOrNull
+        val nbfElement = payloadObj["nbf"]
+        val nbf = nbfElement.primitiveLong()
+        if (nbfElement != null && nbfElement !is JsonNull && nbf == null) {
+            throw UnauthorizedException("토큰의 유효 시각(nbf) 형식이 올바르지 않습니다.")
+        }
         if (nbf != null && nowEpochSec < nbf) {
             throw UnauthorizedException("아직 유효 시각(nbf)이 도래하지 않은 토큰입니다.")
         }
 
         // 4. sub (users.id UUID) 검증
-        val subStr = payloadObj["sub"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val subStr = payloadObj["sub"].primitiveContent()?.takeIf { it.isNotBlank() }
             ?: throw UnauthorizedException("토큰에 사용자 식별자(sub)가 없습니다.")
         val userId = try {
             UUID.fromString(subStr)
@@ -361,10 +365,21 @@ class SupabaseJwtVerifier(private val config: SupabaseAuthConfig) {
             throw UnauthorizedException("익명 로그인 토큰은 사용할 수 없습니다.")
         }
 
-        val email = payloadObj["email"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        // 선택 클레임도 있으면 원시 타입이어야 한다(배열·객체는 잘못된 토큰)
+        val emailElement = payloadObj["email"]
+        if (emailElement != null && emailElement !is JsonPrimitive) {
+            throw UnauthorizedException("토큰의 이메일(email) 형식이 올바르지 않습니다.")
+        }
+        val email = emailElement.primitiveContent()?.trim().orEmpty()
         val metadataObj = payloadObj["user_metadata"] as? JsonObject
-        val metaName = metadataObj?.get("full_name")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            ?: metadataObj?.get("name")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+        for (key in listOf("full_name", "name")) {
+            val v = metadataObj?.get(key)
+            if (v != null && v !is JsonPrimitive) {
+                throw UnauthorizedException("토큰의 사용자 메타데이터 형식이 올바르지 않습니다.")
+            }
+        }
+        val metaName = metadataObj?.get("full_name").primitiveContent()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: metadataObj?.get("name").primitiveContent()?.trim()?.takeIf { it.isNotEmpty() }
         val displayNameHint = (metaName ?: email.substringBefore('@')).take(100)
 
         return AuthenticatedUser(
@@ -414,3 +429,8 @@ class SupabaseJwtVerifier(private val config: SupabaseAuthConfig) {
         }
     }
 }
+
+/** 값이 JSON 원시(문자열·숫자·불리언)가 아니면(배열·객체) null. `jsonPrimitive`는 그때 예외를 던져 500이 된다 */
+private fun JsonElement?.primitiveContent(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+private fun JsonElement?.primitiveLong(): Long? = (this as? JsonPrimitive)?.longOrNull

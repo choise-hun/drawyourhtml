@@ -14,6 +14,7 @@ import org.jetbrains.exposed.sql.JoinType
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.greater
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.isNull
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.lessEq
 import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.insertIgnore
 import org.jetbrains.exposed.sql.or
@@ -71,7 +72,7 @@ class UserService(
         return dbQuery(database()) {
             val t = PersonalAccessTokensTable
             val row = t.join(UsersTable, JoinType.INNER, t.userId, UsersTable.id)
-                .select(t.id, t.userId, t.lastUsedAt, UsersTable.email, UsersTable.displayName)
+                .select(t.id, t.userId, UsersTable.email, UsersTable.displayName)
                 .where {
                     (t.tokenHash eq hash) and t.revokedAt.isNull() and
                         (t.expiresAt.isNull() or (t.expiresAt greater nowTs))
@@ -79,10 +80,11 @@ class UserService(
                 .singleOrNull()
                 ?: throw UnauthorizedException(INVALID_PAT_MESSAGE)
 
-            val lastUsed = row[t.lastUsedAt]
-            if (lastUsed == null || Duration.between(lastUsed.toInstant(), now) >= LAST_USED_INTERVAL) {
-                val tokenId = row[t.id]
-                t.update({ t.id eq tokenId }) { it[lastUsedAt] = nowTs }
+            // 읽고 나서 쓰면 동시 요청이 모두 통과한다. 조건을 UPDATE의 WHERE에 넣어 DB가 원자적으로 판정한다
+            val tokenId = row[t.id]
+            val cutoff = nowTs.minus(LAST_USED_INTERVAL)
+            t.update({ (t.id eq tokenId) and (t.lastUsedAt.isNull() or (t.lastUsedAt lessEq cutoff)) }) {
+                it[lastUsedAt] = nowTs
             }
             AuthContext(
                 userId = row[t.userId],

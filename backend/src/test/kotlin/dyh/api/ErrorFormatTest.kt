@@ -66,6 +66,24 @@ class ErrorFormatTest {
     }
 
     @Test
+    fun `T14b CORS가 직접 만든 403도 규격 모양과 no-store`() = testApplication {
+        configureApiTestApp()
+        val evil = "https://evil.example.com"
+        val cases = listOf(
+            "단순 요청" to client.get("/api/v1/me") { header(HttpHeaders.Origin, evil) },
+            "preflight" to client.options("/api/v1/me") {
+                header(HttpHeaders.Origin, evil)
+                header(HttpHeaders.AccessControlRequestMethod, "GET")
+            }
+        )
+        for ((name, res) in cases) {
+            assertEquals(HttpStatusCode.Forbidden, res.status, name)
+            assertEquals("no-store", res.headers[HttpHeaders.CacheControl], name)
+            assertStandardError(res.bodyAsText(), "FORBIDDEN")
+        }
+    }
+
+    @Test
     fun `T15 검증기나 DB 설정이 없으면 401이 아니라 503 SERVER_MISCONFIGURED`() {
         for ((name, noAuth) in listOf("인증 설정 없음" to true, "DB 설정 없음" to false)) {
             testApplication {

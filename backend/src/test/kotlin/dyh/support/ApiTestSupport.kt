@@ -166,6 +166,19 @@ object TestJwt {
         return "$headerB64.$payloadB64.$sigB64"
     }
 
+    /** 헤더·페이로드 JSON 원문을 그대로 EC 키로 서명한다(비원시 클레임 같은 비정상 모양을 만들 때) */
+    fun rawToken(headerJson: String, payloadJson: String): String {
+        val headerB64 = urlEncoder.encodeToString(headerJson.toByteArray(Charsets.UTF_8))
+        val payloadB64 = urlEncoder.encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
+        val signingInput = "$headerB64.$payloadB64".toByteArray(Charsets.US_ASCII)
+        val sig = Signature.getInstance("SHA256withECDSAinP1363Format").run {
+            initSign(ecKeyPair.private)
+            update(signingInput)
+            sign()
+        }
+        return "$headerB64.$payloadB64.${urlEncoder.encodeToString(sig)}"
+    }
+
     fun token(sub: UUID, email: String = "player@example.com", fullName: String? = null): String =
         token(sub = sub.toString(), email = email, fullName = fullName)
 }
