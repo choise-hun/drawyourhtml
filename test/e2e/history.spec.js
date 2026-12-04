@@ -25,10 +25,10 @@ async function importSample(page, name = 'demo.html') {
   await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
 }
 
-async function loginAndUpload(page) {
+async function loginAndUpload(page, importDocument = importSample) {
   await page.goto('/');
   await idle(page);
-  await importSample(page);
+  await importDocument(page);
   await page.getByRole('button', { name: '이 기기에만 저장 ▾' }).click();
   await page.getByRole('dialog', { name: '로컬 모드' }).getByRole('button', { name: 'Google로 계속' }).click();
   const dialog = page.getByRole('dialog', { name: '이 기기의 프로젝트 1개를 클라우드에 올릴까요?' });
@@ -193,14 +193,14 @@ test('H8 늦은 목록 버림·응답 유실 재생·로컬 미반영 중 복원
   const panel = await openHistory(page);
   await expect.poll(() => late.hit()).toBe(true);
   await expect(panel.getByText('이력을 불러오는 중…')).toBeVisible();
+  const cancelled = page.waitForEvent('requestfailed', (req) => req.url().includes(pid) && req.url().endsWith('/history'));
   await projectTab(page, '프로젝트 Q').click();
   await expect.poll(() => hook(page, 'activeProject')).toBe(qid);
   await expect(panel.locator('.history-row')).toHaveCount(2);
   await expect(panel.locator('.history-row').first()).toContainText('REV 2');
   const settled = cloud.log.filter(isR17).length;
   late.release();
-  // 늦은 응답이 도착할 틈(두 프레임)을 준 뒤에도 Q 목록 그대로
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  expect((await cancelled).failure()?.errorText).toBe('net::ERR_ABORTED');
   await expect(panel.locator('.history-row')).toHaveCount(2);
   await expect(panel.locator('.history-row').first()).toContainText('REV 2');
   expect(cloud.log.filter(isR17)).toHaveLength(settled);
@@ -246,6 +246,83 @@ test('H8 늦은 목록 버림·응답 유실 재생·로컬 미반영 중 복원
   await expect(badge(page)).toHaveText(SYNCED);
   await expect(restore).toBeEnabled();
   expect(cloud.log.filter(isR19)).toHaveLength(before);
+});
+
+test('H8 DEF-037 같은 프로젝트의 프레임 전환 후 늦게 읽은 R17 본문을 버린다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page, async (p) => {
+    const html = `<!doctype html><html><head><style>
+      [data-dyh-state]{position:relative;width:390px;min-height:844px;background:white}
+      button{position:absolute;left:20px;top:20px;width:80px;height:40px}
+      </style></head><body data-dyh-spec="1" data-dyh-width="390">
+      <section data-dyh-variant="A" data-dyh-label="기본" data-dyh-recommended>
+      <div data-dyh-state="default" data-dyh-state-label="기본"><button>기본</button></div>
+      <div data-dyh-state="empty" data-dyh-state-label="빈 상태"><button>빈 상태</button></div>
+      </section>
+      <section data-dyh-variant="B" data-dyh-label="대안">
+      <div data-dyh-state="default" data-dyh-state-label="기본"><button>대안</button></div></section>
+      <section data-dyh-variant="C" data-dyh-label="셋째">
+      <div data-dyh-state="default" data-dyh-state-label="기본"><button>셋째</button></div></section>
+      </body></html>`;
+    await p.locator('input[type=file]').setInputFiles({ name: 'history.html', mimeType: 'text/html', buffer: Buffer.from(html) });
+    await expect.poll(async () => (await hook(p, 'frameState'))?.kind).toBe('spec');
+  });
+  await nudge(page);
+  await nudge(page);
+  const first = cloud.projects.get(pid).frames.get('A/default');
+  expect(first.revision).toBe(3);
+  const target = { variantId: 'A', stateId: 'empty' };
+  const latePath = `/frames/A/default/history`;
+
+  // HTTP 본문 수신 후 앱에 JSON을 전달하는 시점만 늦춘다. 따라서 abort 이후에도 응답 값이 도착한다.
+  await page.evaluate((path) => {
+    const originalFetch = window.fetch;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const late = (window.__historyLate = { release, ready: false, delivered: null });
+    window.fetch = async (url, init) => {
+      const response = await originalFetch(url, init);
+      if (!new URL(url).pathname.endsWith(path)) return response;
+      const originalJson = response.json.bind(response);
+      response.json = async () => {
+        const body = await originalJson();
+        late.ready = true;
+        await gate;
+        window.fetch = originalFetch;
+        // 앱의 Promise 연쇄가 끝난 다음 태스크에서 전달 결과를 관측한다.
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          late.delivered = { revision: body.current.revision, aborted: init.signal.aborted };
+          channel.port1.close();
+          channel.port2.close();
+        };
+        channel.port2.postMessage(null);
+        return body;
+      };
+      return response;
+    };
+  }, latePath);
+
+  const panel = await openHistory(page);
+  await page.waitForFunction(() => window.__historyLate.ready);
+  await expect(panel.getByText('이력을 불러오는 중…')).toBeVisible();
+  await page.getByLabel('상태').selectOption(target.stateId);
+  await expect.poll(async () => (await hook(page, 'frameState')).active).toEqual(target);
+  const rows = panel.locator('.history-row');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('REV 1');
+  const currentScene = await sceneXs(page);
+  await page.evaluate(() => window.__historyLate.release());
+  await expect.poll(() => page.evaluate(() => window.__historyLate.delivered)).toEqual({ revision: 3, aborted: true });
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('REV 1');
+  await expect(rows.first()).toHaveAttribute('aria-current', 'true');
+  expect(await hook(page, 'activeProject')).toBe(pid);
+  expect((await hook(page, 'frameState')).active).toEqual(target);
+  expect(await sceneXs(page)).toEqual(currentScene);
+  expect(cloud.log.filter(isR17).map((entry) => entry.path.split('/frames/')[1])).toEqual([
+    'A/default/history', 'A/empty/history',
+  ]);
 });
 
 test('R19 성공 후 R8 refresh 실패 시 완료로 보고하지 않고 재시도로 복원한다', async ({ page }) => {
