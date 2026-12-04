@@ -211,3 +211,31 @@ test('A12 E5 창 복귀: AI가 쓴 revision을 반영, 로컬 편집이 남아 �
   await expect(badge(page)).toHaveText('충돌 · 확인하기');
   expect(await xs()).toEqual(local);
 });
+
+test('PR32 리뷰: 초기 토큰 목록 로딩 중 복사해도 기존 사용 토큰을 새 연결로 오판하지 않는다', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const cloud = await installFakeCloud(page);
+  cloud.connect('u1', '기존 에이전트');
+  await loginAndUpload(page);
+
+  let releaseTokens;
+  const gate = new Promise((r) => {
+    releaseTokens = r;
+  });
+  let delayedOnce = false;
+  await page.route('http://cloud.test/api/v1/mcp/tokens', async (route) => {
+    if (!delayedOnce && route.request().method() === 'GET') {
+      delayedOnce = true;
+      await gate;
+    }
+    await route.fallback();
+  });
+
+  const dlg = await openSettings(page);
+
+  await dlg.getByRole('button', { name: 'Copy setup prompt' }).click();
+  releaseTokens();
+
+  await expect(dlg.getByText('연결 확인 — 대기 중…')).toBeVisible();
+  await expect(dlg.getByText('연결됨 ✓')).toHaveCount(0);
+});

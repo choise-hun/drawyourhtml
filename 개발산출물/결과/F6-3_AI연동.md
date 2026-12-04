@@ -36,7 +36,7 @@
 dyh.ArchitectureGuardrailTest: 3 tests, 0 fail, 0 err, 0 skip
 dyh.api.ErrorFormatTest: 5 tests, 0 fail, 0 err, 0 skip
 dyh.auth.AuthApiTest: 16 tests, 0 fail, 0 err, 0 skip
-dyh.mcp.McpApiTest: 6 tests, 0 fail, 0 err, 0 skip
+dyh.mcp.McpApiTest: 7 tests, 0 fail, 0 err, 0 skip
 dyh.mcp.SceneV1Test: 2 tests, 0 fail, 0 err, 0 skip
 dyh.mcp.TokenApiTest: 6 tests, 0 fail, 0 err, 0 skip
 dyh.workspace.AssetApiTest: 2 tests, 0 fail, 0 err, 0 skip
@@ -45,10 +45,10 @@ dyh.workspace.HistoryApiTest: 6 tests, 0 fail, 0 err, 0 skip
 dyh.workspace.PartApiTest: 1 tests, 0 fail, 0 err, 0 skip
 dyh.workspace.WorkspaceApiTest: 8 tests, 0 fail, 0 err, 0 skip
 dyh.workspace.WorkspaceConcurrencyTest: 3 tests, 0 fail, 0 err, 0 skip
-TOTAL: 64 tests, passed=64, failed=0, skipped=0
-BUILD SUCCESSFUL in 21s
+TOTAL: 65 tests, passed=65, failed=0, skipped=0
+BUILD SUCCESSFUL in 25s
 ```
-- `TokenApiTest`(6건)·`McpApiTest`(6건)·`SceneV1Test`(2건) 포함 서버 전체 64/64 통과(실패·skip 0).
+- `TokenApiTest`(6건)·`McpApiTest`(7건, PR #32 리뷰 회귀 1건 포함)·`SceneV1Test`(2건) 포함 서버 전체 65/65 통과(실패·skip 0).
 - 시니어 변이 M3(`board` 동일 검사 제거 → A6 실패)·M4(작업공간 `acceptPat=true` → A3 실패)·E5(`refreshOnReturn` 무력화 → E5 E2E 실패) 확인 후 원복은 [진행_F6-2](../진행_F6-2.md) §4.4 기록 확인.
 
 ### 2.2 단위 테스트 · 타입 검사 · 프로덕션 빌드
@@ -81,10 +81,10 @@ frontend/dist/assets/index-Bqj3U7QY.js   719.11 kB │ gzip: 222.65 kB
 ### 2.3 E2E 전체 회귀 (`npx playwright test --workers=4`)
 
 ```text
-Running 170 tests using 4 workers
-  170 passed (1.1m)
+Running 171 tests using 4 workers
+  171 passed (1.1m)
 ```
-- `test/e2e/mcp-settings.spec.js`(A11·A12·E5 4건) 및 `test/e2e/layout/mcp-settings.spec.js`(L2 6건) 포함 170/170 통과(실패·skip 0).
+- `test/e2e/mcp-settings.spec.js`(A11·A12·E5 + PR #32 리뷰 회귀 5건) 및 `test/e2e/layout/mcp-settings.spec.js`(L2 6건) 포함 171/171 통과(실패·skip 0).
 
 ### 2.4 미실행 범위
 
@@ -95,4 +95,8 @@ Running 170 tests using 4 workers
 
 ## 3. PR · CI · 리뷰 확인
 
-- (PR 생성 및 CI·리뷰 확인 후 갱신 예정)
+- **PR:** [#32](https://github.com/choise-hun/drawyourhtml/pull/32) (`step/F6-3` → `main`)
+- **CI:** `ab40c4e` 기준 20/20 통과(`CI/CI ok`, `CI/Detect code changes`, `CI/Test (Node 22)`, `CI/Kotlin test (JDK 21)`, `CI/E2E (Playwright) (1)~(16)`). 리뷰 수정 후 최신 커밋으로 재검증.
+- **Codex 리뷰 후속 (`ab40c4e` 대상 2건 P2 전부 반영):**
+  1. `McpTools.kt:188` (`4803919101`): `updateFrame`에서 `base > row.revision`인 미래 revision 요청이 `AiContentValidator`를 건너뛰고 동시 저장 뒤 `saveFrame`에 통과할 수 있던 경로를 선제 `409 REVISION_CONFLICT`로 차단(`McpApiTest` 회귀 1건 추가).
+  2. `McpSettings.tsx:126` (`4803919119`): 초기 `GET /mcp/tokens` 응답 전 또는 실패 상태에서 `Copy setup prompt`/`새 프롬프트 복사` 시 `known`이 빈 집합이 되어 기존 사용 토큰을 새 연결로 오판하던 문제를 `issueTicket()`으로 기준 목록 선확보 후 발급하도록 수정(`mcp-settings.spec.js` 회귀 1건 추가).

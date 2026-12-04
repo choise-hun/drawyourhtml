@@ -336,4 +336,21 @@ class McpApiTest {
         val section = "## 5. 데이터 계약" + req.substringAfter("## 5. 데이터 계약").substringBefore("## 6.")
         assertEquals(section, McpText.file("scene-v1.md"))
     }
+
+    @Test
+    fun `PR32 리뷰 — update_frame에서 현재 revision보다 큰 baseRevision은 AI 검증 생략 없이 409 REVISION_CONFLICT`() = testApplication {
+        configureApiTestApp()
+        val a = TestUser.create("에이")
+        val pat = TestPat.insert(a.id)
+        val s = client.setup(a)
+        // stored revision은 1인데 baseRevision=2로 요청(board를 바꾼 잘못된 본문이어도 먼저 409)
+        val badBoard = buildJsonObject {
+            for ((k, v) in s.base) if (k == "board") put(k, JsonNull) else put(k, v)
+        }
+        val (err, out) = client.tool(pat, "update_frame", update(s, 2, badBoard))
+        assertTrue(err)
+        val body = out.getValue("error").jsonObject
+        assertEquals("REVISION_CONFLICT", body.getValue("code").jsonPrimitive.content)
+        assertEquals(1, body.getValue("detail").jsonObject.getValue("currentRevision").jsonPrimitive.long)
+    }
 }

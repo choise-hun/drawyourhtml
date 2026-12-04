@@ -122,6 +122,22 @@ export function McpSettings({
     }
   }
 
+  /** 기준 토큰 목록을 먼저 확보한 뒤 새 셋업 티켓을 발급한다 */
+  async function issueTicket(): Promise<McpTicket | null> {
+    let base = tokens;
+    if (base === null) {
+      base = await api.listTokens();
+      if (!alive.current) return null;
+      setTokens(base);
+      setListError('');
+    }
+    const t = await api.createTicket();
+    if (!alive.current) return null;
+    setTicket(t);
+    setKnown(new Set(base.map((x) => x.id)));
+    return t;
+  }
+
   /** 5분 안 재클릭은 같은 티켓(시안 연타 기본값). 만료됐으면 새 티켓 */
   async function copy(client?: Client) {
     setMenu(false);
@@ -130,12 +146,10 @@ export function McpSettings({
     setCopying(true);
     setError('');
     try {
-      let t = ticket;
+      let t: McpTicket | null = ticket;
       if (!t || Date.now() >= Date.parse(t.expiresAt) - 5_000) {
-        t = await api.createTicket();
-        if (!alive.current) return;
-        setTicket(t);
-        setKnown(new Set((tokens ?? []).map((x) => x.id)));
+        t = await issueTicket();
+        if (!t) return;
       }
       await copyText(
         setupPrompt(t, client),
@@ -440,10 +454,8 @@ export function McpSettings({
     setCopying(true);
     setError('');
     try {
-      const t = await api.createTicket();
-      if (!alive.current) return;
-      setTicket(t);
-      setKnown(new Set((tokens ?? []).map((x) => x.id)));
+      const t = await issueTicket();
+      if (!t) return;
       await copyText(setupPrompt(t), '복사했어요 · 5분 안에 AI 에이전트에 붙여넣으세요(1회용)');
     } catch (err) {
       if (alive.current) setError(failText(err));

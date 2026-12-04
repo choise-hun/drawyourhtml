@@ -1,6 +1,7 @@
 package dyh.mcp
 
 import dyh.api.ApiException
+import dyh.api.Conflict
 import dyh.api.ErrorBody
 import dyh.api.ErrorEnvelope
 import dyh.api.NotFoundException
@@ -185,6 +186,23 @@ class McpTools(
 
         // 권한(viewer 403)·문서(409)·프레임(404)을 검증보다 먼저. 같은 revision이면 저장값 기준으로 §4 세부 검증
         val row = ws().getFrame(userId, pid, did, key, writer = true)
+        if (base > row.revision) {
+            throw Conflict(
+                "REVISION_CONFLICT",
+                "다른 사람이 먼저 저장했습니다.",
+                buildJsonObject {
+                    put("currentRevision", row.revision)
+                    put("updatedAt", row.updatedAt)
+                    put("updatedBy", row.updatedBy?.let {
+                        buildJsonObject {
+                            put("id", it.id)
+                            put("displayName", it.displayName)
+                        }
+                    } ?: JsonNull)
+                    put("source", row.source)
+                }
+            )
+        }
         if (row.revision == base) {
             val stored = Json.parseToJsonElement(FrameContent.gunzip(row.contentGz)).jsonObject
             val checked = AiContentValidator.validate(content, stored)
