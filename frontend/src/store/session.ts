@@ -3,6 +3,8 @@
 // - 자동 저장은 편집 뒤 500ms 디바운스, 전환·페이지 숨김·떠나기 직전에는 즉시 flush.
 // - 프레임 쓰기는 한 줄(`chain`)로 직렬화한다: 다음 쓰기는 앞 쓰기가 커밋한 리비전을 기대값으로 쓴다.
 // - `token`은 편집기에 열린 프레임이 바뀔 때마다 는다(A→B→A 구별). 늦은 저장 결과는 같은 token일 때만 반영한다.
+// - 클라우드(F5-3): 로그인 중에는 로컬 프로젝트 + 이 사용자의 클라우드 프로젝트만 보인다(E2). 로컬 저장이 끝난 뒤
+//   반영 줄에 신호만 준다(E1). 클라우드 프로젝트의 생성·이름·삭제는 서버 먼저(E16), 로그인 전환은 프로젝트 작업 줄로(E18).
 import type { Editor, EditorState } from '../canvas/editor';
 import type { Board, Leaf } from '../model';
 import type { ImportedDocument } from '../import/spec';
@@ -14,9 +16,13 @@ import {
   type FrameRecord,
   type Part,
   type Project,
+  type Link,
   type Workspace,
 } from './db';
 import { recompose, restore, serializeBoard, serializeLeaf } from './serialize';
+import type { CloudApi } from '../cloud/api';
+import type { CloudUser } from '../cloud/auth';
+import { CloudSync, describe } from '../cloud/sync';
 
 export const ACTIVE_KEY = 'dyh:activeProjectId';
 export const DEFAULT_PROJECT = '기본 프로젝트';
@@ -46,8 +52,14 @@ const keyOf = (k: FrameKey) => k.variantId + '/' + k.stateId;
 const same = (a: FrameKey, b: FrameKey) =>
   a.variantId === b.variantId && a.stateId === b.stateId;
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 세션에 연결할 로그인 정보. 반영 줄(`CloudSync`)은 세션이 저장소와 함께 만든다. */
+export type CloudLogin = { user: CloudUser; api: CloudApi };
+export type CloudBinding = CloudLogin & { sync: CloudSync };
+
 function message(err: unknown) {
   if (err instanceof StorageError) return err.message;
+  if (err instanceof Error && err.name === 'CloudError') return describe(err);
   return '저장소 작업에 실패했어요: ' + (err instanceof Error ? err.message : String(err));
 }
 function remember(id: string) {
@@ -94,6 +106,12 @@ export class ProjectSession {
   private frame: Slot | null = null;
   private slots = new Map<string, Slot>();
   private disposed = false;
+  /** 로그인 중이면 연결(F5-3). 로그아웃·비로그인이면 null */
+  cloud: CloudBinding | null = null;
+  /** 저장소의 모든 클라우드 연결(보이는지와 무관) */
+  private links = new Map<string, Link>();
+  /** 시계(E2 7일 판정). E2E만 바꾼다. */
+  now = () => Date.now();
 
   constructor(
     private editor: Editor,
@@ -155,7 +173,8 @@ export class ProjectSession {
     return next;
   }
 
-  boot() {
+  /** `login`: 앱 시작 때 복원한 로그인(없으면 null). 로그인 확인이 끝날 때까지 이 작업이 줄 맨 앞에서 기다린다. */
+  boot(login: Promise<CloudLogin | null> = Promise.resolve(null)) {
     return this.run(async (gen) => {
       try {
         this.store = await Store.open(undefined, (text) => this.onError(text));
@@ -164,16 +183,17 @@ export class ProjectSession {
         this.onError(message(err) + ' 자동 저장 없이 편집해요.');
         return;
       }
-      let projects = await this.store.listProjects();
-      if (!projects.length)
-        projects = [await this.store.createProject(DEFAULT_PROJECT)];
+      const who = await login.catch(() => null);
+      // 숨긴 지 7일 지난 다른 사용자의 클라우드 사본은 앱을 열 때만 지운다(E2).
+      await this.store.purgeHidden(who?.user.id ?? null, this.now());
+      if (who) await this.store.unhideLinks(who.user.id);
       if (gen !== this.gen) return;
-      this.projects = projects;
+      this.bind(who);
+      const projects = await this.reload(gen);
+      await this.cloud?.sync.load();
+      if (gen !== this.gen) return;
       const last = recall();
-      const pick =
-        projects.find((p) => p.id === last) ??
-        [...projects].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-      await this.open(pick, gen);
+      await this.open(projects.find((p) => p.id === last) ?? this.latest(), gen);
     });
   }
 
@@ -192,7 +212,28 @@ export class ProjectSession {
       const store = this.need();
       this.interrupt();
       if (!(await this.flush()) || gen !== this.gen) return;
-      const project = await store.createProject(name);
+      const cloud = this.cloud;
+      let project: Project;
+      if (cloud) {
+        // 로그인 중에는 클라우드에 만든다(B3): 서버가 받아야 로컬에도 만든다.
+        const id = crypto.randomUUID();
+        await cloud.api.createProject(id, name);
+        project = await store.createProject(name, this.now(), id);
+        const link: Link = {
+          projectId: id,
+          userId: cloud.user.id,
+          role: 'owner',
+          serverDocumentId: null,
+          pendingDocument: null,
+          uploadedAt: this.now(),
+          hiddenAt: null,
+          blocked: null,
+        };
+        await store.putLink(link);
+        this.links.set(id, link);
+        cloud.sync.linked(link);
+        cloud.sync.saved(id);
+      } else project = await store.createProject(name);
       this.projects = [...this.projects, project];
       if (gen !== this.gen) return;
       await this.open(project, gen);
@@ -204,6 +245,7 @@ export class ProjectSession {
       const store = this.need(),
         current = this.active;
       if (!current) return;
+      if (this.linkOf(current.id)) await this.cloud!.api.renameProject(current.id, name);
       const project = await store.renameProject(current.id, name);
       if (gen !== this.gen) return;
       this.projects = this.projects.map((p) => (p.id === project.id ? project : p));
@@ -244,6 +286,11 @@ export class ProjectSession {
       const store = this.need(),
         target = this.active;
       if (!target || this.projects.length < 2) return;
+      // 클라우드 프로젝트는 서버에서 먼저 지운다(E16). 실패하면 로컬은 그대로(이미 서버에 없으면 404 → 로컬만 지운다).
+      if (this.linkOf(target.id))
+        await this.cloud!.api.deleteProject(target.id).catch((err: { status?: number }) => {
+          if (err?.status !== 404) throw err;
+        });
       this.interrupt();
       // 지우는 프로젝트에 늦은 자동 저장이 쓰이지 않게 저장을 멈춘다(쓰기 트랜잭션도 프로젝트 존재를 확인한다).
       clearTimeout(this.timer);
@@ -257,15 +304,106 @@ export class ProjectSession {
         throw err;
       }
       this.projects = this.projects.filter((p) => p.id !== target.id);
+      this.links.delete(target.id);
+      this.cloud?.sync.forget(target.id);
       if (gen !== this.gen) return;
-      const next = [...this.projects].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-      await this.open(next, gen);
+      await this.open(this.latest(), gen);
     });
   }
 
   private need() {
     if (!this.store) throw new StorageError('저장소를 쓸 수 없어요.');
     return this.store;
+  }
+
+  /** 클라우드 연결이 있는 프로젝트면 그 연결(보이는 것만) */
+  linkOf(projectId: string | undefined) {
+    const l = projectId ? this.links.get(projectId) : undefined;
+    return l && this.cloud && l.userId === this.cloud.user.id && !l.hiddenAt ? l : null;
+  }
+  /** 보이는 프로젝트(E2): 연결 없음, 또는 로그인한 사용자의 숨기지 않은 연결 */
+  private visible(p: Project) {
+    return !this.links.has(p.id) || !!this.linkOf(p.id);
+  }
+  /** 프로젝트·연결을 다시 읽어 보이는 목록을 만든다. 하나도 없으면 기본 프로젝트(로컬)를 만든다. */
+  private async reload(gen: number) {
+    const store = this.need();
+    const [all, links] = await Promise.all([store.listProjects(), store.listAllLinks()]);
+    this.links = new Map(links.map((l) => [l.projectId, l]));
+    let projects = all.filter((p) => this.visible(p));
+    if (!projects.length) projects = [await store.createProject(DEFAULT_PROJECT, this.now())];
+    if (gen === this.gen) this.projects = projects;
+    return projects;
+  }
+  private latest() {
+    return [...this.projects].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  }
+  private bind(login: CloudLogin | null) {
+    this.cloud?.sync.dispose();
+    this.cloud = login && {
+      ...login,
+      sync: new CloudSync(this.need(), login.api, login.user, this.notify),
+    };
+  }
+
+  /**
+   * 로그인·로그아웃 전환(E18). flush → (로그아웃이면 그 사용자 연결 숨김 / 로그인이면 숨김 해제) → 보이는 목록 다시 계산 →
+   * 지금 프로젝트가 안 보이게 됐으면 최근 프로젝트를 연다. 진행 중 반영은 끊고 pending은 남긴다.
+   */
+  setCloud(login: CloudLogin | null) {
+    return this.run(async (gen) => {
+      const store = this.need(),
+        prev = this.cloud;
+      if ((prev?.user.id ?? null) === (login?.user.id ?? null)) return;
+      // 저장 실패가 로그아웃을 막지는 않는다(로컬 데이터는 그대로 남는다).
+      await this.flush();
+      if (prev) await store.hideLinks(prev.user.id, this.now());
+      if (login) await store.unhideLinks(login.user.id);
+      if (gen !== this.gen) return;
+      this.bind(login);
+      await this.reload(gen);
+      await this.cloud?.sync.load();
+      if (gen !== this.gen) return;
+      if (!this.active || !this.projects.some((p) => p.id === this.active!.id)) {
+        this.interrupt();
+        await this.open(this.latest(), gen);
+      }
+    });
+  }
+
+  /** 올릴 대상(E13): 연결 없는 보이는 프로젝트 중 문서나 파츠가 있는 것(만든 순서) */
+  async uploadCandidates() {
+    const store = this.need();
+    const out: Project[] = [];
+    for (const p of this.projects) {
+      if (this.links.has(p.id)) continue;
+      if ((await store.getWorkspace(p.id)) || (await store.countParts(p.id)) > 0) out.push(p);
+    }
+    return out;
+  }
+  /**
+   * 올리기 전 준비(E14, 프로젝트 작업 줄): 지금 프로젝트면 flush, 문서 id가 UUID가 아니면(v1 이관 `legacy`) 새 UUID로
+   * 바꾸고 지금 프로젝트면 다시 연다(열린 프레임 메모의 문서 id가 옛 값이라).
+   */
+  async prepareUpload(id: string) {
+    const ok = await this.run(async (gen) => {
+      const store = this.need();
+      if (this.active?.id === id && !(await this.flush())) return false;
+      const meta = await store.getWorkspace(id);
+      if (meta && !UUID_RE.test(meta.documentId)) {
+        await store.rekeyDocument(id, crypto.randomUUID());
+        if (gen !== this.gen) return false;
+        if (this.active?.id === id) await this.open(this.active, gen);
+      }
+      return gen === this.gen;
+    });
+    if (!ok) throw new StorageError('올리기 준비가 다른 작업에 밀렸어요. 다시 시도해 주세요.');
+  }
+  /** 올린 뒤 연결 목록을 다시 읽는다(표시 갱신). */
+  async refreshLinks() {
+    const links = await this.need().listAllLinks();
+    this.links = new Map(links.map((l) => [l.projectId, l]));
+    this.notify();
   }
 
   /**
@@ -440,6 +578,8 @@ export class ProjectSession {
     this.notify();
     try {
       const revision = await store.putFrame(record, slot.revision);
+      // 로컬 커밋이 끝났으니 반영 줄에 알린다(프레임이 바뀌었어도 커밋된 내용은 올려야 한다, E1).
+      this.cloud?.sync.saved(project.id);
       if (token !== this.token) return true;
       slot.revision = revision;
       this.saved = { board, nodes };
@@ -667,6 +807,7 @@ export class ProjectSession {
       };
       if (store) await store.replaceDocument(meta, frames, this.doc?.documentId ?? null, signal);
       committed = true;
+      if (project) this.cloud?.sync.saved(project.id);
       if (this.disposed || (project && this.active?.id !== project.id)) return true;
       if (project) {
         const p = this.projects.find((x) => x.id === project.id);
@@ -690,6 +831,7 @@ export class ProjectSession {
 
   dispose() {
     void this.flush();
+    this.cloud?.sync.dispose();
     this.disposed = true;
     this.gen++;
     clearTimeout(this.timer);
