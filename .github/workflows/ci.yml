@@ -40,7 +40,7 @@ jobs:
       - id: stack
         run: |
           if [ -f package.json ]; then echo "node=true" >> "$GITHUB_OUTPUT"; else echo "node=false" >> "$GITHUB_OUTPUT"; fi
-          if [ -f gradlew ]; then echo "gradle=true" >> "$GITHUB_OUTPUT"; else echo "gradle=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -f backend/gradlew ]; then echo "gradle=true" >> "$GITHUB_OUTPUT"; else echo "gradle=false" >> "$GITHUB_OUTPUT"; fi
       - id: diff
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -55,8 +55,8 @@ jobs:
 
           files=$(git -c core.quotePath=false diff --name-only "$BASE"...HEAD)
           echo "== PR 전체 변경"; echo "$files"
-          # 백엔드 테스트는 서버·빌드 설정을 건드린 PR에서만 돈다. main push는 항상 실행
-          if echo "$files" | grep -qE '^(src/|gradle/|gradlew|build\.gradle|settings\.gradle|Dockerfile)'; then
+          # 백엔드 테스트는 서버(backend/)를 건드린 PR에서만 돈다. main push는 항상 실행
+          if echo "$files" | grep -qE '^backend/'; then
             echo "backend=true" >> "$GITHUB_OUTPUT"
           else
             echo "backend=false" >> "$GITHUB_OUTPUT"
@@ -130,7 +130,7 @@ jobs:
       - name: E2E 실행 (shard=${{ matrix.shard }}/16)
         run: npx playwright test --shard=${{ matrix.shard }}/16
 
-  # Kotlin 서버(아키텍처 가드레일 ArchitectureGuardrailTest 포함)
+  # Kotlin 서버 backend/(아키텍처 가드레일 ArchitectureGuardrailTest 포함). 테스트 DB는 러너 Docker의 임시 Postgres(H-ENV-01)
   kotlin:
     name: Kotlin test (JDK 21)
     needs: changes
@@ -143,7 +143,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v5
-      - run: |
+      - working-directory: backend
+        run: |
           chmod +x gradlew
           ./gradlew test --no-daemon
 
