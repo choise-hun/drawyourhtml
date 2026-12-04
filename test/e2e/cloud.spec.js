@@ -1419,6 +1419,158 @@ test('D7 파츠 동기화: R15 201→200 재생, 등록·삭제 연타 시 PUT�
   expect(cloud.projects.get(pid).parts.size).toBe(1);
 });
 
+async function registerReviewPart(page, name) {
+  page.once('dialog', (dialog) => dialog.accept(name));
+  await page.getByRole('button', { name: '선택 요소 저장' }).click();
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
+}
+
+test('PR27: 원격 프레임 준비 뒤 flush 중 편집을 잠그고 반영 실패 후 다시 편집할 수 있다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const gate = hold(cloud, (e) => isGet(e, /\/frames\//));
+  try {
+    cloud.bump(pid);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect.poll(gate.hit).toBe(true);
+    await hook(page, 'saveDelay', 60_000);
+    await hook(page, 'holdSave');
+    await nudge(page);
+    const edited = (await hook(page, 'getScene')).nodes;
+    gate.release();
+    await expect.poll(() => hook(page, 'heldSave')).toBe(1);
+    await page.keyboard.press('Shift+ArrowRight');
+    expect((await hook(page, 'getScene')).nodes).toEqual(edited);
+    await hook(page, 'releaseSave', true);
+    await idle(page);
+    await page.keyboard.press('Shift+ArrowRight');
+    expect((await hook(page, 'getScene')).nodes).not.toEqual(edited);
+  } finally {
+    gate.release();
+    await hook(page, 'releaseSave');
+  }
+});
+
+test('PR27: 활성 로컬 프로젝트를 올리면 공유 편집 잠금을 얻고 전환하면 놓는다', async ({ page }) => {
+  await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const exclusiveAvailable = () =>
+    page.evaluate((id) => navigator.locks.request('dyh-edit:' + id, { ifAvailable: true }, (lock) => !!lock), pid);
+  expect(await exclusiveAvailable()).toBe(false);
+  page.once('dialog', (dialog) => dialog.accept('잠금 전환 프로젝트'));
+  await page.getByRole('button', { name: '새 프로젝트' }).click();
+  await idle(page);
+  await expect.poll(exclusiveAvailable).toBe(true);
+});
+
+for (const choice of [/최신 내용 불러오기/, /내 변경으로 덮어쓰기/]) {
+  test(`PR27: ${choice.source} 도중 문서가 교체되면 같은 창에서 문서 충돌을 해결한다`, async ({ page }) => {
+    const cloud = await installFakeCloud(page);
+    const pid = await loginAndUpload(page);
+    cloud.bump(pid);
+    await nudge(page);
+    await expect(badge(page)).toHaveText(CONFLICT);
+    await badge(page).click();
+    const dialog = page.getByRole('dialog', { name: '다른 기기에서 먼저 바뀌었어요' });
+    const replacement = cloud.replaceDocument(pid);
+    await dialog.getByRole('button', { name: choice }).click();
+    await expect(dialog.getByRole('button', { name: /내 변경으로 덮어쓰기/ })).toHaveCount(0);
+    expect((await readIdb(page)).projects.filter((p) => p.recoveredForUserId)).toHaveLength(0);
+    await dialog.getByRole('button', { name: /최신 내용 불러오기/ }).click();
+    await expect(dialog).toHaveCount(0);
+    const db = await readIdb(page);
+    expect(db.workspaces.find((w) => w.projectId === pid).documentId).toBe(replacement);
+    expect(db.projects.filter((p) => p.recoveredForUserId)).toHaveLength(1);
+  });
+}
+
+test('PR27: 파츠 영구 오류는 문서 저장 뒤에도 유지하고 명시적으로 재시도한다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const puts = () => cloud.log.filter((e) => e.method === 'PUT' && /\/parts\//.test(e.path));
+  cloud.partLimit = 0;
+  await page.locator('.layer').last().click();
+  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await registerReviewPart(page, '한도 초과 파츠');
+  await expect.poll(() => hook(page, 'cloudStatus')).toBe('error');
+  const settled = await hook(page, 'syncSettled');
+  await page.getByRole('tab', { name: '레이어' }).click();
+  const save = hold(cloud, isR9);
+  try {
+    await nudge(page);
+    await expect.poll(save.hit).toBe(true);
+    await expect(page.getByRole('button', { name: '다시 시도' })).toBeVisible();
+  } finally {
+    save.release();
+  }
+  await expect.poll(() => hook(page, 'syncSettled')).toBeGreaterThan(settled);
+  await expect.poll(() => hook(page, 'cloudStatus')).toBe('error');
+  expect(puts()).toHaveLength(1);
+  cloud.partLimit = 200;
+  await page.getByRole('button', { name: '다시 시도' }).click();
+  await expect.poll(() => hook(page, 'cloudStatus')).toBe('synced');
+  expect(puts()).toHaveLength(2);
+  expect(puts()[1].body).toBe(puts()[0].body);
+  expect(cloud.projects.get(pid).parts.size).toBe(1);
+
+  cloud.partLimit = 1;
+  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await registerReviewPart(page, '삭제할 실패 파츠');
+  await expect.poll(() => hook(page, 'cloudStatus')).toBe('error');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '삭제할 실패 파츠 삭제' }).click();
+  await expect.poll(() => hook(page, 'cloudStatus')).toBe('synced');
+  expect(puts()).toHaveLength(3);
+});
+
+test('PR27: 지연된 R13 응답은 그 사이 확정된 파츠 등록과 삭제를 되돌리지 않는다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const panel = page.getByRole('tabpanel', { name: /^파츠/ });
+  await page.locator('.layer').last().click();
+  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await expect(panel.getByRole('status')).toHaveCount(0);
+  for (const action of ['등록', '삭제']) {
+    const gate = hold(cloud, (e) => isGet(e, /\/parts$/));
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await expect.poll(gate.hit).toBe(true);
+      if (action === '등록') await registerReviewPart(page, '경합 파츠');
+      else {
+        page.once('dialog', (dialog) => dialog.accept());
+        await panel.getByRole('button', { name: '경합 파츠 삭제' }).click();
+      }
+      const added = action === '등록';
+      await expect.poll(() => cloud.projects.get(pid).parts.size).toBe(Number(added));
+      await expect.poll(async () => Object.keys((await readIdb(page)).links.find((l) => l.projectId === pid).partOps)).toEqual([]);
+      gate.release();
+      await expect(panel.getByRole('status')).toHaveCount(0);
+      const db = await readIdb(page);
+      expect(db.parts.filter((p) => p.projectId === pid)).toHaveLength(Number(added));
+      expect(db.links.find((l) => l.projectId === pid).remoteParts).toHaveLength(Number(added));
+      await expect(panel.getByText('경합 파츠', { exact: true })).toHaveCount(Number(added));
+    } finally {
+      gate.release();
+    }
+  }
+});
+
+test('PR27: 파츠 탭에 다시 들어가면 R13에서 다른 기기의 변경을 읽는다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  await page.locator('.layer').last().click();
+  await page.getByRole('tab', { name: /^파츠/ }).click();
+  await registerReviewPart(page, '다른 기기에서 지울 파츠');
+  await expect.poll(() => hook(page, 'cloudStatus')).toBe('synced');
+  await page.getByRole('tab', { name: '레이어' }).click();
+  const parts = cloud.projects.get(pid).parts;
+  parts.clear();
+  const reads = cloud.log.filter((e) => isGet(e, /\/parts$/)).length;
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => cloud.log.filter((e) => isGet(e, /\/parts$/)).length).toBe(reads + 1);
+  await expect(page.getByText('다른 기기에서 지울 파츠', { exact: true })).toHaveCount(0);
+});
+
 test('D8 나갈 때 경고·읽기 실패 구분: R1 읽기 실패만이면 경고 false, 연결 오류 미반영이면 경고 true', async ({
   page,
 }) => {

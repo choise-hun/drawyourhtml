@@ -98,6 +98,8 @@ export type Link = {
   partsInitialized?: boolean;
   /** 파츠 작업 큐(§8). 없으면 빈 맵 */
   partOps?: Record<string, PartOp>;
+  /** R13 요청 중 완료되어 큐에서 사라진 파츠 변경까지 감지한다. 기존 연결은 0부터 시작한다. */
+  partsRevision?: number;
   /** 마지막 전체 R13 성공 요약(이 프로젝트에만 표시) */
   remoteParts?: PartSummary[];
 };

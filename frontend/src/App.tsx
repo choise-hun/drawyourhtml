@@ -469,6 +469,11 @@ export function App() {
   const e = editor.current,
     s = session.current,
     board = e?.board;
+  function selectPanel(next: Tab) {
+    if (next === tab) return;
+    setTab(next);
+    if (next === 'parts') void s?.refreshParts();
+  }
   // F4-2 시안 전환 줄: 표준 문서일 때만. 전환 중에는 후보·상태·편집과 충돌하는 동작(가져오기·내보내기·프로젝트)을 잠근다.
   const doc = s?.doc?.kind === 'spec' ? s.doc : null,
     frame = doc ? s!.frameKey : null,
@@ -1348,13 +1353,13 @@ export function App() {
                     aria-selected={tab === t}
                     aria-controls={'panel-' + t}
                     tabIndex={tab === t ? 0 : -1}
-                    onClick={() => setTab(t)}
+                    onClick={() => selectPanel(t)}
                     onKeyDown={(ev) => {
                       // WAI-ARIA APG 탭: 좌우 화살표로 옆 탭으로 이동·선택한다.
                       if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
                       ev.preventDefault();
                       const next = TABS[(i + 1) % TABS.length];
-                      setTab(next);
+                      selectPanel(next);
                       document.getElementById('tab-' + next)?.focus();
                     }}
                   >
@@ -1417,7 +1422,7 @@ export function App() {
                   thumbs={s?.thumbs}
                   remote={s?.partsState ?? null}
                   onThumb={(id) => s?.loadThumb(id)}
-                  onRetry={() => s?.refreshNow()}
+                  onRetry={() => void s?.refreshParts()}
                   ready={!!s && s.status !== 'off' && !s.busy && !switching && !!s.active}
                   off={!!s && s.status === 'off' && !s.busy}
                   registering={registering}

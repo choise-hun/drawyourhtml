@@ -135,6 +135,7 @@ export class ProjectSession {
   private allIds = new Set<string>();
   private openCtl: AbortController | null = null;
   private refreshCtl: AbortController | null = null;
+  private partsCtl: AbortController | null = null;
   private thumbCtl = new AbortController();
   private editLock: { pid: string; release: () => void; done: Promise<void> } | null = null;
 
@@ -316,38 +317,60 @@ export class ProjectSession {
     this.refreshCtl?.abort();
     const ctl = new AbortController();
     this.refreshCtl = ctl;
-    this.partsState = 'loading';
     const apply = (commit: () => Promise<boolean>) =>
       this.serial(async () => {
-        if (ctl.signal.aborted || cloud !== this.cloud || this.active?.id !== pid) return false;
-        if (!(await this.flush())) return false;
-        const ok = await commit();
-        if (ok && !ctl.signal.aborted && cloud === this.cloud && this.active?.id === pid) await this.open(this.active, this.gen, false);
-        return ok;
+        if (ctl.signal.aborted || cloud !== this.cloud || this.active?.id !== pid || this.switching || this.busy)
+          return false;
+        this.editor.setLocked(true);
+        try {
+          if (!(await this.flush()) || ctl.signal.aborted) return false;
+          const ok = await commit();
+          // 커밋을 마친 뒤 같은 프로젝트를 다시 읽으라는 요청이 와도 현재 화면에 커밋을 반영한다.
+          if (ok && !cloud.sync.stopped && cloud === this.cloud && this.active?.id === pid)
+            await this.open(this.active, this.gen, false);
+          return ok;
+        } finally {
+          this.editor.setLocked(false);
+        }
       }).then((ok) => ok === true);
     cloud.sync
       .refresh(pid, ctl.signal, apply)
-      .then(() => {
-        if (ctl.signal.aborted || cloud !== this.cloud) return;
-        this.partsState = null;
-        return this.reloadParts(pid);
-      })
       .catch((err) => {
         if (ctl.signal.aborted || cloud !== this.cloud || (err as Error)?.name === 'AbortError') return;
-        this.partsState = 'error';
-        if (!transient(err)) console.warn('클라우드 갱신 실패', err);
-      })
-      .finally(() => {
-        if (!ctl.signal.aborted && cloud === this.cloud) this.notify();
+        this.onError(message(err));
       });
+    void this.refreshParts();
   }
-  /** [다시 시도] — 열린 프로젝트를 다시 읽는다 */
-  refreshNow() {
-    if (this.active) this.refreshActive(this.active.id);
+
+  /** 파츠 탭 재진입·재연결·재시도에서 활성 프로젝트의 목록(R13)만 갱신한다. */
+  async refreshParts() {
+    const cloud = this.cloud;
+    const pid = this.active?.id;
+    if (!pid || !cloud || cloud.sync.stopped || !this.linkOf(pid)) return;
+    this.partsCtl?.abort();
+    const ctl = new AbortController();
+    this.partsCtl = ctl;
+    const signal = AbortSignal.any([ctl.signal, cloud.sync.signal]);
+    this.partsState = 'loading';
+    this.notify();
+    try {
+      await cloud.sync.refreshParts(pid, signal);
+      if (!signal.aborted) {
+        await this.reloadParts(pid, signal);
+        if (!signal.aborted) this.partsState = null;
+      }
+    } catch (err) {
+      if (!signal.aborted) {
+        this.partsState = 'error';
+        if (!transient(err)) console.warn('클라우드 파츠 목록 갱신 실패', err);
+      }
+    } finally {
+      if (!signal.aborted) this.notify();
+    }
   }
 
   /** 지금 프로젝트의 파츠 행을 다시 만든다. 다른 프로젝트로 바뀌었으면 무시한다. */
-  private async reloadParts(pid: string) {
+  private async reloadParts(pid: string, signal?: AbortSignal) {
     const store = this.store;
     if (!store) return;
     const cloud = this.cloud;
@@ -355,7 +378,7 @@ export class ProjectSession {
       store.listParts(pid),
       cloud && this.linkOf(pid) ? cloud.sync.partRows(pid) : Promise.resolve(null),
     ]);
-    if (this.active?.id !== pid || cloud !== this.cloud) return;
+    if (signal?.aborted || this.active?.id !== pid || cloud !== this.cloud) return;
     const shown = rows ? new Set(rows.filter((r) => r.cached).map((r) => r.id)) : null;
     this.parts = shown ? parts.filter((p) => shown.has(p.id)) : parts;
     this.partRows = rows ?? this.parts.map(rowOf);
@@ -662,6 +685,7 @@ export class ProjectSession {
     this.cloud?.sync.dispose();
     this.openCtl?.abort();
     this.refreshCtl?.abort();
+    this.partsCtl?.abort();
     this.thumbCtl.abort();
     this.thumbCtl = new AbortController();
     this.thumbs.clear();
@@ -738,6 +762,7 @@ export class ProjectSession {
       if (!cloud || cloud !== this.cloud || cloud.sync.stopped) return;
       const store = this.need();
       let count = 0;
+      let holding: string | null = null;
       try {
         return await cloud.sync.upload(ids, async (id) => {
           progress(++count);
@@ -748,10 +773,22 @@ export class ProjectSession {
             await store.rekeyDocument(id, crypto.randomUUID());
             if (gen === this.gen && this.active?.id === id) await this.open(this.active, gen);
           }
+          if (this.active?.id === id) {
+            // 연결이 IDB에 생기기 전부터 다른 탭의 서버 삭제 정리를 막는다.
+            holding = id;
+            await this.holdEdit(id);
+          }
         });
       } finally {
-        const links = await store.listAllLinks();
-        this.links = new Map(links.map((l) => [l.projectId, l]));
+        let linked = false;
+        try {
+          const links = await store.listAllLinks();
+          this.links = new Map(links.map((l) => [l.projectId, l]));
+          linked = !!this.linkOf(holding ?? undefined);
+        } finally {
+          if (holding && (!linked || cloud.sync.stopped) && this.editLock?.pid === holding)
+            await this.releaseEdit();
+        }
       }
     });
   }
@@ -845,6 +882,7 @@ export class ProjectSession {
       linked = !!this.linkOf(project.id);
     if (this.active?.id !== project.id) {
       this.refreshCtl?.abort();
+      this.partsCtl?.abort();
       this.thumbCtl.abort();
       this.thumbCtl = new AbortController();
       this.thumbs.clear();
@@ -987,7 +1025,7 @@ export class ProjectSession {
     const doc = this.doc,
       current = this.frameKey,
       target: FrameKey = { variantId, stateId };
-    if (!doc || doc.kind !== 'spec' || this.switching || this.busy) return Promise.resolve(false);
+    if (!doc || doc.kind !== 'spec' || this.switching || this.busy || this.editor.locked) return Promise.resolve(false);
     if (!doc.variants.some((v) => v.id === variantId && v.stateIds.includes(stateId)))
       return Promise.resolve(false);
     if (this.frame && current && same(current, target)) return Promise.resolve(true);
@@ -1203,6 +1241,7 @@ export class ProjectSession {
     this.cloud?.sync.dispose();
     this.openCtl?.abort();
     this.refreshCtl?.abort();
+    this.partsCtl?.abort();
     this.thumbCtl.abort();
     this.releaseEdit();
     this.disposed = true;

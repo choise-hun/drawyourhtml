@@ -166,7 +166,8 @@ export class CloudSync {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private attempts = new Map<string, number>();
   /** 영구 실패한 파츠 작업(이 바인딩에서 자동 반복 금지, §6) */
-  private partFailed = new Set<string>();
+  private partFailed = new Map<string, Map<string, Error>>();
+  private partRetries = new Set<string>();
   private assetCache = new Map<string, Promise<string>>();
   private listSeq = 0;
   private expired = false;
@@ -203,6 +204,8 @@ export class CloudSync {
     this.links.delete(projectId);
     this.state.delete(projectId);
     this.errors.delete(projectId);
+    this.partFailed.delete(projectId);
+    this.partRetries.delete(projectId);
     clearTimeout(this.timers.get(projectId));
     this.timers.delete(projectId);
     this.attempts.delete(projectId);
@@ -232,7 +235,7 @@ export class CloudSync {
     if (!this.links.has(projectId)) return;
     clearTimeout(this.timers.get(projectId));
     this.timers.delete(projectId);
-    for (const k of [...this.partFailed]) if (k.startsWith(projectId + ':')) this.partFailed.delete(k);
+    if (this.partFailed.has(projectId)) this.partRetries.add(projectId);
     this.kick(projectId);
   }
   /** 대기 중인 재시도 간격(ms) — 진단·E2E */
@@ -277,7 +280,8 @@ export class CloudSync {
       return Promise.resolve(new CloudError(0, 'NETWORK', '오프라인이에요.', null));
     }
     const busy = this.running.get(id);
-    if (this.state.get(id) !== 'conflict') this.state.set(id, 'syncing');
+    if (this.state.get(id) !== 'conflict' && (!this.partFailed.has(id) || this.partRetries.has(id)))
+      this.state.set(id, 'syncing');
     this.notify();
     if (busy) {
       this.again.add(id);
@@ -289,7 +293,10 @@ export class CloudSync {
         this.again.delete(id);
         out = await this.locked(id, (signal) => this.push(id, signal));
         this.settled++;
-      } while (this.again.has(id) && !this.ctl.signal.aborted && !(out instanceof Error));
+      } while (
+        this.again.has(id) && !this.ctl.signal.aborted &&
+        (!(out instanceof Error) || this.isPartFailure(id, out))
+      );
       return out;
     })();
     this.running.set(id, job);
@@ -520,12 +527,19 @@ export class CloudSync {
       link = await this.store.getLink(pid);
       if (!link) return;
     }
-    let failure: unknown = null;
+    const failed = this.partFailed.get(pid) ?? new Map<string, Error>();
+    const retry = this.partRetries.delete(pid);
     for (const [id, op0] of Object.entries(link.partOps ?? {})) {
       signal.throwIfAborted();
-      if (this.partFailed.has(pid + ':' + id)) continue;
       try {
-        if (op0.kind === 'put') await this.pushPartPut(pid, id, op0, signal);
+        if (failed.has(id) && !retry) {
+          if (op0.kind !== 'put' || !op0.deleteAfterPut) continue;
+          await this.deleteAfterFailedPut(pid, id);
+          failed.delete(id);
+        } else if (op0.kind === 'put') {
+          await this.pushPartPut(pid, id, op0, signal);
+          failed.delete(id);
+        }
         if ((await this.store.getLink(pid))?.partOps?.[id]?.kind === 'delete') await this.pushPartDelete(pid, id, signal);
       } catch (err) {
         if (signal.aborted) throw err;
@@ -533,22 +547,36 @@ export class CloudSync {
         // 영구 실패(ID_CONFLICT·PART_LIMIT·형식 오류 등): 로컬·큐 보존, 자동 반복 금지. 삭제 의도가 있으면 R16으로 정리한다.
         const now = (await this.store.getLink(pid))?.partOps?.[id];
         if (now?.kind === 'put' && now.deleteAfterPut) {
-          await this.updateOps(pid, (ops) => {
-            if (ops[id]?.kind === 'put') ops[id] = { kind: 'delete' };
-          });
+          await this.deleteAfterFailedPut(pid, id);
+          failed.delete(id);
           try {
             await this.pushPartDelete(pid, id, signal);
             continue;
           } catch (e2) {
-            if (transient(e2)) throw e2;
+            if (signal.aborted || transient(e2) || (e2 instanceof CloudError && e2.status === 401)) throw e2;
             err = e2;
           }
         }
-        this.partFailed.add(pid + ':' + id);
-        failure ??= err;
+        failed.set(id, err instanceof Error ? err : new Error(String(err)));
+        this.partFailed.set(pid, failed);
       }
     }
+    const remaining = (await this.store.getLink(pid))?.partOps ?? {};
+    for (const id of failed.keys()) if (!remaining[id]) failed.delete(id);
+    const failure = failed.values().next().value;
     if (failure) throw failure;
+    this.partFailed.delete(pid);
+  }
+
+  private isPartFailure(pid: string, err: Error) {
+    return Array.from(this.partFailed.get(pid)?.values() ?? []).includes(err);
+  }
+
+  private deleteAfterFailedPut(pid: string, id: string) {
+    return this.updateOps(pid, (ops) => {
+      const op = ops[id];
+      if (op?.kind === 'put' && op.deleteAfterPut) ops[id] = { kind: 'delete' };
+    });
   }
 
   private async pushPartPut(pid: string, id: string, op: Extract<PartOp, { kind: 'put' }>, signal: AbortSignal) {
@@ -588,7 +616,12 @@ export class CloudSync {
       if (cur.deleteAfterPut) ops[id] = { kind: 'delete' };
       else delete ops[id];
       const remote = (s.link.remoteParts ?? []).filter((p) => p.id !== id);
-      w.put('links', { ...s.link, partOps: ops, remoteParts: cur.deleteAfterPut ? remote : [summary, ...remote] });
+      w.put('links', {
+        ...s.link,
+        partOps: ops,
+        partsRevision: (s.link.partsRevision ?? 0) + 1,
+        remoteParts: cur.deleteAfterPut ? remote : [summary, ...remote],
+      });
     });
   }
 
@@ -598,7 +631,12 @@ export class CloudSync {
       if (!s.link || s.link.partOps?.[id]?.kind !== 'delete') return;
       const ops = { ...s.link.partOps };
       delete ops[id];
-      w.put('links', { ...s.link, partOps: ops, remoteParts: (s.link.remoteParts ?? []).filter((p) => p.id !== id) });
+      w.put('links', {
+        ...s.link,
+        partOps: ops,
+        partsRevision: (s.link.partsRevision ?? 0) + 1,
+        remoteParts: (s.link.remoteParts ?? []).filter((p) => p.id !== id),
+      });
       if (s.parts.some((p) => p.id === id)) w.delete('parts', id);
     });
   }
@@ -621,6 +659,7 @@ export class CloudSync {
       if (s.link && s.link.userId === this.user.id)
         w.put('links', {
           ...s.link,
+          partsRevision: (s.link.partsRevision ?? 0) + 1,
           partOps: { ...(s.link.partOps ?? {}), [part.id]: { kind: 'put', body: null, deleteAfterPut: false } },
         });
     });
@@ -645,9 +684,8 @@ export class CloudSync {
         if (s.parts.some((p) => p.id === id)) w.delete('parts', id);
       } else if (cur?.kind === 'put') ops[id] = { ...cur, deleteAfterPut: true };
       else ops[id] = { kind: 'delete' };
-      w.put('links', { ...s.link, partOps: ops });
+      w.put('links', { ...s.link, partOps: ops, partsRevision: (s.link.partsRevision ?? 0) + 1 });
     });
-    this.partFailed.delete(pid + ':' + id);
     this.saved(pid);
   }
 
@@ -695,7 +733,7 @@ export class CloudSync {
   /** R13 목록 갱신. 요청 전 큐 스냅샷과 다르면(그 사이 로컬 등록·삭제·확정) 덮지 않는다. */
   async refreshParts(pid: string, signal: AbortSignal) {
     const before = await this.store.getLink(pid);
-    if (!before || before.userId !== this.user.id) return false;
+    if (!before || before.userId !== this.user.id || before.hiddenAt) return false;
     const snapshot = JSON.stringify(before.partOps ?? {});
     const parts = checkParts(await this.api.listParts(pid, signal));
     signal.throwIfAborted();
@@ -703,7 +741,11 @@ export class CloudSync {
       pid,
       (s, w) => {
         const link = s.link;
-        if (!link || link.userId !== this.user.id || JSON.stringify(link.partOps ?? {}) !== snapshot) return false;
+        if (
+          !link || link.userId !== this.user.id || link.hiddenAt || link.uploadedAt !== before.uploadedAt ||
+          (link.partsRevision ?? 0) !== (before.partsRevision ?? 0) ||
+          JSON.stringify(link.partOps ?? {}) !== snapshot
+        ) return false;
         const ids = new Set(parts.map((p) => p.id));
         const ops = link.partOps ?? {};
         // 서버에서 사라진 확정 파츠의 로컬 캐시는 지운다. 미전송 등록(큐에 있음)은 보존한다.
@@ -881,7 +923,7 @@ export class CloudSync {
     const pushed = await this.locked(pid, (sig) => this.push(pid, sig));
     if (own.aborted) return false;
     this.settle(pid, pushed);
-    if (pushed instanceof Error && !notFound(pushed)) return false;
+    if (pushed instanceof Error && !notFound(pushed) && !this.isPartFailure(pid, pushed)) return false;
     let dto: DocumentDto;
     try {
       dto = await this.api.getDocument(pid, own);
@@ -959,8 +1001,6 @@ export class CloudSync {
         changed ||= ok;
       }
     }
-    // 파츠 목록 실패는 세션이 목록 안에 알린다(문서 갱신은 이미 반영됨).
-    await this.refreshParts(pid, own);
     return changed;
   }
 
@@ -994,21 +1034,36 @@ export class CloudSync {
   async resolveConflict(target: ConflictTarget, choice: 'latest' | 'overwrite', signal: AbortSignal) {
     const pid = target.projectId;
     const own = AbortSignal.any([this.ctl.signal, signal]);
-    if (choice === 'overwrite') {
-      if (!target.key) throw new Error('문서 충돌은 덮어쓸 수 없어요.');
-      const key = target.key,
-        did = target.documentId;
-      const f = await this.api.getFrame(pid, did, key, own);
-      if (f?.documentId !== did || !sameKey(f, key)) throw new CloudError(0, 'INVALID_RESPONSE', '다른 프레임이 왔어요.', null);
+    const key = target.key,
+      did = target.documentId;
+    if (choice === 'overwrite' && !key) throw new Error('문서 충돌은 덮어쓸 수 없어요.');
+    const frame = key && await this.api.getFrame(pid, did, key, own).catch((err) => {
+      if (isConflict(err, 'DOCUMENT_REPLACED', 'DOCUMENT_CONFLICT') || notFound(err)) return 'replaced' as const;
+      throw err;
+    });
+    if (key && frame === 'replaced') {
+      // 같은 프레임이 아직 막혀 있으면 문서 충돌로 올리고, 창은 새 대상으로 갱신한다.
+      await this.store.atomic(pid, (s, w) => {
+        const link = s.link;
+        if (!link || link.userId !== this.user.id || link.hiddenAt || link.blocked ||
+            link.serverDocumentId !== did || s.meta?.documentId !== did ||
+            !s.sync.some((r) => r.documentId === did && sameKey(r, key) && r.blocked)) return;
+        w.put('links', { ...link, blocked: 'conflict', conflictInfo: { code: 'DOCUMENT_REPLACED', detail: null } });
+      }, own);
+      return 'conflict';
+    }
+    if (key && (!frame || frame === 'replaced' || frame.documentId !== did || !sameKey(frame, key)))
+      throw new CloudError(0, 'INVALID_RESPONSE', '다른 프레임이 왔어요.', null);
+    if (choice === 'overwrite' && key && frame && frame !== 'replaced') {
       const local = await this.store.getFrame(pid, did, key);
       if (!local) throw new Error('프레임을 찾을 수 없어요.');
       const ref = await this.assets(pid, [local], own);
       const saveId = crypto.randomUUID();
       const pending: Pending = {
         saveId,
-        baseRevision: f.revision,
+        baseRevision: frame.revision,
         localRevision: local.revision,
-        body: JSON.stringify({ baseRevision: f.revision, saveId, content: toServerContent(local, ref) }),
+        body: JSON.stringify({ baseRevision: frame.revision, saveId, content: toServerContent(local, ref) }),
       };
       const ok = await this.store.atomic(
         pid,
@@ -1030,20 +1085,8 @@ export class CloudSync {
       return out;
     }
     // latest
-    if (target.key) {
-      const key = target.key,
-        did = target.documentId;
-      const f = await this.api.getFrame(pid, did, key, own).catch((err) => {
-        if (isConflict(err) || notFound(err)) return null;
-        throw err;
-      });
-      if (!f) {
-        // 그 사이 문서가 바뀌었다: 문서 충돌로 전환한다.
-        await this.store.setBlocked(pid, { code: 'DOCUMENT_REPLACED', detail: null });
-        throw new Error('그 사이 서버 문서가 바뀌었어요. 다시 확인해 주세요.');
-      }
-      if (f.documentId !== did || !sameKey(f, key)) throw new CloudError(0, 'INVALID_RESPONSE', '다른 프레임이 왔어요.', null);
-      const content = await fromServerContent(f.content, this.reader(pid), own);
+    if (key && frame && frame !== 'replaced') {
+      const content = await fromServerContent(frame.content, this.reader(pid), own);
       own.throwIfAborted();
       await this.locked(pid, () =>
         this.store.atomic(
@@ -1055,9 +1098,9 @@ export class CloudSync {
               throw new Error('그 사이 내용이 바뀌었어요. 다시 시도해 주세요.');
             this.copy(s, w);
             const revision = fr.revision + 1;
-            w.put('frames', { ...fr, ...content, revision, updatedAt: ms(f.updatedAt) });
+            w.put('frames', { ...fr, ...content, revision, updatedAt: ms(frame.updatedAt) });
             // 이 프레임의 차단만 푼다. 다른 프레임과 파츠 pending은 그대로.
-            w.put('sync', { ...sr, serverRevision: f.revision, syncedLocalRevision: revision, pending: null, blocked: null, conflictInfo: null });
+            w.put('sync', { ...sr, serverRevision: frame.revision, syncedLocalRevision: revision, pending: null, blocked: null, conflictInfo: null });
           },
           own
         )
