@@ -59,33 +59,28 @@ export function objectFor(node: Leaf, backdrop?: HTMLCanvasElement | null) {
     opacity: s.opacity,
     strokeWidth: 0,
   };
-  const sw = Math.min(s.strokeWidth, b.w, b.h);
+  const outlineWidth = glass ? (glass.highlight > 0 ? 1 : 0) : s.strokeWidth;
+  const sw = Math.min(outlineWidth, b.w, b.h);
+  const width = Math.max(0, b.w - sw);
+  const height = Math.max(0, b.h - sw);
+  // Fabric limits each axis separately. Limit the shared radius first to keep pills circular at the ends.
+  const radius = Math.min(s.radius, width / 2, height / 2);
   const rect = new Rect({
     ...base,
-    width: Math.max(0, b.w - sw),
-    height: Math.max(0, b.h - sw),
-    fill: s.fill || 'transparent',
-    stroke: s.stroke,
+    width,
+    height,
+    fill: glass ? rgba(glass.tint, glass.tintOpacity) : s.fill || 'transparent',
+    stroke: glass ? (sw ? rgba('#FFFFFF', glass.highlight) : null) : s.stroke,
     strokeWidth: sw,
-    rx: s.radius,
-    ry: s.radius,
+    rx: radius,
+    ry: radius,
     shadow: s.shadow ? new Shadow(s.shadow) : null,
   });
   let obj: FabricObject = rect;
   // 글래스: 흐림 그림 위에 유리 색을 채움 비율로 덧칠하고, 테두리 빛은 흰 1px 선(원래 외곽선 대신).
   let back: FabricObject[] = [rect];
   if (glass) {
-    const lw = glass.highlight > 0 ? Math.min(1, b.w, b.h) : 0;
-    rect.set({
-      left: 0,
-      top: 0,
-      opacity: 1,
-      width: Math.max(0, b.w - lw),
-      height: Math.max(0, b.h - lw),
-      fill: rgba(glass.tint, glass.tintOpacity),
-      stroke: lw ? rgba('#FFFFFF', glass.highlight) : null,
-      strokeWidth: lw,
-    });
+    rect.set({ left: 0, top: 0, opacity: 1 });
     const el = backdrop || blank();
     const img = new FabricImage(el, {
       left: 0,
