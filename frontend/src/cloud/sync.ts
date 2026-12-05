@@ -228,12 +228,13 @@ export class CloudSync {
     if (documentId && blocked?.has(documentId)) return 'conflict';
     if (st !== 'conflict' && st !== 'error' && typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
     if (documentId) {
+      const pending = this.pendingFiles.get(projectId);
       const failure = this.fileFailures.get(projectId);
       const error = failure?.get(documentId);
       if (error && (st === 'error' || st === 'offline')) return transient(error) ? 'offline' : 'error';
-      if (failure?.size && !error && (st === 'error' || st === 'offline')) return 'synced';
+      if (failure?.size && !error && !pending?.has(documentId) && (st === 'error' || st === 'offline')) return 'synced';
       if (st === 'conflict' && blocked && !blocked.has(documentId)) return 'synced';
-      if (st === 'syncing' && this.pendingFiles.get(projectId)?.size && !this.pendingFiles.get(projectId)?.has(documentId)) return 'synced';
+      if (st === 'syncing' && pending?.size && !pending.has(documentId)) return 'synced';
     }
     return st;
   }

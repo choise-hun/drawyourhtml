@@ -144,6 +144,37 @@ test('부분 업로드 응답 유실은 같은 요청만 재생하고 두 번째
   }
 });
 
+test('다른 파일의 재시도 대기 중 편집한 파일은 서버 반영 전까지 오프라인으로 표시한다', async ({ page }) => {
+  const cloud = await cloudFor(page);
+  const { pid, a, b } = await uploadTwo(page);
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  const beforeBeta = await frame(page, pid, b);
+  const writesTo = (req, did) => req.method === 'PUT' && req.path.includes(`/documents/${did}/frames/`);
+  let failAlpha = true;
+  cloud.hooks.push((req) => {
+    if (failAlpha && writesTo(req, a)) return 'drop-before';
+  });
+
+  await pick(page, 'Alpha');
+  await nudge(page);
+  await expect(badge(page)).toHaveText('오프라인 · 이 기기에 저장됨');
+  expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+
+  await pick(page, 'Beta');
+  // 파일 전환 직후 갱신에서도 Alpha 실패를 유지한다.
+  await expect.poll(() => hook(page, 'pendingRetries')).toEqual([{ projectId: pid, attempt: 2 }]);
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  await nudge(page);
+  await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
+  expect(cloud.log.filter((req) => writesTo(req, b))).toHaveLength(0);
+  await expect(badge(page)).toHaveText('오프라인 · 이 기기에 저장됨');
+
+  failAlpha = false;
+  await page.getByRole('button', { name: '다시 시도' }).click();
+  await expect.poll(async () => (await frame(page, pid, b)).revision).toBe(beforeBeta.revision + 1);
+  await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+});
+
 test('두 기기의 충돌과 이력은 파일별로 격리되고 다른 계정은 기존 링크를 열 수 없다', async ({ page, browser }) => {
   const cloud = await cloudFor(page);
   const { pid, a, b } = await uploadTwo(page);
