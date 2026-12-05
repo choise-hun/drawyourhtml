@@ -1028,10 +1028,17 @@ test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A�
   await other.evaluate(() => localStorage.setItem('dyh-fake-user', 'u1'));
   await other.goto('/?code=fake-google');
   await expect(b.getByRole('button', { name: '계정: Kim' })).toBeVisible();
+  await other.close();
   await b.goto('/');
   await idle(b);
   await openHome(b);
   await expect(remoteCard(b, pid)).toContainText('다른 기기');
+  if (!(await b.locator(`#project-tab-${qid}`).count())) {
+    await remoteCard(b, qid).locator('.home-open').click();
+    await expect.poll(() => hook(b, 'activeProject')).toBe(qid);
+    await idle(b);
+    await openHome(b);
+  }
   await remoteCard(b, pid).locator('.home-open').click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
   await idle(b);

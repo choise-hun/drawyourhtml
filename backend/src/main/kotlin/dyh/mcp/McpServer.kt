@@ -1,10 +1,10 @@
 package dyh.mcp
 
+import dyh.auth.AuthContext
 import io.ktor.http.*
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import java.util.Base64
-import java.util.UUID
 
 /** `/mcp` 응답 하나: HTTP 상태 + JSON-RPC 본문(알림 수락이면 본문 없음 202) */
 class McpHttpResult(val status: HttpStatusCode, val body: JsonElement?)
@@ -42,6 +42,10 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
             "drawyourhtml 프로젝트를 읽고 고치는 서버다. list_projects → get_document → read_frame 순으로 대상 프레임을 찾고, " +
                 "read_frame의 content를 고쳐 update_frame으로 보낸다(baseRevision = 읽은 revision, saveId = 새 UUID). " +
                 "409면 다시 read_frame부터, 400이면 error.detail.path를 고친다. 연결 절차는 /SKILL.md."
+        private const val PROJECT_INSTRUCTIONS =
+            "get_project_context로 연결 ID·프로젝트를 확인하고 list_design_files → get_design_file → read_frame으로 지정 파일을 읽는다. " +
+                "첫 프로젝트는 unprovisioned다. publish_design으로 HTML을 게시하고 get_publish_status에서 openUrl을 확인한다. " +
+                "최신 content에 변경을 적용한 뒤 update_frame을 호출한다. 충돌하면 다시 읽고 변경을 재적용한다."
     }
 
     private fun rpcError(id: JsonElement?, code: Int, message: String, data: JsonElement? = null) = buildJsonObject {
@@ -75,8 +79,9 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
         return runCatching { Base64.getDecoder().decode(m.groupValues[1]).toString(Charsets.UTF_8) }.getOrNull()
     }
 
-    /** [headers]는 요청 헤더, [bytes]는 상한 안에서 읽은 본문. [userId]는 PAT 인증 맥락에서만 온다 */
-    suspend fun handle(headers: Headers, bytes: ByteArray, userId: UUID): McpHttpResult {
+    /** [headers]는 요청 헤더, [bytes]는 상한 안에서 읽은 본문. [auth]는 PAT 인증 맥락에서만 온다 */
+    suspend fun handle(headers: Headers, bytes: ByteArray, auth: AuthContext): McpHttpResult {
+        val instructions = if (auth.isProjectPat) PROJECT_INSTRUCTIONS else INSTRUCTIONS
         val element = try {
             Json.parseToJsonElement(bytes.toString(Charsets.UTF_8))
         } catch (_: SerializationException) {
@@ -108,7 +113,7 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
                 put("protocolVersion", chosen)
                 put("capabilities", capabilities())
                 put("serverInfo", serverInfo())
-                put("instructions", INSTRUCTIONS)
+                put("instructions", instructions)
             })
         }
 
@@ -149,7 +154,7 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
             obj()
             if (modern) {
                 put("resultType", "complete")
-                if (cacheable) {
+                if (cacheable && !auth.isProjectPat) {
                     put("ttlMs", TTL_MS)
                     put("cacheScope", "private")
                 }
@@ -162,11 +167,11 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
                 put("supportedVersions", JsonArray(SUPPORTED.map(::JsonPrimitive)))
                 put("capabilities", capabilities())
                 putJsonObject("_meta") { put("io.modelcontextprotocol/serverInfo", serverInfo()) }
-                put("instructions", INSTRUCTIONS)
+                put("instructions", instructions)
             }, cacheable = true)
             "tools/list" -> result({
                 putJsonArray("tools") {
-                    for (t in tools.tools) addJsonObject {
+                    for (t in tools.toolList(auth)) addJsonObject {
                         put("name", t.name)
                         put("title", t.title)
                         put("description", t.description)
@@ -182,7 +187,7 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
                     is JsonObject -> a
                     else -> return fail(HttpStatusCode.OK, id, INVALID_PARAMS, "Invalid params: arguments")
                 }
-                val outcome = tools.callTool(userId, name, args)
+                val outcome = tools.callTool(auth, name, args)
                     ?: return fail(HttpStatusCode.OK, id, INVALID_PARAMS, "Unknown tool: $name")
                 result({
                     putJsonArray("content") {
@@ -197,7 +202,7 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
             }
             "resources/list" -> result({
                 putJsonArray("resources") {
-                    for (r in tools.resources) addJsonObject {
+                    for (r in tools.resourceList(auth)) addJsonObject {
                         put("uri", r.uri)
                         put("name", r.name)
                         put("title", r.title)
@@ -206,21 +211,24 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
                     }
                 }
             }, cacheable = true)
-            "resources/templates/list" -> result({
-                putJsonArray("resourceTemplates") {
-                    addJsonObject {
-                        put("uriTemplate", tools.assetTemplate)
-                        put("name", "project-asset")
-                        put("title", "프로젝트 이미지 자산")
-                        put("description", "프레임 본문의 sha256:<hex> 참조가 가리키는 이미지 바이트(배경·이미지 리프·아이콘)")
+            "resources/templates/list" -> {
+                val template = tools.assetTemplate(auth)
+                result({
+                    putJsonArray("resourceTemplates") {
+                        if (template != null) addJsonObject {
+                            put("uriTemplate", template)
+                            put("name", "project-asset")
+                            put("title", "프로젝트 이미지 자산")
+                            put("description", "프레임 본문의 sha256:<hex> 참조가 가리키는 이미지 바이트(배경·이미지 리프·아이콘)")
+                        }
                     }
-                }
-            }, cacheable = true)
+                }, cacheable = true)
+            }
             "resources/read" -> {
                 val uri = (params["uri"] as? JsonPrimitive)?.takeIf { it.isString }?.content
                     ?: return fail(HttpStatusCode.OK, id, INVALID_PARAMS, "Invalid params: uri")
                 val content = try {
-                    tools.readResource(userId, uri)
+                    tools.readResource(auth, uri)
                 } catch (_: ResourceNotFound) {
                     return fail(HttpStatusCode.OK, id, INVALID_PARAMS, "Resource not found", buildJsonObject { put("uri", uri) })
                 }
@@ -237,7 +245,7 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
             }
             "prompts/list" -> result({
                 putJsonArray("prompts") {
-                    for (p in tools.prompts) addJsonObject {
+                    for (p in if (auth.isProjectPat) emptyList() else tools.prompts) addJsonObject {
                         put("name", p.name)
                         put("title", p.title)
                         put("description", p.description)
@@ -257,7 +265,7 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
                 val args = (params["arguments"] as? JsonObject).orEmpty()
                     .mapValues { (_, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content ?: "" }
                 val prompt = try {
-                    tools.getPrompt(name, args)
+                    if (auth.isProjectPat) null else tools.getPrompt(name, args)
                 } catch (e: PromptArgumentError) {
                     return fail(HttpStatusCode.OK, id, INVALID_PARAMS, e.message ?: "Invalid params")
                 } ?: return fail(HttpStatusCode.OK, id, INVALID_PARAMS, "Unknown prompt: $name")

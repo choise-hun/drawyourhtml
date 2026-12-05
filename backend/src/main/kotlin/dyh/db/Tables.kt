@@ -90,6 +90,7 @@ object FrameHistoryTable : Table("frame_history") {
     val content = binary("content")
     val contentBytes = integer("content_bytes")
     val writeSource = text("source")
+    val frameMeta = text("frame_meta").nullable()
     val authorId = uuid("author_id").nullable()
     val createdAt = timestampWithTimeZone("created_at")
 
@@ -131,8 +132,28 @@ object SetupTicketsTable : Table("setup_tickets") {
     val createdAt = timestampWithTimeZone("created_at")
     val expiresAt = timestampWithTimeZone("expires_at")
     val usedAt = timestampWithTimeZone("used_at").nullable()
+    val connectionId = uuid("connection_id").nullable()
+    val projectId = uuid("project_id").nullable()
+
+    val projectMode = text("project_mode").nullable()
+    val proposedName = text("proposed_project_name").nullable()
 
     override val primaryKey = PrimaryKey(ticketHash)
+}
+
+object AgentConnectionsTable : Table("agent_connections") {
+    val id = uuid("id")
+    val userId = uuid("user_id")
+    val tokenId = uuid("token_id")
+    val mode = text("mode")
+    val projectId = uuid("project_id").nullable()
+    val createdAt = timestampWithTimeZone("created_at")
+    val proposedName = text("proposed_project_name").nullable()
+    val boundAt = timestampWithTimeZone("bound_at").nullable()
+    val revokedAt = timestampWithTimeZone("revoked_at").nullable()
+    val connectedAt = timestampWithTimeZone("connected_at").nullable()
+
+    override val primaryKey = PrimaryKey(id)
 }
 
 object DocumentsTable : Table("documents") {

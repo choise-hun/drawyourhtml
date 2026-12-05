@@ -6,6 +6,7 @@ import dyh.auth.AuthContext
 import dyh.auth.AuthKind
 import dyh.auth.AuthenticatedUser
 import dyh.auth.PatTokens
+import dyh.db.AgentConnectionsTable as Connections
 import dyh.db.DatabaseFactory.dbQuery
 import dyh.db.PersonalAccessTokensTable
 import dyh.db.UsersTable
@@ -63,8 +64,10 @@ class UserService(
     }
 
     /** PAT 검증. 형식 오류·미존재·폐기·만료는 모두 같은 401(C11). 사용 기록은 60초 간격으로만 쓴다(C12) */
-    suspend fun verifyPat(raw: String): AuthContext {
-        if (!PatTokens.isWellFormed(raw)) throw UnauthorizedException(INVALID_PAT_MESSAGE)
+    suspend fun verifyPat(raw: String, project: Boolean = false): AuthContext {
+        val valid = if (project) PatTokens.isWellFormedProject(raw) else PatTokens.isWellFormed(raw)
+        if (!valid) throw UnauthorizedException(INVALID_PAT_MESSAGE)
+        val scope = if (project) PatTokens.PROJECT_SCOPE else PatTokens.ACCOUNT_SCOPE
         val hash = PatTokens.hash(raw)
         val now = clock.instant()
         val nowTs = OffsetDateTime.ofInstant(now, ZoneOffset.UTC)
@@ -74,7 +77,7 @@ class UserService(
             val row = t.join(UsersTable, JoinType.INNER, t.userId, UsersTable.id)
                 .select(t.id, t.userId, UsersTable.email, UsersTable.displayName)
                 .where {
-                    (t.tokenHash eq hash) and t.revokedAt.isNull() and
+                    (t.tokenHash eq hash) and (t.scope eq scope) and t.revokedAt.isNull() and
                         (t.expiresAt.isNull() or (t.expiresAt greater nowTs))
                 }
                 .singleOrNull()
@@ -82,6 +85,12 @@ class UserService(
 
             // 읽고 나서 쓰면 동시 요청이 모두 통과한다. 조건을 UPDATE의 WHERE에 넣어 DB가 원자적으로 판정한다
             val tokenId = row[t.id]
+            if (project && Connections.select(Connections.id).where {
+                    (Connections.userId eq row[t.userId]) and (Connections.tokenId eq tokenId) and
+                        Connections.revokedAt.isNull()
+                }.empty()
+            ) throw UnauthorizedException(INVALID_PAT_MESSAGE)
+
             val cutoff = nowTs.minus(LAST_USED_INTERVAL)
             t.update({ (t.id eq tokenId) and (t.lastUsedAt.isNull() or (t.lastUsedAt lessEq cutoff)) }) {
                 it[lastUsedAt] = nowTs
@@ -90,7 +99,9 @@ class UserService(
                 userId = row[t.userId],
                 email = row[UsersTable.email],
                 displayName = row[UsersTable.displayName],
-                kind = AuthKind.PAT
+                kind = AuthKind.PAT,
+                tokenId = tokenId,
+                isProjectPat = project
             )
         }
     }

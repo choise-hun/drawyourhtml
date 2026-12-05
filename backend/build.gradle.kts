@@ -69,3 +69,9 @@ tasks.test {
         exceptionFormat = TestExceptionFormat.FULL
     }
 }
+
+tasks.register<JavaExec>("publishWorker") {
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("dyh.mcp.publish.PublishWorkerKt")
+    workingDir = rootDir.parentFile
+}

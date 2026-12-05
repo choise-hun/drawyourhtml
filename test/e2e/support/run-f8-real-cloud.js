@@ -49,7 +49,8 @@ async function main() {
     }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(jwks));
   });
-  let backend, container = false;
+  const publish = process.argv.includes('--f9-publish');
+  let backend, worker, container = false;
   try {
     const authPort = await listen(auth);
     const reserved = createServer();
@@ -63,13 +64,15 @@ async function main() {
     execFileSync('bash', ['./gradlew', 'installDist', '--no-daemon'], { cwd: root + '/backend', stdio: 'inherit' });
     const authUrl = 'http://127.0.0.1:' + authPort;
     const base = 'http://127.0.0.1:' + port;
-    backend = spawn(root + '/backend/build/install/drawyourhtml-backend/bin/drawyourhtml-backend', [], {
+    const origin = 'http://127.0.0.1:' + (process.env.PW_PORT || '3000');
+    const startBackend = () => spawn(root + '/backend/build/install/drawyourhtml-backend/bin/drawyourhtml-backend', [], {
       cwd: root,
       env: { ...process.env, ...(javaHome ? { JAVA_HOME: javaHome } : {}), HOST: '127.0.0.1', PORT: String(port), APP_ENV: 'development',
         SUPABASE_URL: authUrl, DATABASE_URL: 'jdbc:postgresql://127.0.0.1:' + published + '/postgres',
-        DB_USER: 'postgres', DB_PASSWORD: password, ALLOWED_ORIGINS: 'http://127.0.0.1:' + (process.env.PW_PORT || '3000') },
+        DB_USER: 'postgres', DB_PASSWORD: password, ALLOWED_ORIGINS: origin, ...(publish ? {PUBLISH_APP_ORIGIN: origin} : {}) },
       stdio: 'inherit',
     });
+    backend = startBackend();
     const started = new Promise((_, reject) => {
       backend.once('error', reject);
       backend.once('exit', (code) => reject(new Error('Ktor process exited: ' + code)));
@@ -85,22 +88,59 @@ async function main() {
     } finally {
       startup.abort();
     }
-    const origin = 'http://127.0.0.1:' + (process.env.PW_PORT || '3000');
+    const startWorker = () => spawn(javaHome ? javaHome + '/bin/java' : 'java', ['-cp', root + '/backend/build/install/drawyourhtml-backend/lib/*',
+        'dyh.mcp.publish.PublishWorkerKt'], {cwd: root, stdio: 'inherit', env: {...process.env,
+        DATABASE_URL: 'jdbc:postgresql://127.0.0.1:' + published + '/postgres', DB_USER: 'postgres', DB_PASSWORD: password,
+        ALLOWED_ORIGINS: origin, PUBLISH_APP_ORIGIN: origin}});
+    if (publish) worker = startWorker();
     const preflight = await fetch(base + '/api/v1/projects', { method: 'OPTIONS', headers: {
       Origin: origin, 'Access-Control-Request-Method': 'GET',
       'Access-Control-Request-Headers': 'authorization,x-dyh-documents',
     } });
     if (!preflight.ok || !preflight.headers.get('Access-Control-Allow-Headers')?.toLowerCase().includes('x-dyh-documents'))
       throw new Error('실제 서버의 X-DYH-Documents CORS 검증 실패: ' + preflight.status);
-    const test = spawn('npm', ['run', 'test:e2e', '--', 'test/e2e/design-files-cloud.spec.js', '--workers=1'], {
-      cwd: root, env: { ...process.env, DYH_F8_REAL_API: base + '/api/v1', DYH_F8_JWT_U1: u1, DYH_F8_JWT_U2: u2 },
+    const test = spawn('npm', ['run', 'test:e2e', '--', 'test/e2e/design-files-cloud.spec.js', '--workers=1', ...(publish ? ['-g', 'F9-2 SDK'] : [])], {
+      cwd: root, env: { ...process.env, DYH_F9_PUBLISH: publish ? '1' : '', DYH_F8_REAL_API: base + '/api/v1', DYH_F8_JWT_U1: u1, DYH_F8_JWT_U2: u2 },
       stdio: 'inherit',
     });
     process.exitCode = await new Promise((resolve, reject) => {
       test.once('error', reject);
       test.once('exit', (code) => resolve(code ?? 1));
     });
+    if (publish && process.exitCode === 0) {
+      // 큐가 비어 있는 시점에서 처리기를 정지하고, 접수한 작업을 새 API·처리기 프로세스가 완료하는지 확인한다.
+      const stop = proc => new Promise(resolve => { proc.once('exit',resolve); proc.kill(); });
+      await stop(worker);
+      const post = async (path,body) => {
+        const res = await fetch(base + '/api/v1' + path,{method:'POST',headers:{
+          Authorization:'Bearer ' + u1,'Content-Type':'application/json'
+        },body:JSON.stringify(body)});
+        if (!res.ok) throw Error('restart fixture HTTP ' + res.status);
+        return res.json();
+      };
+      const issued = await post('/mcp/project-setup-tickets',{mode:'new',projectName:'재시작'});
+      const redeemed = await post('/mcp/setup-tickets/redeem',{ticket:issued.ticket,clientName:'restart'});
+      const operationId = randomUUID();
+      async function rpc(name,args) {
+        const res = await fetch(base + '/mcp',{method:'POST',headers:{
+          Authorization:'Bearer ' + redeemed.token,'Content-Type':'application/json','MCP-Protocol-Version':'2025-11-25'
+        },body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+        if (!res.ok) throw Error('restart fixture MCP ' + res.status);
+        return (await res.json()).result.structuredContent;
+      }
+      const request = {operationId,intent:'create',html:'<p>재시작</p>',fileKey:'restart',title:'재시작'};
+      if ((await rpc('publish_design',request)).status !== 'queued') throw Error('Expected queued before restart');
+      await stop(backend);
+      backend = startBackend();
+      await eventually(async () => (await rpc('get_publish_status',{operationId})).status === 'queued');
+      worker = startWorker();
+      await eventually(async () => (await rpc('get_publish_status',{operationId})).status === 'succeeded');
+      const replay = await rpc('publish_design',request);
+      if (!replay.documentId || replay.documentRevision !== 1) throw Error('Expected successful replay after restart');
+      console.log('F9-2 API and processor restart: queued → succeeded, identical operation replayed');
+    }
   } finally {
+    if (worker?.pid) worker.kill();
     if (backend?.pid) backend.kill();
     if (container) docker('stop', name);
     await close(auth);
