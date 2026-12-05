@@ -1,11 +1,11 @@
 // 클라우드 반영 줄(F5-3 E9~E15, §6 + F5-4). 로컬 저장이 먼저 끝난 뒤 서버에 반영한다(K1).
-// - 프로젝트마다 Web Locks로 한 번에 하나(탭끼리도). 문서 교체 대기분(R7) → 더러운 프레임(R9) → 파츠 큐(R15·R16) 순서.
+// - 프로젝트별 Web Lock 아래 파일의 생성/R9 대기분과 파츠 큐를 처리한다. 기존 R7 대기는 호환 경로에서 마무리한다.
 // - 한 saveId에는 평생 한 본문(E9): 보내기 전에 pending 원문을 IndexedDB에 커밋하고 실패하면 같은 원문을 다시 보낸다.
 // - 409는 막고 자동 재시도하지 않는다(K4). 진행 중 반영은 dispose()로 끊고 pending은 남긴다(다시 로그인하면 이어서).
 // - F5-4: 다른 기기의 프로젝트 설치·갱신(R1·R3·R6·R8·R12·R13·R14), 충돌 해결(최신 불러오기·덮어쓰기),
 //   연결 오류의 지수 대기 재시도(1·2·4·8·16·32·60초), 서버에서 사라진 프로젝트 정리, 파츠 큐.
 //   HTTP·해시·디코딩은 트랜잭션 밖에서 끝내고, 반영은 `Store.atomic`에서 조건을 다시 확인한 뒤 커밋한다.
-import { CloudApi, CloudError, type DocumentDto, type DocumentPutBody, type FrameSummary, type PartSummary, type ProjectDto } from './api';
+import { CloudApi, CloudError, type DesignFile, type FileSummary, type DocumentDto, type DocumentPutBody, type FrameSummary, type PartSummary, type ProjectDto } from './api';
 import type { CloudUser } from './auth';
 import { prepareAsset, readAsset } from './assets';
 import {
@@ -27,6 +27,8 @@ import {
   type ConflictInfo,
   type FrameKey,
   type FrameRecord,
+  type DocumentRecord,
+  type DocumentSummary,
   type Link,
   type Part,
   type PartOp,
@@ -142,6 +144,7 @@ function checkParts(parts: unknown[]): PartSummary[] {
 type RemoteDoc = {
   dto: DocumentDto;
   frames: (FrameRecord & { serverRevision: number })[];
+  file?: FileSummary;
 };
 /** E2E 전용: 복구 사본 트랜잭션을 실패시킨다(운영에서는 항상 false) */
 export const recoverGate = { fail: false };
@@ -160,6 +163,9 @@ export class CloudSync {
   onReconnect: () => void = () => undefined;
   private links = new Map<string, Link>();
   private state = new Map<string, 'synced' | 'syncing' | 'offline' | 'error' | 'conflict'>();
+  private blockedFiles = new Map<string, Set<string>>();
+  private pendingFiles = new Map<string, Map<string, number>>();
+  private fileFailures = new Map<string, Map<string, Error>>();
   private errors = new Map<string, string>();
   private running = new Map<string, Promise<Outcome>>();
   private again = new Set<string>();
@@ -203,6 +209,9 @@ export class CloudSync {
   forget(projectId: string) {
     this.links.delete(projectId);
     this.state.delete(projectId);
+    this.blockedFiles.delete(projectId);
+    this.pendingFiles.delete(projectId);
+    this.fileFailures.delete(projectId);
     this.errors.delete(projectId);
     this.partFailed.delete(projectId);
     this.partRetries.delete(projectId);
@@ -211,19 +220,36 @@ export class CloudSync {
     this.attempts.delete(projectId);
     if (this.remote) this.remote = this.remote.filter((r) => r.id !== projectId);
   }
-  status(projectId: string): SyncStatus {
+  status(projectId: string, documentId?: string): SyncStatus {
     if (!this.links.has(projectId)) return 'local';
     if (this.expired) return 'expired';
     const st = this.state.get(projectId) ?? 'syncing';
+    const blocked = this.blockedFiles.get(projectId);
+    if (documentId && blocked?.has(documentId)) return 'conflict';
     if (st !== 'conflict' && st !== 'error' && typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+    if (documentId) {
+      const pending = this.pendingFiles.get(projectId);
+      const failure = this.fileFailures.get(projectId);
+      const error = failure?.get(documentId);
+      if (error && (st === 'error' || st === 'offline')) return transient(error) ? 'offline' : 'error';
+      if (failure?.size && !error && !pending?.has(documentId) && (st === 'error' || st === 'offline')) return 'synced';
+      if (st === 'conflict' && blocked && !blocked.has(documentId)) return 'synced';
+      if (st === 'syncing' && pending?.size && !pending.has(documentId)) return 'synced';
+    }
     return st;
   }
-  errorText(projectId: string) {
-    return this.errors.get(projectId) ?? '';
+  errorText(projectId: string, documentId?: string) {
+    const error = documentId && this.fileFailures.get(projectId)?.get(documentId);
+    return error ? describe(error) : this.errors.get(projectId) ?? '';
   }
   /** 로컬 저장 뒤 신호. 대기 중인 재시도가 있으면 그 시각을 앞당기지 않는다(§7). */
-  saved(projectId: string) {
+  saved(projectId: string, documentId?: string) {
     if (!this.links.has(projectId)) return;
+    if (documentId) {
+      const files = this.pendingFiles.get(projectId) ?? new Map<string, number>();
+      files.set(documentId, (files.get(documentId) ?? 0) + 1);
+      this.pendingFiles.set(projectId, files);
+    }
     if (this.timers.has(projectId)) {
       this.state.set(projectId, 'offline');
       this.notify();
@@ -388,21 +414,108 @@ export class CloudSync {
   private async push(pid: string, signal: AbortSignal): Promise<Outcome> {
     const link = await this.store.getLink(pid);
     if (!link || link.userId !== this.user.id || link.hiddenAt) return 'ok';
-    if (link.blocked) return 'conflict';
-    const meta = await this.store.getWorkspace(pid);
+    if (link.blocked) {
+      this.blockedFiles.set(pid, new Set([link.pendingDocument?.documentId ?? link.serverDocumentId ?? '']));
+      return 'conflict';
+    }
+    if (link.role === 'viewer') return 'ok';
     let conflict = false;
-    if (meta) {
-      const out = await this.pushDocument(pid, link, meta, signal);
+    let failure: unknown;
+    const legacy = link.pendingDocument && await this.store.getDocument(pid, link.pendingDocument.documentId);
+    if (legacy) {
+      const out = await this.pushLegacyDocument(pid, link, legacy, signal);
       if (out === 'conflict-doc') return 'conflict';
       conflict = out === 'conflict';
     }
+    const blocked = new Set<string>();
+    const failed = new Map<string, Error>();
+    for (const { documentId } of await this.store.listDocuments(pid)) {
+      const meta = await this.store.getDocument(pid, documentId);
+      if (!meta) continue;
+      const edit = this.pendingFiles.get(pid)?.get(documentId);
+      try {
+        if (!(await this.store.listSync(pid, documentId)).length)
+          await this.pushNewFile(pid, meta, signal);
+        if (await this.pushFrames(pid, meta, signal) === 'conflict') blocked.add(documentId);
+        if (edit !== undefined && this.pendingFiles.get(pid)?.get(documentId) === edit) {
+          const files = this.pendingFiles.get(pid);
+          files?.delete(documentId);
+          if (files && !files.size) this.pendingFiles.delete(pid);
+        }
+      } catch (err) {
+        signal.throwIfAborted();
+        if (err instanceof CloudError && (err.status === 401 || err.status === 403)) throw err;
+        const error = err instanceof Error ? err : new Error(String(err));
+        failed.set(documentId, error);
+        failure ??= error;
+      }
+    }
+    signal.throwIfAborted();
+    this.blockedFiles.set(pid, blocked);
+    this.fileFailures.delete(pid);
     await this.pushParts(pid, signal);
-    return conflict ? 'conflict' : 'ok';
+    if (failure) {
+      this.fileFailures.set(pid, failed);
+      throw failure;
+    }
+    return conflict || blocked.size ? 'conflict' : 'ok';
   }
 
-  private async pushDocument(pid: string, link: Link, meta: Workspace, signal: AbortSignal) {
-    const keys = frameKeys(meta),
-      did = meta.documentId;
+  private async pushNewFile(pid: string, meta: DocumentRecord, signal: AbortSignal) {
+    const did = meta.documentId;
+    let pending = meta.pendingCreate;
+    if (!pending) {
+      const keys = frameKeys(meta);
+      const frames = await this.store.getFrames(pid, did, keys);
+      if (frames.length !== keys.length) throw new Error('올릴 시안 파일의 프레임이 누락됐어요.');
+      const ref = await this.assets(pid, frames, signal);
+      const prepared = {
+        body: JSON.stringify({
+          operationId: did,
+          documentId: did,
+          fileKey: meta.fileKey,
+          title: meta.title,
+          kind: meta.kind,
+          specVersion: meta.specVersion,
+          variants: meta.variants,
+          frames: frames.map((f) => ({
+            variantId: f.variantId, stateId: f.stateId, label: f.label, kind: f.kind,
+            baseStateId: f.baseStateId, actions: f.actions, content: toServerContent(f, ref),
+          })),
+        }),
+        localRevisions: Object.fromEntries(frames.map((f) => [frameKeyString(f), f.revision])),
+      };
+      pending = await this.store.atomic(pid, (s, w) => {
+        const doc = s.documents.find((d) => d.documentId === did);
+        if (!this.owns(s.link) || !doc) throw new DOMException('stopped', 'AbortError');
+        if (doc.pendingCreate) return doc.pendingCreate;
+        w.put('documents', { ...doc, pendingCreate: prepared });
+        return prepared;
+      }, signal);
+    }
+    const created = await this.api.createDesignFile(pid, pending.body, signal);
+    const dto = this.designDto(pid, did, created);
+    const sent = pending;
+    const keys = frameKeys(meta);
+    if (dto.frames.length !== keys.length || keys.some((key) => !dto.frames.some((f) => sameKey(key, f))))
+      throw invalidFile();
+    await this.store.atomic(pid, (s, w) => {
+      const doc = s.documents.find((d) => d.documentId === did);
+      if (!this.owns(s.link) || doc?.pendingCreate?.body !== sent.body) return;
+      const { pendingCreate: _done, ...rest } = doc;
+      w.put('documents', { ...rest, serverDocumentRevision: 1 });
+      for (const frame of dto.frames) {
+        w.put('sync', {
+          projectId: pid, documentId: did, variantId: frame.variantId, stateId: frame.stateId,
+          serverRevision: 1, syncedLocalRevision: sent.localRevisions[frameKeyString(frame)],
+          pending: null, blocked: null,
+        } satisfies SyncRecord);
+      }
+    }, signal);
+  }
+
+  private async pushLegacyDocument(pid: string, link: Link, meta: Workspace, signal: AbortSignal) {
+    const keys = frameKeys(meta), did = meta.documentId;
     if (link.serverDocumentId !== did) {
       // E11: 본문이 담은 프레임별 로컬 revision 대응표를 첫 전송 전에 커밋하고, 재시도 때는 다시 만들지 않는다.
       const frames = await this.store.getFrames(pid, did, keys);
@@ -461,15 +574,18 @@ export class CloudSync {
         }
       }
     }
+    return this.pushFrames(pid, meta, signal);
+  }
+
+  private async pushFrames(pid: string, meta: Workspace, signal: AbortSignal) {
+    const did = meta.documentId;
     let conflict = false;
-    for (const key of keys) {
+    for (const key of frameKeys(meta)) {
       const skey: SyncKey = { projectId: pid, documentId: did, ...key };
       // 한 프레임을 깨끗해질 때까지(보내는 사이 다시 저장되면 새 saveId로 한 번 더)
       for (let round = 0; round < 50; round++) {
         signal.throwIfAborted();
-        const rec = (await this.store.listSync(pid, did)).find(
-          (r) => r.variantId === key.variantId && r.stateId === key.stateId
-        );
+        const rec = await this.store.getSync(skey);
         if (!rec) break;
         if (rec.blocked) {
           conflict = true;
@@ -487,25 +603,22 @@ export class CloudSync {
             localRevision: f.revision,
             body: JSON.stringify({ baseRevision: rec.serverRevision, saveId, content: toServerContent(f, ref) }),
           };
-          if (!(await this.store.setPending(skey, next, f.revision))) continue; // 그 사이 로컬 저장됨
+          if (!(await this.store.setPending(skey, next, f.revision, signal))) continue; // 그 사이 로컬 저장됨
           pending = next;
         }
         let res: { revision: number };
         try {
           res = await this.api.putFrame(pid, did, key, pending.body, signal); // 저장된 원문 그대로(E9)
         } catch (err) {
+          signal.throwIfAborted();
           if (isConflict(err, 'REVISION_CONFLICT')) {
             await this.store.setBlocked(skey, conflictOf(err));
             conflict = true;
             break;
           }
-          if (isConflict(err, 'DOCUMENT_REPLACED', 'DOCUMENT_CONFLICT')) {
-            await this.store.setBlocked(pid, conflictOf(err));
-            return 'conflict-doc' as const;
-          }
           throw err; // pending 보존 → 다음 시도가 같은 본문
         }
-        await this.store.settlePending(skey, pending.saveId, res.revision);
+        await this.store.settlePending(skey, pending.saveId, res.revision, signal);
       }
     }
     return conflict ? ('conflict' as const) : ('ok' as const);
@@ -860,10 +973,15 @@ export class CloudSync {
   }
 
   /** R6 + 모든 R8 + R12 → 검증·디코딩 끝난 원격 문서. 다시 R6로 같은지 확인하고 한 번 재계획한다(§5-3). */
-  private async readDocument(pid: string, signal: AbortSignal): Promise<RemoteDoc> {
+  private async readDocument(pid: string, signal: AbortSignal, did?: string): Promise<RemoteDoc> {
+    const get = async () => {
+      if (!did) return { dto: await this.api.getDocument(pid, signal), file: undefined };
+      const design = await this.api.getDesignFile(pid, did, signal);
+      return { dto: this.designDto(pid, did, design), file: design.file };
+    };
     let missing: unknown = null;
     for (let round = 0; round < 2; round++) {
-      const dto = await this.api.getDocument(pid, signal);
+      const { dto, file } = await get();
       checkDocument(dto);
       const frames: RemoteDoc['frames'] = [];
       if (dto.documentId) {
@@ -888,195 +1006,170 @@ export class CloudSync {
         if (got.some((g) => !g)) continue; // R8이 R6 요약과 다르면 재계획
         for (const g of got) frames.push(recordOf(pid, did, g!.s, g!.content));
       }
-      const again = await this.api.getDocument(pid, signal);
-      checkDocument(again);
-      if (sameDocument(dto, again)) return { dto, frames };
+      const again = await get();
+      checkDocument(again.dto);
+      if (file?.documentRevision === again.file?.documentRevision && sameDocument(dto, again.dto))
+        return { dto, frames, file };
     }
     if (missing) throw missing;
     throw new CloudError(0, 'CHANGED', '서버 내용이 계속 바뀌고 있어요. 잠시 뒤 다시 시도해 주세요.', null);
   }
 
-  /**
-   * 다른 기기에서 만든 프로젝트를 이 기기에 처음 설치한다(§5-2·§5-5): 문서·프레임·파츠 요약을 받아 검증한 뒤
-   * `projects, links, workspaces, frames, sync`를 한 트랜잭션으로 반영한다. 로컬에 같은 id가 있으면 덮거나 연결하지 않는다.
-   */
-  async install(project: ProjectDto, signal: AbortSignal): Promise<Project> {
+  private owns(link: Link | undefined | null): link is Link {
+    return !!link && link.userId === this.user.id && !link.hiddenAt;
+  }
+
+  private designDto(pid: string, did: string, design: DesignFile): DocumentDto {
+    const file = checkFile(pid, design?.file);
+    if (file.documentId !== did) throw invalidFile();
+    const dto = { documentId: did, kind: file.kind, updatedAt: file.updatedAt,
+      specVersion: design.specVersion, variants: design.variants, frames: design.frames };
+    checkDocument(dto);
+    return dto;
+  }
+
+  async fileList(pid: string, signal: AbortSignal): Promise<DocumentSummary[]> {
+    const files = new Map<string, DocumentSummary>();
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page = await this.api.listDesignFiles(pid, signal, cursor);
+      if (!Array.isArray(page?.documents) ||
+          (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || cursors.has(page.nextCursor))))
+        throw invalidFile();
+      for (const item of page.documents) {
+        const file = checkFile(pid, item);
+        if (!files.has(file.documentId))
+          files.set(file.documentId, { documentId: file.documentId, title: file.title, updatedAt: ms(file.updatedAt) });
+      }
+      cursor = page.nextCursor ?? undefined;
+      if (cursor !== undefined) cursors.add(cursor);
+    } while (cursor !== undefined);
+    return [...files.values()];
+  }
+
+  /** 목록에는 원격 요약만 둔다. 명시적으로 선택한 파일만 검증·다운로드한다. */
+  async install(project: ProjectDto, signal: AbortSignal, did?: string): Promise<Project> {
     const pid = project.id;
     const own = AbortSignal.any([this.ctl.signal, signal]);
-    const [doc, parts] = await Promise.all([this.readDocument(pid, own), this.api.listParts(pid, own).then(checkParts)]);
+    const [doc, parts] = await Promise.all([
+      did ? this.readDocument(pid, own, did) : Promise.resolve(null),
+      this.api.listParts(pid, own).then(checkParts),
+    ]);
     own.throwIfAborted();
     const now = Date.now();
     const row: Project = { id: pid, name: project.name, createdAt: ms(project.createdAt), updatedAt: ms(project.updatedAt) };
     const link: Link = {
-      projectId: pid,
-      userId: this.user.id,
-      role: project.role,
-      serverDocumentId: doc.dto.documentId,
-      pendingDocument: null,
-      uploadedAt: now,
-      hiddenAt: null,
-      blocked: null,
-      partsInitialized: true,
-      partOps: {},
-      remoteParts: parts,
+      projectId: pid, userId: this.user.id, role: project.role, serverDocumentId: project.documentId,
+      pendingDocument: null, uploadedAt: now, hiddenAt: null, blocked: null,
+      partsInitialized: true, partOps: {}, remoteParts: parts,
     };
-    await this.store.atomic(
-      pid,
-      (s, w) => {
-        if (s.project || s.link) throw new CloudError(409, 'ID_CONFLICT', '이 기기에 같은 id의 프로젝트가 있어 열 수 없어요.', null);
-        w.add('projects', row);
-        w.put('links', link);
-        writeDoc(w, pid, doc, null);
-      },
-      own
-    );
-    if (this.ctl.signal.aborted) throw new DOMException('stopped', 'AbortError');
-    this.links.set(pid, link);
+    const existing = await this.store.atomic(pid, (s, w) => {
+      if (s.project || s.link) {
+        if (s.project && this.owns(s.link)) return { project: s.project, link: s.link };
+        throw new CloudError(409, 'ID_CONFLICT', '이 기기에 같은 id의 프로젝트가 있어 열 수 없어요.', null);
+      }
+      w.add('projects', row);
+      w.put('links', link);
+      if (doc) {
+        const meta = writeFile(w, pid, doc, undefined);
+        w.selectDocument(row, meta);
+      }
+      return { project: row, link };
+    }, own);
+    own.throwIfAborted();
+    this.links.set(pid, existing.link);
     this.state.set(pid, 'synced');
-    return row;
+    return existing.project;
+  }
+
+  async cacheFile(pid: string, did: string, signal: AbortSignal, role?: Link['role']) {
+    const own = AbortSignal.any([this.ctl.signal, signal]);
+    const doc = await this.readDocument(pid, own, did);
+    await this.store.atomic(pid, (s, w) => {
+      if (!s.project || !this.owns(s.link)) throw new DOMException('stopped', 'AbortError');
+      if (role && s.link.role !== role) w.put('links', { ...s.link, role });
+      if (!s.documents.some((f) => f.documentId === did)) writeFile(w, pid, doc, undefined);
+    }, own);
   }
 
   /**
-   * 연결된 프로젝트를 서버 최신으로 맞춘다(§5-3·§5-4). 먼저 이 기기의 대기분을 보내 자기 쓰기를 충돌로 오인하지 않게 하고,
-   * 깨끗한 프레임·문서만 조건부로 교체한다. 로컬 변경과 겹친 새 revision은 막는다. `apply`는 세션이 flush한 뒤
-   * 반영 트랜잭션을 실행하고 화면을 다시 여는 자리다. 반영한 것이 있으면 true.
+   * 서버 응답을 받는 동안 바뀐 로컬 편집은 커밋에서 다시 확인한다.
+   * 파일 구조와 깨끗한 프레임만 갱신하고 충돌 플래그는 같은 프레임에만 기록한다.
    */
-  async refresh(pid: string, signal: AbortSignal, apply: (commit: () => Promise<boolean>) => Promise<boolean>) {
+  async refresh(pid: string, signal: AbortSignal, apply: (commit: () => Promise<boolean>) => Promise<boolean>, did?: string) {
     const own = AbortSignal.any([this.ctl.signal, signal]);
     const pushed = await this.locked(pid, (sig) => this.push(pid, sig));
     if (own.aborted) return false;
     this.settle(pid, pushed);
-    if (pushed instanceof Error && !notFound(pushed) && !this.isPartFailure(pid, pushed)) return false;
-    for (let round = 0; round < 2; round++) {
-      const result = await this.refreshDocument(pid, own, apply);
-      if (result !== 'changed') return result;
-    }
-    throw new CloudError(0, 'CHANGED', '서버 내용이 계속 바뀌고 있어요. 잠시 뒤 다시 시도해 주세요.', null);
-  }
-
-  private async refreshDocument(pid: string, own: AbortSignal, apply: (commit: () => Promise<boolean>) => Promise<boolean>) {
-    let dto: DocumentDto;
-    try {
-      dto = await this.api.getDocument(pid, own);
-      checkDocument(dto);
-    } catch (err) {
-      if (notFound(err)) void this.checkGone(pid);
+    if (!did) return false;
+    const [local, rows] = await Promise.all([this.store.getDocument(pid, did), this.store.listSync(pid, did)]);
+    if (!local || !rows.length) return false;
+    const design = await this.api.getDesignFile(pid, did, own).catch((err) => {
+      if (!own.aborted && notFound(err)) void this.checkGone(pid);
       throw err;
-    }
-    const link = await this.store.getLink(pid);
-    if (!link || link.userId !== this.user.id || link.hiddenAt) return false;
-    let changed = false;
-    if (dto.documentId && dto.documentId === link.serverDocumentId) {
-      const did = dto.documentId;
-      const rows = new Map((await this.store.listSync(pid, did)).map((r) => [frameKeyString(r), r]));
-      const read = this.reader(pid);
-      const updates: {
-        sum: FrameSummary;
-        localRevision: number;
-        remote: { revision: number; updatedAt: string; content: Awaited<ReturnType<typeof fromServerContent>> };
-      }[] = [];
-      const conflicts: FrameSummary[] = [];
-      for (const sum of dto.frames) {
-        const row = rows.get(frameKeyString(sum));
-        if (!row || sum.revision <= row.serverRevision) continue;
-        const local = await this.store.getFrame(pid, did, sum);
-        if (!local) continue;
-        if (frameDirty(local, row)) {
-          // 로컬 변경과 서버의 새 revision이 겹친다: 본문은 그대로 두고 그 프레임만 막는다.
-          if (!row.blocked && !row.pending) conflicts.push(sum);
+    });
+    const dto = this.designDto(pid, did, design);
+    const revisions = new Map(rows.map((row) => [frameKeyString(row), row.serverRevision]));
+    if (local.serverDocumentRevision === design.file.documentRevision &&
+        dto.frames.every((f) => (revisions.get(frameKeyString(f)) ?? 0) >= f.revision)) return false;
+    const doc = await this.readDocument(pid, own, did);
+    return apply(() => this.store.atomic(pid, (s, w) => {
+      const saved = s.documents.find((f) => f.documentId === did);
+      if (!s.project || !this.owns(s.link) || !saved || !doc.file ||
+          (saved.serverDocumentRevision ?? 0) > doc.file.documentRevision) return false;
+      const meta = metaOf(pid, doc, saved);
+      let changed = saved.serverDocumentRevision !== meta.serverDocumentRevision;
+      const localFrames = new Map(s.frames.filter((f) => f.documentId === did).map((f) => [frameKeyString(f), f]));
+      const localSync = new Map(s.sync.filter((f) => f.documentId === did).map((f) => [frameKeyString(f), f]));
+      let conflict = false;
+      const summaries = new Map(doc.dto.frames.map((f) => [frameKeyString(f), f]));
+      for (const remote of doc.frames) {
+        const key = frameKeyString(remote);
+        const sr = localSync.get(key);
+        const frame = localFrames.get(key);
+        if (sr && remote.serverRevision <= sr.serverRevision) continue;
+        if (frameDirty(frame, sr)) {
+          if (sr && !sr.blocked && !sr.pending) {
+            const details = summaries.get(key);
+            w.put('sync', { ...sr, blocked: 'conflict', conflictInfo: {
+              code: 'REVISION_CONFLICT', detail: {
+                currentRevision: remote.serverRevision,
+                updatedAt: details?.updatedAt, updatedBy: details?.updatedBy, source: details?.source,
+              },
+            } });
+            conflict = true;
+          }
           continue;
         }
-        const f = await this.api.getFrame(pid, did, sum, own).catch((err) => {
-          if (notFound(err) && !own.aborted) {
-            void this.checkGone(pid);
-            return null;
-          }
-          throw err;
-        });
-        if (f?.documentId !== did || !sameKey(f, sum) || f.revision !== sum.revision) return 'changed';
-        // R12 404(DEF-027): 리더가 R3를 걸었다. 전체 정리 없이 R6부터 다시 계획한다.
-        const content = await fromServerContent(f.content, read, own).catch((err) => {
-          if (notFound(err) && !own.aborted) return null;
-          throw err;
-        });
-        if (!content) return 'changed';
-        updates.push({ sum, localRevision: local.revision, remote: { ...f, content } });
+        putRemoteFrame(w, remote, (frame?.revision ?? 0) + 1);
+        changed = true;
       }
-      if (updates.length || conflicts.length) {
-        const confirmed = await this.api.getDocument(pid, own);
-        checkDocument(confirmed);
-        if (!sameDocument(dto, confirmed)) return 'changed';
+      if (changed) {
+        w.put('documents', meta);
+        if (s.project.activeDocumentId === did) w.selectDocument(s.project, meta);
       }
-      own.throwIfAborted();
-      for (const sum of conflicts) {
-        await this.store.atomic(pid, (s, w) => {
-          const fr = s.frames.find((x) => x.documentId === did && sameKey(x, sum));
-          const sr = s.sync.find((x) => x.documentId === did && sameKey(x, sum));
-          if (s.link?.userId !== this.user.id || s.link.hiddenAt || s.link.serverDocumentId !== did || s.link.blocked) return;
-          if (s.meta?.documentId !== did || !fr || !sr || sr.blocked || sr.pending || sr.serverRevision >= sum.revision) return;
-          if (!frameDirty(fr, sr)) return;
-          w.put('sync', {
-            ...sr,
-            blocked: 'conflict',
-            conflictInfo: { code: 'REVISION_CONFLICT', detail: { currentRevision: sum.revision, updatedAt: sum.updatedAt, updatedBy: sum.updatedBy, source: sum.source } },
-          });
-        }, own);
+      return changed || conflict;
+    }, own)).then(async (changed) => {
+      if (changed && !own.aborted) {
+        const conflict = (await this.store.listSync(pid, did)).some((row) => row.blocked);
+        if (conflict && !own.aborted) {
+          const blocked = this.blockedFiles.get(pid) ?? new Set<string>();
+          blocked.add(did);
+          this.blockedFiles.set(pid, blocked);
+          this.settle(pid, 'conflict');
+        }
       }
-      for (const { sum, localRevision, remote } of updates) {
-        const ok = await apply(() =>
-          this.store.atomic(
-            pid,
-            (s, w) => {
-              const fr = s.frames.find((x) => x.documentId === did && sameKey(x, sum));
-              const sr = s.sync.find((x) => x.documentId === did && sameKey(x, sum));
-              if (!s.link || s.link.userId !== this.user.id || s.link.hiddenAt || s.link.serverDocumentId !== did || s.link.blocked) return false;
-              if (s.meta?.documentId !== did || !fr || !sr || fr.revision !== localRevision || frameDirty(fr, sr)) return false;
-              if (sr.serverRevision >= remote.revision) return false; // 이미 확정한 revision보다 오래된 읽기로 되돌리지 않는다
-              const revision = fr.revision + 1;
-              w.put('frames', { ...fr, ...remote.content, revision, updatedAt: ms(remote.updatedAt) });
-              w.put('sync', { ...sr, serverRevision: remote.revision, syncedLocalRevision: revision, pending: null, blocked: null, conflictInfo: null });
-              return true;
-            },
-            own
-          )
-        );
-        changed ||= ok;
-      }
-    } else if (dto.documentId !== link.serverDocumentId && !link.pendingDocument && !link.blocked) {
-      // 다른 기기가 문서를 바꿨다. 깨끗하면 새 문서로 교체하고, 더러우면 문서를 막는다.
-      const before = await this.store.atomic(pid, (s) => ({ dirty: snapDirtyDoc(s), meta: s.meta }));
-      if (before.dirty) {
-        await this.store.setBlocked(pid, { code: 'DOCUMENT_REPLACED', detail: { currentDocumentId: dto.documentId } });
-        this.state.set(pid, 'conflict');
-        this.notify();
-      } else {
-        const doc = await this.readDocument(pid, own);
-        const ok = await apply(() =>
-          this.store.atomic(
-            pid,
-            (s, w) => {
-              if (!s.link || s.link.userId !== this.user.id || s.link.serverDocumentId !== link.serverDocumentId) return false;
-              if (s.link.pendingDocument || s.link.blocked || snapDirtyDoc(s)) return false;
-              if ((s.meta?.documentId ?? null) !== (before.meta?.documentId ?? null)) return false;
-              writeDoc(w, pid, doc, s);
-              w.put('links', { ...s.link, serverDocumentId: doc.dto.documentId, conflictInfo: null });
-              return true;
-            },
-            own
-          )
-        );
-        changed ||= ok;
-      }
-    }
-    return changed;
+      return changed;
+    });
   }
 
   /** 지금 차단된 대상(문서 우선, 활성 프레임 → 문서 순서의 첫 차단 프레임, §6) */
-  async conflict(pid: string, active: FrameKey | null): Promise<ConflictTarget | null> {
-    const [link, meta] = await Promise.all([this.store.getLink(pid), this.store.getWorkspace(pid)]);
+  async conflict(pid: string, active: FrameKey | null, documentId?: string): Promise<ConflictTarget | null> {
+    const [link, meta] = await Promise.all([this.store.getLink(pid), documentId ? this.store.getDocument(pid, documentId) : this.store.getWorkspace(pid)]);
     if (!link || link.userId !== this.user.id || link.hiddenAt) return null;
     const did = meta?.documentId ?? link.serverDocumentId ?? '';
-    if (link.blocked) return { projectId: pid, documentId: did, key: null, info: link.conflictInfo ?? null };
+    if (link.blocked && (!link.pendingDocument || link.pendingDocument.documentId === did)) return { projectId: pid, documentId: did, key: null, info: link.conflictInfo ?? null };
     if (!meta) return null;
     const rows = (await this.store.listSync(pid, meta.documentId)).filter((r) => r.blocked);
     if (!rows.length) return null;
@@ -1109,11 +1202,13 @@ export class CloudSync {
       throw err;
     });
     if (key && frame === 'replaced') {
+      if (!(await this.store.getLink(pid))?.pendingDocument)
+        throw new CloudError(404, 'NOT_FOUND', '시안 파일을 찾을 수 없어요.', null);
       // 같은 프레임이 아직 막혀 있으면 문서 충돌로 올리고, 창은 새 대상으로 갱신한다.
       await this.store.atomic(pid, (s, w) => {
         const link = s.link;
         if (!link || link.userId !== this.user.id || link.hiddenAt || link.blocked ||
-            link.serverDocumentId !== did || s.meta?.documentId !== did ||
+            link.pendingDocument?.documentId !== did ||
             !s.sync.some((r) => r.documentId === did && sameKey(r, key) && r.blocked)) return;
         w.put('links', { ...link, blocked: 'conflict', conflictInfo: { code: 'DOCUMENT_REPLACED', detail: null } });
       }, own);
@@ -1138,7 +1233,7 @@ export class CloudSync {
           const fr = s.frames.find((x) => x.documentId === did && sameKey(x, key));
           const sr = s.sync.find((x) => x.documentId === did && sameKey(x, key));
           // 막힌 행의 옛 pending은 409로 거절된 원문이다(커밋됐다면 재생 200). 새 saveId·본문으로 원자 교체한다.
-          if (!s.link || s.link.blocked || s.link.serverDocumentId !== did || !fr || !sr || !sr.blocked) return false;
+          if (!this.owns(s.link) || s.link.role === 'viewer' || !fr || !sr || !sr.blocked) return false;
           if (fr.revision !== local.revision) return false; // 그 사이 편집: 다시 계산
           w.put('sync', { ...sr, pending, blocked: null, conflictInfo: null });
           return true;
@@ -1146,6 +1241,9 @@ export class CloudSync {
         own
       );
       if (!ok) throw new Error('그 사이 내용이 바뀌었어요. 다시 시도해 주세요.');
+      const files = this.pendingFiles.get(pid) ?? new Map<string, number>();
+      files.set(did, (files.get(did) ?? 0) + 1);
+      this.pendingFiles.set(pid, files);
       this.state.set(pid, 'syncing');
       const out = await this.kick(pid);
       if (out instanceof Error) throw out;
@@ -1154,6 +1252,11 @@ export class CloudSync {
     // latest
     if (key && frame && frame !== 'replaced') {
       const content = await fromServerContent(frame.content, this.reader(pid), own);
+      const design = this.designDto(pid, did, await this.api.getDesignFile(pid, did, own));
+      const summary = design.frames.find((row) => sameKey(row, key));
+      if (!summary || summary.revision !== frame.revision)
+        throw new CloudError(409, 'REVISION_CONFLICT', '그 사이 내용이 바뀌었어요. 다시 시도해 주세요.', null);
+      const remote = recordOf(pid, did, summary, content);
       own.throwIfAborted();
       await this.locked(pid, () =>
         this.store.atomic(
@@ -1161,13 +1264,12 @@ export class CloudSync {
           (s, w) => {
             const fr = s.frames.find((x) => x.documentId === did && sameKey(x, key));
             const sr = s.sync.find((x) => x.documentId === did && sameKey(x, key));
-            if (!s.project || !s.link || s.link.userId !== this.user.id || s.meta?.documentId !== did || !fr || !sr || !sr.blocked)
+            if (!s.project || !s.link || s.link.userId !== this.user.id || !s.documents.some((d) => d.documentId === did) || !fr || !sr || !sr.blocked)
               throw new Error('그 사이 내용이 바뀌었어요. 다시 시도해 주세요.');
-            this.copy(s, w);
+            this.copy(s, w, did);
             const revision = fr.revision + 1;
-            w.put('frames', { ...fr, ...content, revision, updatedAt: ms(frame.updatedAt) });
             // 이 프레임의 차단만 푼다. 다른 프레임과 파츠 pending은 그대로.
-            w.put('sync', { ...sr, serverRevision: frame.revision, syncedLocalRevision: revision, pending: null, blocked: null, conflictInfo: null });
+            putRemoteFrame(w, remote, revision);
           },
           own
         )
@@ -1207,15 +1309,20 @@ export class CloudSync {
   }
 
   /** 복구 사본(§6): 현재 로컬 문서·프레임·완전한 파츠를 새 id로 복제하고 원래 계정에 귀속한다. 연결·sync 없음. */
-  private copy(s: Snap, w: Writer) {
+  private copy(s: Snap, w: Writer, documentId = s.meta?.documentId) {
     if (recoverGate.fail) throw new Error('복구 사본을 만들지 못했어요(테스트).');
     const id = crypto.randomUUID(),
       did = crypto.randomUUID(),
       now = Date.now();
-    w.add('projects', { id, name: copyName(s.project!.name), createdAt: now, updatedAt: now, recoveredForUserId: this.user.id } satisfies Project);
-    if (s.meta) {
-      w.put('workspaces', { ...s.meta, projectId: id, documentId: did, updatedAt: now });
-      for (const f of s.frames) if (f.documentId === s.meta.documentId) w.put('frames', { ...f, projectId: id, documentId: did });
+    const project: Project = { id, name: copyName(s.project!.name), createdAt: now, updatedAt: now, recoveredForUserId: this.user.id };
+    w.add('projects', project);
+    const source = s.documents.find((d) => d.documentId === documentId);
+    if (source) {
+      const { pendingCreate: _pending, serverDocumentRevision: _remote, ...local } = source;
+      const meta = { ...local, projectId: id, documentId: did, fileKey: 'file-' + did, updatedAt: now };
+      w.add('documents', meta);
+      w.selectDocument(project, meta);
+      for (const f of s.frames) if (f.documentId === source.documentId) w.put('frames', { ...f, projectId: id, documentId: did });
     }
     const ops = s.link?.partOps ?? {};
     for (const p of s.parts) if (!hidden(ops[p.id])) w.put('parts', { ...p, id: crypto.randomUUID(), projectId: id });
@@ -1234,6 +1341,8 @@ export class CloudSync {
         return 'removed' as const;
       }
       w.delete('links', pid);
+      for (const { pendingCreate: _pending, serverDocumentRevision: _remote, ...doc } of s.documents)
+        w.put('documents', doc);
       for (const r of s.sync) w.delete('sync', frameKeyPath(r));
       const ops = s.link.partOps ?? {};
       for (const p of s.parts) if (hidden(ops[p.id])) w.delete('parts', p.id);
@@ -1262,9 +1371,8 @@ export class CloudSync {
           await this.api.createProject(id, projectName, signal);
           return this.store.atomic(id, (s, w) => {
             if (!s.project) throw new Error('프로젝트를 찾을 수 없어요.');
-            if (s.link) return s.link;
-            if (s.documentCount > 1)
-              throw new Error('여러 시안 파일을 담은 프로젝트는 아직 올릴 수 없어요.');
+            if (this.owns(s.link)) return s.link;
+            if (s.link) throw new CloudError(409, 'ID_CONFLICT', '이미 연결된 프로젝트예요.', null);
             const ops: Record<string, PartOp> = {};
             for (const p of s.parts) ops[p.id] = { kind: 'put', body: null, deleteAfterPut: false };
             const l: Link = {
@@ -1285,7 +1393,7 @@ export class CloudSync {
               w.put('projects', plain);
             }
             return l;
-          });
+          }, signal);
         });
         this.linked(link);
         const out = await this.kick(id);
@@ -1324,9 +1432,47 @@ export class CloudSync {
   }
 }
 
-/** 문서 부분만의 더러움(파츠 큐 제외, §5-4: 파츠 미반영만 있으면 깨끗한 문서를 갱신할 수 있다) */
-function snapDirtyDoc(s: Snap) {
-  return snapDirty({ ...s, parts: [], link: s.link && { ...s.link, partOps: {}, partsInitialized: true } });
+const invalidFile = () => new CloudError(0, 'INVALID_RESPONSE', '시안 파일 응답 형식이 올바르지 않아요.', null);
+const FILE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function checkFile(pid: string, file: FileSummary) {
+  if (!file || file.projectId !== pid || typeof file.documentId !== 'string' || !FILE_ID.test(file.documentId) ||
+      typeof file.fileKey !== 'string' || typeof file.title !== 'string' ||
+      !['single', 'spec'].includes(file.kind) || !['user', 'ai'].includes(file.source) ||
+      !Number.isSafeInteger(file.documentRevision) || file.documentRevision < 1 ||
+      Number.isNaN(Date.parse(file.createdAt)) || Number.isNaN(Date.parse(file.updatedAt))) throw invalidFile();
+  return file;
+}
+
+function metaOf(pid: string, doc: RemoteDoc, previous?: DocumentRecord): DocumentRecord {
+  const file = doc.file!;
+  const dto = doc.dto;
+  const keys = frameKeys({ kind: file.kind, variants: dto.variants });
+  const preferred = dto.variants.find((v) => v.recommended) ?? dto.variants[0];
+  const activeFrame = previous && keys.some((key) => sameKey(key, previous.activeFrame))
+    ? previous.activeFrame
+    : { variantId: preferred?.id ?? 'single' as const, stateId: 'default' };
+  return {
+    projectId: pid, documentId: file.documentId, fileKey: file.fileKey, title: file.title, kind: file.kind,
+    specVersion: dto.specVersion, variants: dto.variants, activeFrame,
+    createdAt: ms(file.createdAt), updatedAt: ms(file.updatedAt), serverDocumentRevision: file.documentRevision,
+    documentRevision: (previous?.documentRevision ?? 0) + 1,
+  };
+}
+
+function putRemoteFrame(w: Writer, { serverRevision, ...frame }: RemoteDoc['frames'][number], revision: number) {
+  w.put('frames', { ...frame, revision });
+  w.put('sync', {
+    projectId: frame.projectId, documentId: frame.documentId, variantId: frame.variantId, stateId: frame.stateId,
+    serverRevision, syncedLocalRevision: revision, pending: null, blocked: null,
+  } satisfies SyncRecord);
+}
+
+function writeFile(w: Writer, pid: string, doc: RemoteDoc, previous?: DocumentRecord) {
+  const meta = metaOf(pid, doc, previous);
+  w.add('documents', meta);
+  for (const frame of doc.frames) putRemoteFrame(w, frame, 1);
+  return meta;
 }
 
 function sameDocument(a: DocumentDto, b: DocumentDto) {
@@ -1364,8 +1510,8 @@ function recordOf(
  */
 function writeDoc(w: Writer, pid: string, doc: RemoteDoc, s: Snap | null) {
   if (s) {
-    for (const f of s.frames) w.delete('frames', frameKeyPath(f));
-    for (const r of s.sync) w.delete('sync', frameKeyPath(r));
+    for (const f of s.frames) if (f.documentId === s.meta?.documentId) w.delete('frames', frameKeyPath(f));
+    for (const r of s.sync) if (r.documentId === s.meta?.documentId) w.delete('sync', frameKeyPath(r));
   }
   const dto = doc.dto;
   if (!dto.documentId || !dto.kind) {

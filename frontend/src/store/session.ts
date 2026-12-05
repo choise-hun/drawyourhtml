@@ -223,8 +223,18 @@ export class ProjectSession {
   }
 
   get deviceFiles() {
-    return !!(this.deviceFilesEnabled && this.store && this.active &&
-      !this.links.has(this.active.id) && this.visible(this.active));
+    return !!(this.store && this.active && this.visible(this.active) &&
+      (this.deviceFilesEnabled || this.linkOf(this.active.id)));
+  }
+
+  get readOnlyProject() {
+    return this.linkOf(this.active?.id)?.role === 'viewer';
+  }
+
+  get isPublishedDocument() {
+    const doc = this.doc;
+    return !!(doc && ('serverDocumentRevision' in doc ||
+      this.linkOf(doc.projectId)?.serverDocumentId === doc.documentId));
   }
 
   fileContext() {
@@ -234,11 +244,17 @@ export class ProjectSession {
   async readDocuments(projectId: string) {
     const scope = this.fileContext();
     if (!this.deviceFiles || this.active?.id !== projectId) return null;
-    const rows = await this.need().listDocuments(projectId);
+    const cloud = this.cloud;
+    const local = await this.need().listDocuments(projectId);
+    const online = cloud && this.linkOf(projectId) && navigator.onLine;
+    const remote = online ? await cloud.sync.fileList(projectId, cloud.sync.signal) : [];
+    const rows = new Map(local.map((f) => [f.documentId, f]));
+    for (const row of remote) rows.set(row.documentId, row);
     if (this.disposed || scope !== this.fileContext()) return null;
-    this.documents = rows;
+    this.documents = [...rows.values()].sort((a, b) => b.updatedAt - a.updatedAt ||
+      a.documentId.localeCompare(b.documentId));
     this.notify();
-    return rows;
+    return this.documents;
   }
 
   private rememberDocument() {
@@ -252,6 +268,7 @@ export class ProjectSession {
     if (!this.deviceFiles || this.active?.id !== projectId || this.busy || this.switching)
       return Promise.resolve(false);
     if (this.frame && this.doc?.documentId === documentId) return Promise.resolve(true);
+    this.refreshCtl?.abort();
     return this.run(async (gen) => {
       const job = new AbortController();
       this.documentJob = job;
@@ -260,11 +277,17 @@ export class ProjectSession {
         const store = this.need();
         if (!(await this.flush())) return false;
         job.signal.throwIfAborted();
-        const doc = await store.getDocument(projectId, documentId);
+        const cloud = this.linkOf(projectId) ? this.cloud : null;
+        const signal = cloud ? AbortSignal.any([job.signal, cloud.sync.signal]) : job.signal;
+        let doc = await store.getDocument(projectId, documentId);
+        if (!doc && cloud) {
+          await cloud.sync.cacheFile(projectId, documentId, signal);
+          doc = await store.getDocument(projectId, documentId);
+        }
         if (!doc) throw new StorageError('시안 파일을 찾을 수 없어요.');
         const slots = new Map(this.documentSlots.get(documentId));
         const slot = await this.resolve(doc, doc.activeFrame, slots);
-        await store.putActiveDocument(doc, job.signal);
+        await store.putActiveDocument(doc, signal, cloud?.user.id);
         if (this.disposed || gen !== this.gen) return false;
         this.interrupt();
         this.rememberDocument();
@@ -281,7 +304,57 @@ export class ProjectSession {
         this.documentJob = undefined;
         this.editor.setLocked(false);
       }
-    }).then((ok) => ok === true);
+    }).then((ok) => {
+      if (ok && this.active?.id === projectId && this.doc?.documentId === documentId)
+        void this.refreshActive(projectId);
+      return ok === true;
+    });
+  }
+
+  /** 링크는 계정 권한과 정확한 파일을 서버에서 확인한 뒤에만 편집기로 전환한다. */
+  async openCloudFile(projectId: string, documentId: string): Promise<'opened' | 'login' | 'missing' | 'failed' | 'cancelled'> {
+    const cloud = this.cloud;
+    if (!cloud || cloud.sync.stopped) return 'cancelled';
+    this.cancelOpen();
+    const ctl = new AbortController();
+    this.openCtl = ctl;
+    const signal = AbortSignal.any([ctl.signal, cloud.sync.signal]);
+    const gen = this.gen;
+    try {
+      const project = await cloud.api.getProject(projectId, signal);
+      if (project.id !== projectId) return 'missing';
+      const local = await this.need().getLink(projectId);
+      if (local && (local.userId !== cloud.user.id || local.hiddenAt)) return 'missing';
+      if (!local && this.allIds.has(projectId)) return 'missing';
+      if (local) await cloud.sync.cacheFile(projectId, documentId, signal, project.role);
+      else {
+        await cloud.sync.install(project, signal, documentId);
+      }
+      if (signal.aborted || this.gen !== gen || this.cloud !== cloud) return 'cancelled';
+      const outcome = await this.run(async (activeGen) => {
+        if (signal.aborted || this.cloud !== cloud) return false;
+        if (!(await this.flush()) || signal.aborted || activeGen !== this.gen) return false;
+        const store = this.need();
+        const projects = await this.reload(activeGen);
+        const target = projects.find((p) => p.id === projectId);
+        const doc = await store.getDocument(projectId, documentId);
+        if (!target || !doc || activeGen !== this.gen) return false;
+        await store.putActiveDocument(doc, signal, cloud.user.id);
+        if (signal.aborted || activeGen !== this.gen) return false;
+        this.interrupt();
+        this.parked = false;
+        await this.open(target, activeGen);
+        return this.active?.id === projectId && this.doc?.documentId === documentId;
+      });
+      return outcome ? 'opened' : signal.aborted ? 'cancelled' : 'failed';
+    } catch (err) {
+      if (signal.aborted || this.cloud !== cloud || this.gen !== gen) return 'cancelled';
+      if (err instanceof CloudError && err.status === 401) return 'login';
+      if (err instanceof CloudError && [403, 404].includes(err.status)) return 'missing';
+      return 'failed';
+    } finally {
+      if (this.openCtl === ctl) this.openCtl = null;
+    }
   }
 
   private run<T>(op: (gen: number) => Promise<T>): Promise<T | undefined> {
@@ -425,9 +498,10 @@ export class ProjectSession {
     this.refreshCtl?.abort();
     const ctl = new AbortController();
     this.refreshCtl = ctl;
+    const documentId = this.doc?.documentId;
     const apply = (commit: () => Promise<boolean>) =>
       this.serial(async () => {
-        if (ctl.signal.aborted || cloud !== this.cloud || this.active?.id !== pid || this.switching || this.busy)
+        if (ctl.signal.aborted || cloud !== this.cloud || this.active?.id !== pid || this.doc?.documentId !== documentId || this.switching || this.busy)
           return false;
         if (this.historyView) {
           // 이력 미리보기 중에는 캔버스를 바꾸지 않는다. 미리보기를 끝낼 때 다시 확인한다.
@@ -447,7 +521,7 @@ export class ProjectSession {
         }
       }).then((ok) => ok === true);
     const job = cloud.sync
-      .refresh(pid, ctl.signal, apply)
+      .refresh(pid, ctl.signal, apply, documentId)
       .then(() => undefined)
       .catch((err) => {
         if (ctl.signal.aborted || cloud !== this.cloud || (err as Error)?.name === 'AbortError') return;
@@ -544,7 +618,7 @@ export class ProjectSession {
     const cloud = this.cloud,
       pid = this.active?.id;
     if (!cloud || !pid || !this.linkOf(pid)) return null;
-    return cloud.sync.conflict(pid, this.frameKey);
+    return cloud.sync.conflict(pid, this.frameKey, this.doc?.documentId);
   }
   /**
    * 충돌 해결(§6). 편집을 잠그고 flush한 뒤 반영 줄에 맡긴다. 끝나면 목록(복구 사본)과 화면을 다시 연다.
@@ -552,9 +626,10 @@ export class ProjectSession {
    */
   resolveConflict(target: ConflictTarget, choice: 'latest' | 'overwrite', signal: AbortSignal) {
     const cloud = this.cloud;
-    if (!cloud || this.active?.id !== target.projectId) return Promise.reject(new Error('다른 프로젝트로 바뀌었어요.'));
+    if (!cloud || this.active?.id !== target.projectId || this.doc?.documentId !== target.documentId) return Promise.reject(new Error('다른 프로젝트로 바뀌었어요.'));
     let failure: unknown = null;
     const job = this.serial(async () => {
+      if (cloud !== this.cloud || this.doc?.documentId !== target.documentId) return undefined;
       this.editor.setLocked(true);
       try {
         if (!(await this.flush())) throw new StorageError('이 기기에 먼저 저장하지 못했어요. 다시 시도해 주세요.');
@@ -589,7 +664,7 @@ export class ProjectSession {
     if (!cloud || !store || !pid || !key || !did || !this.linkOf(pid)) return null;
     const target = await store.atomic(pid, (s) => {
       const link = s.link;
-      if (!link || link.userId !== cloud.user.id || link.hiddenAt || link.serverDocumentId !== did) return null;
+      if (!link || link.userId !== cloud.user.id || link.hiddenAt) return null;
       if (s.meta?.documentId !== did) return null;
       const fr = s.frames.find((x) => x.documentId === did && same(x, key));
       const sr = s.sync.find((x) => x.documentId === did && same(x, key));
@@ -599,10 +674,10 @@ export class ProjectSession {
         documentId: did,
         key,
         serverRevision: sr.serverRevision,
-        dirty: frameDirty(fr, sr) || !!link.blocked || !!link.pendingDocument,
+        dirty: frameDirty(fr, sr) || link.pendingDocument?.documentId === did,
       };
     });
-    if (!target || cloud !== this.cloud || this.active?.id !== pid) return null;
+    if (!target || cloud !== this.cloud || this.active?.id !== pid || this.doc?.documentId !== did || !this.frameKey || !same(this.frameKey, key)) return null;
     return { ...target, dirty: target.dirty || this.unsaved };
   }
 
@@ -732,6 +807,7 @@ export class ProjectSession {
   ): Promise<{ ok: true; revision: number } | { ok: false; reason: 'dirty' }> {
     const cloud = this.cloud;
     if (!cloud) throw new Error('로그인이 필요해요.');
+    if (this.readOnlyProject) throw new CloudError(403, 'READ_ONLY', '보기 권한이에요.', null);
     this.endHistoryPreview();
     if (!(await this.flush())) throw new StorageError('이 기기에 먼저 저장하지 못했어요. 다시 시도해 주세요.');
     const now = await this.historyTarget();
@@ -748,9 +824,9 @@ export class ProjectSession {
         { baseRevision: req.base, saveId: req.saveId },
         signal
       );
-      if (cloud === this.cloud && this.active?.id === target.projectId) {
+      if (cloud === this.cloud && this.active?.id === target.projectId && this.doc?.documentId === target.documentId) {
         await this.refreshActive(target.projectId);
-        if (cloud === this.cloud && this.active?.id === target.projectId) {
+        if (cloud === this.cloud && this.active?.id === target.projectId && this.doc?.documentId === target.documentId) {
           const after = await this.historyTarget();
           if (!after || !sameHistoryTarget(after, target) || after.serverRevision < res.revision) {
             throw new CloudError(0, 'NETWORK', '복원된 버전을 불러오지 못했어요. 다시 시도해 주세요.', null);
@@ -1137,6 +1213,7 @@ export class ProjectSession {
     this.cloud?.sync.dispose();
     this.openCtl?.abort();
     this.refreshCtl?.abort();
+    this.documentJob?.abort();
     this.partsCtl?.abort();
     this.thumbCtl.abort();
     this.thumbCtl = new AbortController();
@@ -1200,7 +1277,7 @@ export class ProjectSession {
     const store = this.need();
     const out: Project[] = [];
     for (const p of this.projects) {
-      if (this.links.has(p.id) || (await store.listDocuments(p.id)).length > 1) continue;
+      if (this.links.has(p.id)) continue;
       if ((await store.getWorkspace(p.id)) || (await store.countParts(p.id)) > 0) out.push(p);
     }
     return out;
@@ -1220,10 +1297,7 @@ export class ProjectSession {
           progress(++count);
           if (this.active?.id === id && !(await this.flush()))
             throw new StorageError('올리기 준비가 다른 작업에 밀렸어요. 다시 시도해 주세요.');
-          if ((await store.listDocuments(id)).length > 1)
-            throw new StorageError('여러 시안 파일을 담은 프로젝트는 아직 올릴 수 없어요.');
-          const meta = await store.getWorkspace(id);
-          if (meta && !UUID_RE.test(meta.documentId)) {
+          if ((await store.listDocuments(id)).some((doc) => !UUID_RE.test(doc.documentId))) {
             await store.rekeyDocument(id, crypto.randomUUID());
             if (gen === this.gen && this.active?.id === id) await this.open(this.active, gen);
           }
@@ -1239,6 +1313,8 @@ export class ProjectSession {
           const links = await store.listAllLinks();
           this.links = new Map(links.map((l) => [l.projectId, l]));
           linked = !!this.linkOf(holding ?? undefined);
+          if (this.active && this.linkOf(this.active.id) && gen === this.gen)
+            this.documents = await store.listDocuments(this.active.id);
         } finally {
           if (holding && (!linked || cloud.sync.stopped) && this.editLock?.pid === holding)
             await this.releaseEdit();
@@ -1354,16 +1430,16 @@ export class ProjectSession {
     if (linked && (!this.parked || this.editLock?.pid === project.id)) await this.holdEdit(project.id);
     else this.releaseEdit();
     const [doc, parts, rows, documents] = await Promise.all([
-      this.deviceFilesEnabled && !linked ? store.getActiveDocument(project.id) : store.getWorkspace(project.id),
+      this.deviceFilesEnabled || linked ? store.getActiveDocument(project.id) : store.getWorkspace(project.id),
       store.listParts(project.id),
       cloud && linked ? cloud.sync.partRows(project.id) : Promise.resolve(null),
-      this.deviceFilesEnabled && !linked ? store.listDocuments(project.id) : [],
+      this.deviceFilesEnabled || linked ? store.listDocuments(project.id) : [],
     ]);
     let slot: Slot | null = null,
       failure: unknown = null;
-    const sameParkedDocument = this.parked && this.active?.id === project.id && this.doc?.documentId === doc?.documentId;
-    const slots = sameParkedDocument ? new Map(this.slots) : new Map<string, Slot>();
-    const memo = sameParkedDocument && this.frame ? { ...this.frame, state: this.editor.snapshot() } : null;
+    const reuseSlots = (this.parked || !refresh) && this.active?.id === project.id && this.doc?.documentId === doc?.documentId;
+    const slots = reuseSlots ? new Map(this.slots) : new Map<string, Slot>();
+    const memo = reuseSlots && this.frame ? { ...this.frame, state: this.editor.snapshot() } : null;
     if (memo) slots.set(keyOf(memo.meta), memo);
     if (doc) {
       try {
@@ -1394,6 +1470,7 @@ export class ProjectSession {
 
   /** 편집기 내용이 바뀌었다는 신호. 디바운스 뒤 저장한다. */
   changed() {
+    if (this.readOnlyProject) return;
     if (!this.active || !this.store || !this.frame || this.historyView) return;
     // 충돌은 새로고침 전까지 유지한다: 재시도로 상대 탭의 저장을 덮어쓰지 않는다(R7).
     if (this.status === 'conflict') return;
@@ -1458,7 +1535,7 @@ export class ProjectSession {
     try {
       const revision = await store.putFrame(record, slot.revision);
       // 로컬 커밋이 끝났으니 반영 줄에 알린다(프레임이 바뀌었어도 커밋된 내용은 올려야 한다, E1).
-      this.cloud?.sync.saved(project.id);
+      this.cloud?.sync.saved(project.id, record.documentId);
       if (token !== this.token) return true;
       slot.revision = revision;
       this.saved = { board, nodes };
@@ -1610,7 +1687,7 @@ export class ProjectSession {
   }
 
   addImportedDocument(document: ImportedDocument, signal: AbortSignal): Promise<boolean> {
-    if (!this.deviceFiles || this.busy || this.switching) return Promise.resolve(false);
+    if (!this.deviceFiles || this.readOnlyProject || this.busy || this.switching) return Promise.resolve(false);
     return this.run(async (gen) => {
       const job = new AbortController();
       this.documentJob = job;
@@ -1709,11 +1786,11 @@ export class ProjectSession {
         updatedAt: now,
       };
       const file = documentRecord(meta, frames[0]?.board?.source.fileName ?? '시안 파일', false);
-      if (add) await this.need().insertDocument(file, frames, signal);
+      if (add) await this.need().insertDocument(file, frames, signal, this.linkOf(projectId)?.userId);
       else if (store) await store.replaceDocument(meta, frames, this.doc?.documentId ?? null, signal);
       committed = true;
       if (project) {
-        this.cloud?.sync.saved(project.id);
+        this.cloud?.sync.saved(project.id, documentId);
         this.dropThumb(project.id);
       }
       if (this.disposed || (project && this.active?.id !== project.id) ||

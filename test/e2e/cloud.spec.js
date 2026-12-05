@@ -166,21 +166,21 @@ test('C5 응답 유실: 같은 saveId·본문을 그대로 재전송(재생 200)
   expect(frame().content).toEqual(b.content);
 });
 
-test('C7 문서 교체: R7 응답 유실 → 편집 → 재시도는 재생 200, 그 편집은 R9로 따로 가서 서버 최종 = 마지막 편집', async ({
+test('C7 파일 추가: POST /documents 응답 유실 → 편집 → 재시도는 재생 200, 그 편집은 R9로 따로 가서 서버 최종 = 마지막 편집', async ({
   page,
 }) => {
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
-  const oldDoc = cloud.projects.get(pid).documentId;
+  const oldDoc = (await hook(page, 'frameState')).documentId;
+  const isFilePost = (req) => req.method === 'POST' && /\/projects\/[^/]+\/documents$/.test(req.path);
   let dropped = false;
   cloud.hooks.push((req) => {
-    if (isR7(req) && !dropped) {
+    if (isFilePost(req) && !dropped) {
       dropped = true;
       return 'drop-after';
     }
     return undefined;
   });
-  page.once('dialog', (d) => d.accept()); // 현재 편집 내용이 사라집니다
   await page.locator('input[type=file]').setInputFiles({
     name: 'next.html',
     mimeType: 'text/html',
@@ -190,90 +190,109 @@ test('C7 문서 교체: R7 응답 유실 → 편집 → 재시도는 재생 200,
   await expect(badge(page)).toHaveText(OFFLINE);
   const newDoc = (await hook(page, 'frameState')).documentId;
   expect(newDoc).not.toBe(oldDoc);
-  expect(cloud.projects.get(pid).documentId).toBe(newDoc); // 서버는 커밋했다
+  expect(cloud.projects.get(pid).documents.has(newDoc)).toBe(true); // 서버는 커밋했다
 
-  await nudge(page); // 로컬 저장(대기 중 재시도를 앞당기지 않음) → [다시 시도]: 같은 대응표로 R7 재시도(재생) → 편집분은 R9
+  await nudge(page); // 로컬 저장(대기 중 재시도를 앞당기지 않음) → [다시 시도]: 같은 원문으로 재생 → 편집분은 R9
   await retryAfterSave(page);
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
-  const r7 = cloud.log.filter(isR7).slice(-2);
-  expect(r7.map((l) => l.outcome)).toEqual(['dropped-after', 'replay']);
-  for (const l of r7) {
+  const posts = cloud.log.filter(isFilePost).slice(-2);
+  expect(posts.map((l) => l.outcome)).toEqual(['dropped-after', 'replay']);
+  for (const l of posts) {
     const body = JSON.parse(l.body);
     expect(body.documentId).toBe(newDoc);
-    expect(body.expectedDocumentId).toBe(oldDoc);
   }
   const r9 = cloud.log.filter(isR9);
   expect(r9).toHaveLength(1);
   expect(r9[0].path).toContain('/documents/' + newDoc + '/');
   expect(JSON.parse(r9[0].body).baseRevision).toBe(1);
-  const frame = [...cloud.projects.get(pid).frames.values()][0];
+  const frame = [...cloud.projects.get(pid).documents.get(newDoc).frames.values()][0];
   expect(frame.revision).toBe(2);
   const local = await hook(page, 'getScene');
   const moved = local.nodes.find((n) => n.change.status === 'modified');
   expect(frame.content.nodes.find((n) => n.id === moved.id).bbox.x).toBeCloseTo(moved.bbox.x, 5);
 });
 
-test('PR23 R7 재생에 앞선 서버 편집을 보존한다', async ({ page }) => {
+test('PR23 파일 생성 재생에 앞선 서버 편집을 보존한다', async ({ page }) => {
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
-  cloud.hooks.push((req) => isR7(req) && 'drop-after');
-  await importReplacement(page, 'replay.html');
+  const isFilePost = (req) => req.method === 'POST' && /\/projects\/[^/]+\/documents$/.test(req.path);
+  let dropped = false;
+  cloud.hooks.push((req) => (isFilePost(req) && !dropped ? ((dropped = true), 'drop-after') : undefined));
+  const newDoc = await importReplacement(page, 'replay.html');
   await expect(badge(page)).toHaveText(OFFLINE);
-  cloud.hooks.pop();
 
-  const frame = [...cloud.projects.get(pid).frames.values()][0];
+  const frame = [...cloud.projects.get(pid).documents.get(newDoc).frames.values()][0];
   frame.revision = 2;
   frame.content.nodes[0].bbox.x += 150;
   const otherContent = structuredClone(frame.content);
   await nudge(page);
   await retryAfterSave(page);
   await expect(badge(page)).toHaveText(CONFLICT);
-  expect(cloud.log.filter(isR7).at(-1).outcome).toBe('replay');
+  expect(cloud.log.filter(isFilePost).at(-1).outcome).toBe('replay');
   expect(frame.revision).toBe(2);
   expect(frame.content).toEqual(otherContent);
   expect(await hook(page, 'saveStatus')).toBe('saved');
 });
 
 for (const drop of ['drop-after', 'drop-before']) {
-  test(`PR23 다음 가져오기는 R7 응답 유실을 복구한다 (${drop})`, async ({ page }) => {
+  test(`PR23 다음 파일 가져오기는 생성 응답 유실을 복구한다 (${drop})`, async ({ page }) => {
     const cloud = await installFakeCloud(page);
     const pid = await loginAndUpload(page);
-    const original = cloud.projects.get(pid).documentId;
-    cloud.hooks.push((req) => isR7(req) && drop);
+    await hook(page, 'retryUnit', 1e7);
+    const isFilePost = (req) => req.method === 'POST' && /\/projects\/[^/]+\/documents$/.test(req.path);
+    let dropped = false;
+    cloud.hooks.push((req) => (isFilePost(req) && !dropped ? ((dropped = true), drop) : undefined));
     const middle = await importReplacement(page, 'middle.html');
     await expect(badge(page)).toHaveText(OFFLINE);
-    expect(cloud.projects.get(pid).documentId).toBe(drop === 'drop-after' ? middle : original);
-    cloud.hooks.pop();
+    expect(cloud.projects.get(pid).documents.has(middle)).toBe(drop === 'drop-after');
 
     const latest = await importReplacement(page, 'latest.html');
-    await retryAfterSave(page);
+    await expect.poll(() => hook(page, 'saveStatus')).toBe('saved');
+    await page.getByRole('button', { name: /^시안 파일 목록/ }).click();
+    await page.getByRole('navigation', { name: '시안 파일' }).getByRole('button', { name: /middle\.html/ }).click();
+    await expect.poll(() => cloud.projects.get(pid).documents.has(middle) && cloud.projects.get(pid).documents.has(latest)).toBe(true);
     await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
-    const doc = cloud.projects.get(pid);
-    expect(doc.documentId).toBe(latest);
-    const accepted = cloud.log.filter(isR7).at(-1);
-    expect(accepted.status).toBe(200);
-    expect(JSON.parse(accepted.body).expectedDocumentId).toBe(drop === 'drop-after' ? middle : original);
+    const docs = cloud.projects.get(pid).documents;
+    const accepted = cloud.log.filter(isFilePost).filter((l) => JSON.parse(l.body).documentId === middle).at(-1);
+    expect(accepted.status).toBe(drop === 'drop-after' ? 200 : 201);
   });
 }
 
-test('PR23 응답 유실 뒤 다른 클라이언트가 가져온 문서는 덮어쓰지 않는다', async ({ page }) => {
+test('PR23 구형 R7 pendingDocument 응답 유실 뒤 다른 클라이언트가 교체한 문서는 덮어쓰지 않는다', async ({ page }) => {
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
-  cloud.hooks.push((req) => isR7(req) && 'drop-after');
-  await importReplacement(page, 'middle.html');
-  await expect(badge(page)).toHaveText(OFFLINE);
-  cloud.hooks.pop();
-
-  const project = cloud.projects.get(pid);
+  const oldDoc = (await hook(page, 'frameState')).documentId;
+  const newDoc = '00000000-0000-4000-8000-000000000099';
   const externalDoc = '00000000-0000-4000-8000-000000000023';
+  const project = cloud.projects.get(pid);
   project.documentId = externalDoc;
-  const previousRequests = cloud.log.filter(isR7).length;
-  const localDoc = await importReplacement(page, 'latest.html');
-  await retryAfterSave(page);
+  // 구형 브라우저 R7 대기 상태(link.pendingDocument)를 시드해 R7 호환 경로를 검증한다.
+  await page.evaluate(async ({ pid, oldDoc, newDoc }) => {
+    const db = await new Promise((res, rej) => {
+      const r = indexedDB.open('drawyourhtml_v1');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    const tx = db.transaction(['links', 'documents', 'frames', 'projects'], 'readwrite');
+    const link = await new Promise((res) => { const g = tx.objectStore('links').get(pid); g.onsuccess = () => res(g.result); });
+    const doc = await new Promise((res) => { const g = tx.objectStore('documents').get([pid, oldDoc]); g.onsuccess = () => res(g.result); });
+    const frame = await new Promise((res) => { const g = tx.objectStore('frames').get([pid, oldDoc, 'single', 'default']); g.onsuccess = () => res(g.result); });
+    const proj = await new Promise((res) => { const g = tx.objectStore('projects').get(pid); g.onsuccess = () => res(g.result); });
+    tx.objectStore('documents').put({ ...doc, documentId: newDoc, fileKey: 'file-' + newDoc });
+    tx.objectStore('frames').put({ ...frame, documentId: newDoc });
+    tx.objectStore('projects').put({ ...proj, activeDocumentId: newDoc });
+    tx.objectStore('links').put({
+      ...link,
+      pendingDocument: { documentId: newDoc, expectedDocumentId: oldDoc, supersededIds: [], localRevisions: { 'single/default': frame.revision } },
+    });
+    await new Promise((res) => (tx.oncomplete = res));
+    db.close();
+  }, { pid, oldDoc, newDoc });
+  await page.reload();
+  await idle(page);
   await expect(badge(page)).toHaveText(CONFLICT);
-  expect(localDoc).not.toBe(externalDoc);
   expect(project.documentId).toBe(externalDoc);
-  expect(cloud.log.filter(isR7).slice(previousRequests).map((req) => req.status)).toEqual([409]);
+  expect(cloud.log.filter(isR7).at(-1).status).toBe(409);
 });
 
 test('PR23 로그인한 탭에서 다른 계정의 OAuth 완료를 반영한다', async ({ page, context }) => {
@@ -327,11 +346,12 @@ test('PR23 프로젝트 줄에서 올리는 동안 이름 변경과 삭제를 �
 
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  cloud.beforeResponse = (req) => isR7(req) ? held : undefined;
+  const filePost = (req) => req.method === 'POST' && /\/projects\/[^/]+\/documents$/.test(req.path);
+  cloud.beforeResponse = (req) => filePost(req) ? held : undefined;
   await uploadProject(page);
   try {
     // 서버 문서는 이미 생겼고, 업로드 응답은 아직 클라이언트에 도착하지 않았다.
-    await expect.poll(() => cloud.projects.get(pid)?.documentId).toBeTruthy();
+    await expect.poll(() => cloud.projects.get(pid)?.documents?.size ?? 0).toBeGreaterThan(0);
     const menu = await openProjectMenu(page);
     await expect(menu.getByRole('menuitem', { name: '이름 변경' })).toHaveAttribute('aria-disabled', 'true');
     await expect(menu.getByRole('menuitem', { name: '프로젝트 삭제' })).toHaveAttribute('aria-disabled', 'true');
@@ -468,12 +488,13 @@ test('C3 legacy: IndexedDB v1 레코드(legacy) → 로그인·올리기 → UUI
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
     });
+    const legId = '11111111-1111-4111-8111-111111111111';
     const wtx = v1.transaction(['projects', 'workspaces'], 'readwrite');
-    wtx.objectStore('projects').put({ id: 'p-leg', name: '레거시 프로젝트', createdAt: 1000, updatedAt: 2000 });
-    wtx.objectStore('workspaces').put({ projectId: 'p-leg', board: f.board, nodes: f.nodes, updatedAt: 2000 });
+    wtx.objectStore('projects').put({ id: legId, name: '레거시 프로젝트', createdAt: 1000, updatedAt: 2000 });
+    wtx.objectStore('workspaces').put({ projectId: legId, board: f.board, nodes: f.nodes, updatedAt: 2000 });
     await new Promise((res) => (wtx.oncomplete = res));
     v1.close();
-    localStorage.setItem('dyh:activeProjectId', 'p-leg');
+    localStorage.setItem('dyh:activeProjectId', legId);
     localStorage.removeItem('dyh:openTabs');
   });
 
@@ -493,7 +514,7 @@ test('C3 legacy: IndexedDB v1 레코드(legacy) → 로그인·올리기 → UUI
 
   const docId = (await hook(page, 'frameState')).documentId;
   expect(docId).toMatch(/^[0-9a-f-]{36}$/);
-  expect(cloud.projects.get('p-leg').documentId).toBe(docId);
+  expect(cloud.projects.get('11111111-1111-4111-8111-111111111111').documentId).toBe(docId);
 
   const legacyCount = await page.evaluate(async () => {
     const db = await new Promise((res, rej) => {
@@ -743,6 +764,7 @@ test('C10 로그아웃·한도·보관: 서버 9개→2개 올리기(1개 한도
     db.close();
   });
 
+  await page.evaluate(() => history.replaceState(null, '', '/'));
   await page.reload();
   await idle(page);
   const afterPurge = await page.evaluate(async () => {
@@ -945,16 +967,19 @@ test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A�
   await expect(remoteCard(b, pid)).toContainText('다른 기기');
   await expect(remoteCard(b, qid)).toContainText('다른 기기');
 
-  // ① R8 보류 중 다른 대상(Q) 선택 → 앞선 열기 취소: pid 설치 0건, Q만 열림
-  const r8 = hold(cloud, (e) => isGet(e, /\/frames\//) && e.path.includes(pid));
+  // ① R13 보류 중 다른 대상(Q) 선택 → 앞선 열기 취소: pid 설치 0건, Q만 열림
+  const r13 = hold(cloud, (e) => isGet(e, /\/parts$/) && e.path.includes(pid));
   await remoteCard(b, pid).locator('.home-open').click();
-  await expect.poll(() => r8.hit()).toBe(true);
+  await expect.poll(() => r13.hit()).toBe(true);
   await expect(remoteCard(b, pid).getByText('내려받는 중…')).toBeVisible();
   await remoteCard(b, qid).locator('.home-open').click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(qid);
-  r8.release();
+  await idle(b);
+  await b.getByRole('navigation', { name: '시안 파일' }).locator('.design-file').first().click();
+  await expect(b.getByRole('button', { name: /^시안 파일 목록 · / })).toBeVisible();
+  r13.release();
+  await expect.poll(() => r13.done()).toBe(true);
   await expect.poll(async () => (await hook(b, 'getScene'))?.source.fileName).toBe('q.html');
-  await expect.poll(() => r8.done()).toBe(true);
   await idle(b);
   let db = await readIdb(b);
   expect(db.projects.map((p) => p.id)).not.toContain(pid);
@@ -964,10 +989,11 @@ test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A�
   // ② R12 보류 중 계정 A→B(u2) 교체 → 늦은 응답 뒤에도 u2 화면·목록·IDB에 u1 자료 0, u1 자산을 u2 토큰으로 요청 0
   await b.locator(`#project-tab-${home}`).click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(home);
+  const pidDoc = cloud.projects.get(pid).documentId;
   const r12 = hold(cloud, (e) => isGet(e, /\/assets\//) && e.path.includes(pid));
-  await openHome(b);
-  await remoteCard(b, pid).locator('.home-open').click();
+  await b.goto(`/?projectId=${pid}&documentId=${pidDoc}`);
   await expect.poll(() => r12.hit()).toBe(true);
+  await b.evaluate(() => history.replaceState(null, '', '/'));
   const other = await switchAccount(ctx, cloud, 'u2');
   await expect(b.getByRole('button', { name: '계정: Lee' })).toBeVisible();
   await idle(b);
@@ -1002,11 +1028,15 @@ test('D2 늦은 응답·계정 교체: R8·R12·R14 보류 중 대상 전환·A�
   await other.evaluate(() => localStorage.setItem('dyh-fake-user', 'u1'));
   await other.goto('/?code=fake-google');
   await expect(b.getByRole('button', { name: '계정: Kim' })).toBeVisible();
+  await b.goto('/');
   await idle(b);
   await openHome(b);
   await expect(remoteCard(b, pid)).toContainText('다른 기기');
   await remoteCard(b, pid).locator('.home-open').click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+  await idle(b);
+  await b.getByRole('navigation', { name: '시안 파일' }).locator('.design-file').first().click();
+  await expect(b.getByRole('button', { name: /^시안 파일 목록 · / })).toBeVisible();
   await expect.poll(async () => (await hook(b, 'getScene'))?.source.fileName).toBe('demo.html');
   await b.getByRole('tab', { name: /^파츠/ }).click();
   await expect.poll(() => hook(b, 'partRows')).toEqual([expect.objectContaining({ name: '버튼 파츠', cached: false })]);
@@ -1140,12 +1170,28 @@ test('D4 충돌 복구: 프레임·문서 경쟁, 사본 쓰기 실패는 무변
   expect(cloud.log.filter(isR9)).toHaveLength(r9count);
   expect(await hook(page, 'cloudStatus')).toBe('conflict');
 
-  // ⑥ 프레임 최신 불러오기로 정리 → 다른 기기의 문서 교체 → 로컬 편집 R9 409(DOCUMENT_REPLACED) → 문서 창: 덮어쓰기 버튼 0
+  // ⑥ 프레임 최신 불러오기로 정리 → 구형 R7 pendingDocument 상태에서의 DOCUMENT_REPLACED → 문서 창: 덮어쓰기 버튼 0
   await dialog.getByRole('button', { name: /최신 내용 불러오기/ }).click();
   await expect(dialog).toHaveCount(0);
   await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+  const prevDoc = (await hook(page, 'frameState')).documentId;
   const newDoc = cloud.replaceDocument(pid);
-  await nudge(page);
+  await page.evaluate(async ({ pid, prevDoc }) => {
+    const db = await new Promise((res, rej) => {
+      const r = indexedDB.open('drawyourhtml_v1');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    const tx = db.transaction(['links', 'sync'], 'readwrite');
+    const link = await new Promise((res) => { const g = tx.objectStore('links').get(pid); g.onsuccess = () => res(g.result); });
+    const sr = await new Promise((res) => { const g = tx.objectStore('sync').get([pid, prevDoc, 'single', 'default']); g.onsuccess = () => res(g.result); });
+    tx.objectStore('links').put({ ...link, pendingDocument: { documentId: prevDoc, expectedDocumentId: prevDoc, supersededIds: [], localRevisions: { 'single/default': sr.syncedLocalRevision } } });
+    tx.objectStore('sync').put({ ...sr, blocked: 'conflict', conflictInfo: { code: 'DOCUMENT_REPLACED', detail: null } });
+    await new Promise((res) => (tx.oncomplete = res));
+    db.close();
+  }, { pid, prevDoc });
+  await page.reload();
+  await idle(page);
   await expect(badge(page)).toHaveText(CONFLICT);
   await badge(page).click();
   await expect(dialog.getByRole('button')).toHaveText(['최신 내용 불러오기 (내 변경은 사본으로 보관)', '나중에 결정']);
@@ -1160,7 +1206,6 @@ test('D4 충돌 복구: 프레임·문서 경쟁, 사본 쓰기 실패는 무변
   db = await readIdb(page);
   expect(db.workspaces.find((w) => w.projectId === pid).documentId).toBe(newDoc);
   expect(db.links.find((l) => l.projectId === pid)).toMatchObject({ serverDocumentId: newDoc, blocked: null });
-  expect(db.frames.filter((f) => f.projectId === pid).map((f) => f.documentId)).toEqual([newDoc]);
   expect(copies()).toHaveLength(3);
   const copyIds = copies().map((p) => p.id);
 
@@ -1212,6 +1257,10 @@ test('D1 다른 기기에서 열기: single·파츠 전용 프로젝트 선택 �
     // 기기 B에서 pid 선택 → 열기 전까지 R14 호출 0건
     const r14Before = cloud.log.filter((l) => isGet(l, /\/parts\/[^/]+$/)).length;
     await remoteCard(b, pid).locator('.home-open').click();
+    await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+    await idle(b);
+    await b.getByRole('navigation', { name: '시안 파일' }).locator('.design-file').first().click();
+    await expect(b.getByRole('button', { name: /^시안 파일 목록 · / })).toBeVisible();
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
     expect((await hook(b, 'getScene')).source.fileName).toBe('demo.html');
     expect(cloud.log.filter((l) => isGet(l, /\/parts\/[^/]+$/)).length).toBe(r14Before);
@@ -1251,26 +1300,24 @@ test('D3: R8 응답 대기 중 문서가 바뀌면 오래된 프레임을 폐기
     await openHome(b);
     await remoteCard(b, pid).locator('.home-open').click();
     await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+    await idle(b);
+    await b.getByRole('navigation', { name: '시안 파일' }).locator('.design-file').first().click();
+    await expect(b.getByRole('button', { name: /^시안 파일 목록 · / })).toBeVisible();
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
-    const beforeDoc = (await readIdb(b)).workspaces.find((w) => w.projectId === pid).documentId;
+    const beforeDoc = (await hook(b, 'frameState')).documentId;
     cloud.bump(pid);
     const r8Gate = hold(cloud, (l) => isGet(l, /\/frames\//));
-    let replacement;
     try {
       await b.evaluate(() => window.dispatchEvent(new Event('online')));
       await expect.poll(r8Gate.hit).toBe(true);
-      replacement = cloud.replaceDocument(pid);
-      expect(replacement).not.toBe(beforeDoc);
+      cloud.bump(pid); // R8 대기 중 서버 revision이 한 번 더 오른다 → 오래된 R8 폐기 후 재계획
     } finally {
       r8Gate.release();
     }
 
     await expect.poll(async () =>
-      (await readIdb(b)).workspaces.find((w) => w.projectId === pid).documentId
-    ).toBe(replacement);
-    const afterDb = await readIdb(b);
-    expect(afterDb.frames.filter((f) => f.projectId === pid).map((f) => f.documentId)).toEqual([replacement]);
-    expect(afterDb.sync.find((r) => r.projectId === pid).serverRevision).toBe(1);
+      (await readIdb(b)).sync.find((r) => r.projectId === pid && r.documentId === beforeDoc)?.serverRevision
+    ).toBe(3);
   } finally {
     await devB.ctx.close();
   }
@@ -1472,6 +1519,10 @@ test('DEF-027: R12·R14 404 → R3 확인, R3 200이면 보존·R13 갱신(그 �
   try {
     await openHome(b);
     await remoteCard(b, pid).locator('.home-open').click();
+    await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+    await idle(b);
+    await b.getByRole('navigation', { name: '시안 파일' }).locator('.design-file').first().click();
+    await expect(b.getByRole('button', { name: /^시안 파일 목록 · / })).toBeVisible();
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
     await idle(b);
     const frames = (await readIdb(b)).frames.filter((f) => f.projectId === pid);
@@ -1532,7 +1583,7 @@ test('DEF-027: 갱신 중 프레임 자산 R12만 404면 R3로 확인하고 R6�
   const after = () => cloud.log.slice(start);
   await expect.poll(() => after().some((r) => isGet(r, /\/assets\/[0-9a-f]{64}$/) && r.status === 404)).toBe(true);
   await expect.poll(() => after().some((r) => r.method === 'GET' && r.path === `/projects/${pid}` && r.status === 200)).toBe(true);
-  await expect.poll(() => after().filter((r) => isGet(r, /\/document$/)).length).toBeGreaterThanOrEqual(2); // 재계획
+  await expect.poll(() => after().filter((r) => isGet(r, /\/documents\/[^/]+$/)).length).toBeGreaterThanOrEqual(2); // 재계획
   await idle(page);
   expect(await hook(page, 'activeProject')).toBe(pid);
   expect((await readIdb(page)).frames.filter((f) => f.projectId === pid)).toEqual(before);
@@ -1620,22 +1671,37 @@ test('PR27: 활성 로컬 프로젝트를 올리면 공유 편집 잠금을 얻�
 });
 
 for (const choice of [/최신 내용 불러오기/, /내 변경으로 덮어쓰기/]) {
-  test(`PR27: ${choice.source} 도중 문서가 교체되면 같은 창에서 문서 충돌을 해결한다`, async ({ page }) => {
+  test(`PR27: ${choice.source} 도중 구형 pendingDocument 문서가 교체되면 같은 창에서 문서 충돌을 해결한다`, async ({ page }) => {
     const cloud = await installFakeCloud(page);
     const pid = await loginAndUpload(page);
     cloud.bump(pid);
     await nudge(page);
     await expect(badge(page)).toHaveText(CONFLICT);
+    const prevDoc = (await hook(page, 'frameState')).documentId;
+    await page.evaluate(async ({ pid, prevDoc }) => {
+      const db = await new Promise((res, rej) => {
+        const r = indexedDB.open('drawyourhtml_v1');
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      const tx = db.transaction(['links', 'sync'], 'readwrite');
+      const link = await new Promise((res) => { const g = tx.objectStore('links').get(pid); g.onsuccess = () => res(g.result); });
+      const sr = await new Promise((res) => { const g = tx.objectStore('sync').get([pid, prevDoc, 'single', 'default']); g.onsuccess = () => res(g.result); });
+      tx.objectStore('links').put({ ...link, pendingDocument: { documentId: prevDoc, expectedDocumentId: prevDoc, supersededIds: [], localRevisions: { 'single/default': sr.syncedLocalRevision } } });
+      await new Promise((res) => (tx.oncomplete = res));
+      db.close();
+    }, { pid, prevDoc });
     await badge(page).click();
     const dialog = page.getByRole('dialog', { name: '다른 기기에서 먼저 바뀌었어요' });
     const replacement = cloud.replaceDocument(pid);
+    cloud.projects.get(pid).documents.delete(prevDoc);
     await dialog.getByRole('button', { name: choice }).click();
     await expect(dialog.getByRole('button', { name: /내 변경으로 덮어쓰기/ })).toHaveCount(0);
     expect((await readIdb(page)).projects.filter((p) => p.recoveredForUserId)).toHaveLength(0);
     await dialog.getByRole('button', { name: /최신 내용 불러오기/ }).click();
     await expect(dialog).toHaveCount(0);
     const db = await readIdb(page);
-    expect(db.workspaces.find((w) => w.projectId === pid).documentId).toBe(replacement);
+    expect(db.links.find((l) => l.projectId === pid).serverDocumentId).toBe(replacement);
     expect(db.projects.filter((p) => p.recoveredForUserId)).toHaveLength(1);
   });
 }
@@ -1784,15 +1850,15 @@ test('F6-1 T9: Home R1 실패 띠·다시 시도, 원격 열기 Esc 취소, dyh:
     await b.getByRole('button', { name: '다시 시도' }).click();
     await expect(remoteCard(b, pid)).toBeVisible();
 
-    // 원격 열기(R8) 보류 중 Esc 취소 → 설치 0건, 카드 상태 복귀, 다시 열면 성공
-    const r8 = hold(cloud, (e) => isGet(e, /\/frames\//) && e.path.includes(pid));
+    // 원격 열기(R13) 보류 중 Esc 취소 → 설치 0건, 카드 상태 복귀, 다시 열면 성공
+    const r13 = hold(cloud, (e) => isGet(e, /\/parts$/) && e.path.includes(pid));
     await remoteCard(b, pid).locator('.home-open').click();
-    await expect.poll(() => r8.hit()).toBe(true);
+    await expect.poll(() => r13.hit()).toBe(true);
     await expect(remoteCard(b, pid).getByText('내려받는 중…')).toBeVisible();
     await b.keyboard.press('Escape');
     await expect(remoteCard(b, pid).getByText('내려받는 중…')).toHaveCount(0);
-    r8.release();
-    await expect.poll(() => r8.done()).toBe(true);
+    r13.release();
+    await expect.poll(() => r13.done()).toBe(true);
     expect((await readIdb(b)).projects.map((p) => p.id)).not.toContain(pid);
 
     await remoteCard(b, pid).locator('.home-open').click();
@@ -1995,6 +2061,10 @@ test('F6-1 T12(DEF-028): D1 spec/base·overlay 기기별 활성 상태 및 D3 �
   try {
     await openHome(b);
     await remoteCard(b, pid).locator('.home-open').click();
+    await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+    await idle(b);
+    await b.getByRole('navigation', { name: '시안 파일' }).locator('.design-file').first().click();
+    await expect(b.getByRole('button', { name: /^시안 파일 목록 · / })).toBeVisible();
     await expect(badge(b)).toHaveText('저장됨 · 동기화됨');
     expect((await hook(b, 'frameState')).active).toEqual({ variantId: 'A', stateId: 'default' });
     expect((await hook(page, 'frameState')).active).toEqual({ variantId: 'A', stateId: 'modal' });
