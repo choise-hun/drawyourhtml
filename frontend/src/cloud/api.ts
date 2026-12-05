@@ -41,6 +41,7 @@ type Send = {
   type?: string;
   signal?: AbortSignal;
   accept?: string;
+  documents?: true;
 };
 
 // F5-4 §3 읽기 DTO. 모양 검증은 받는 쪽(sync·content)이 렌더·저장 전에 한다.
@@ -71,6 +72,23 @@ export type DocumentDto = {
   variants: VariantDto[];
   updatedAt: string | null;
   frames: FrameSummary[];
+};
+export type FileSummary = {
+  projectId: string;
+  documentId: string;
+  fileKey: string;
+  title: string;
+  kind: 'single' | 'spec';
+  documentRevision: number;
+  createdAt: string;
+  updatedAt: string;
+  source: 'user' | 'ai';
+};
+export type DesignFile = Pick<DocumentDto, 'specVersion' | 'variants' | 'frames'> & { file: FileSummary };
+export type DesignFileCreate = Omit<DocumentPutBody, 'expectedDocumentId'> & {
+  operationId: string;
+  fileKey: string;
+  title: string;
 };
 export type FrameDto = FrameKey & {
   documentId: string;
@@ -144,9 +162,10 @@ async function send(
   fetchImpl: typeof fetch,
   base: string,
   token: string,
-  { method, path, json, body, type, signal, accept }: Send
+  { method, path, json, body, type, signal, accept, documents }: Send
 ) {
   const headers: Record<string, string> = { Authorization: 'Bearer ' + token, Accept: accept ?? 'application/json' };
+  if (documents) headers['X-DYH-Documents'] = '2';
   if (json !== undefined) headers['Content-Type'] = 'application/json';
   else if (type) headers['Content-Type'] = type;
   try {
@@ -261,12 +280,33 @@ export class CloudApi {
     const res = await this.call({ method: 'GET', path: `/projects/${seg(pid)}/document`, signal });
     return (await res.json()) as DocumentDto;
   }
+  async listDesignFiles(pid: string, signal?: AbortSignal, cursor?: string, limit?: number): Promise<{ documents: FileSummary[]; nextCursor: string | null }> {
+    const params = new URLSearchParams();
+    if (cursor !== undefined) params.set('cursor', cursor);
+    if (limit !== undefined) params.set('limit', String(limit));
+    const query = params.size ? '?' + params : '';
+    const res = await this.call({ method: 'GET', path: `/projects/${seg(pid)}/documents${query}`, signal });
+    return await res.json();
+  }
+  async getDesignFile(pid: string, did: string, signal?: AbortSignal): Promise<DesignFile> {
+    const res = await this.call({ method: 'GET', path: `/projects/${seg(pid)}/documents/${seg(did)}`, signal });
+    return await res.json();
+  }
+  async createDesignFile(pid: string, body: DesignFileCreate | string, signal?: AbortSignal): Promise<DesignFile> {
+    const res = await this.call({ method: 'POST', path: `/projects/${seg(pid)}/documents`, json: body, signal });
+    return await res.json();
+  }
+  async renameDesignFile(pid: string, did: string, body: { operationId: string; baseDocumentRevision: number; title: string }, signal?: AbortSignal): Promise<{ file: FileSummary }> {
+    const res = await this.call({ method: 'PATCH', path: `/projects/${seg(pid)}/documents/${seg(did)}`, json: body, signal });
+    return await res.json();
+  }
   /** R8 */
   async getFrame(pid: string, did: string, key: FrameKey, signal?: AbortSignal): Promise<FrameDto> {
     const res = await this.call({
       method: 'GET',
       path: `/projects/${seg(pid)}/documents/${seg(did)}/frames/${seg(key.variantId, /^(single|A|B|C)$/)}/${seg(key.stateId, STATE_RE)}`,
       signal,
+      documents: true,
     });
     return (await res.json()) as FrameDto;
   }
@@ -275,7 +315,7 @@ export class CloudApi {
   }
   /** R17 */
   async listHistory(pid: string, did: string, key: FrameKey, signal?: AbortSignal): Promise<HistoryList> {
-    const res = await this.call({ method: 'GET', path: this.framePath(pid, did, key) + '/history', signal });
+    const res = await this.call({ method: 'GET', path: this.framePath(pid, did, key) + '/history', signal, documents: true });
     const out = (await res.json()) as HistoryList;
     if (!out || typeof out.current?.revision !== 'number' || !Array.isArray(out.items))
       throw new CloudError(0, 'INVALID_RESPONSE', '서버 응답 형식이 올바르지 않아요.', null);
@@ -283,7 +323,7 @@ export class CloudApi {
   }
   /** R18 */
   async getHistory(pid: string, did: string, key: FrameKey, revision: number, signal?: AbortSignal): Promise<HistoryFrame> {
-    const res = await this.call({ method: 'GET', path: this.framePath(pid, did, key) + '/history/' + rev(revision), signal });
+    const res = await this.call({ method: 'GET', path: this.framePath(pid, did, key) + '/history/' + rev(revision), signal, documents: true });
     return (await res.json()) as HistoryFrame;
   }
   /** R19. 본문은 보내지 않는다(서버가 스냅샷에서 복사). 응답이 사라지면 같은 saveId·base로 다시 보내 재생 200을 받는다 */
@@ -300,6 +340,7 @@ export class CloudApi {
       path: this.framePath(pid, did, key) + '/history/' + rev(revision) + '/restore',
       json: body,
       signal,
+      documents: true,
     });
     return (await res.json()) as { revision: number; updatedAt: string };
   }
@@ -366,7 +407,8 @@ export class CloudApi {
   async putFrame(pid: string, did: string, key: FrameKey, body: string, signal?: AbortSignal) {
     const res = await this.call({
       method: 'PUT',
-      path: `/projects/${pid}/documents/${did}/frames/${key.variantId}/${key.stateId}`,
+      path: this.framePath(pid, did, key),
+      documents: true,
       json: body,
       signal,
     });

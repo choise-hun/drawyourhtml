@@ -72,15 +72,21 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
     const now = new Date().toISOString();
     snapshot(f, now);
     Object.assign(f, { content, revision: f.revision + 1, lastSaveId: null, updatedAt: now, updatedBy: { id: state.users.u1.id, displayName: 'Kim' }, source });
+    const file = documentsOf(p).get(p.documentId);
+    if (file) changed(p, file, now);
     return f.revision;
   };
   /** 다른 기기의 문서 교체: 같은 내용으로 새 documentId(revision 1) */
   state.replaceDocument = (pid) => {
     const p = state.projects.get(pid);
     const now = new Date().toISOString();
-    p.documentId = crypto.randomUUID();
-    p.updatedAt = now;
-    p.frames = new Map([...p.frames].map(([k, f]) => [k, { ...JSON.parse(JSON.stringify(f)), revision: 1, lastSaveId: null, updatedAt: now }]));
+    const documentId = crypto.randomUUID();
+    setDocument(p, {
+      kind: p.kind, specVersion: p.specVersion, variants: p.variants,
+      documentId, fileKey: 'legacy-' + documentId, title: p.name,
+      documentRevision: 1, createdAt: now, updatedAt: now,
+      frames: new Map([...p.frames].map(([k, f]) => [k, { ...JSON.parse(JSON.stringify(f)), revision: 1, lastSaveId: null, updatedAt: now }])),
+    }, true);
     return p.documentId;
   };
   const err = (status, code, message, detail = null) => ({ status, body: { error: { code, message, detail } } });
@@ -112,6 +118,35 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
     updatedAt: p.documentId ? p.updatedAt : null,
     frames: [...p.frames.values()].map(summary),
   });
+  const documentsOf = (project) => project.documents ??= new Map();
+  function setDocument(project, file, setPointer) {
+    documentsOf(project).set(file.documentId, file);
+    if (!setPointer && project.documentId) return;
+    const { documentId, frames, kind, specVersion, variants, updatedAt } = file;
+    Object.assign(project, { documentId, frames, kind, specVersion, variants, updatedAt });
+  }
+  function fileSummary(project, file) {
+    const { documentId, fileKey, title, kind, documentRevision, createdAt, updatedAt, source = 'user' } = file;
+    return { projectId: project.id, documentId, fileKey, title, kind, documentRevision, createdAt, updatedAt, source };
+  }
+  const detail = (project, file) => ({
+    file: fileSummary(project, file), specVersion: file.specVersion, variants: file.variants,
+    frames: [...file.frames.values()].map(summary),
+  });
+  const changed = (p, file, now) => {
+    p.updatedAt = now;
+    file.documentRevision++;
+    file.updatedAt = now;
+  };
+  function docFrames(frames, now, user) {
+    return new Map(frames.map((f) => [
+      f.variantId + '/' + f.stateId,
+      { ...f, revision: 1, lastSaveId: null, updatedAt: now, updatedBy: { id: user.id, displayName: user.displayName }, source: 'user' },
+    ]));
+  }
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const validTitle = (title) => typeof title === 'string' && [...title.trim()].length > 0 &&
+    [...title.trim()].length <= 100 && !/\p{Cc}/u.test(title.trim());
   const partSummary = (x) => ({
     id: x.id,
     name: x.name,
@@ -136,7 +171,7 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
     return null;
   }
 
-  function handle(method, path, user, body, raw, type) {
+  function handle(method, path, user, body, raw, type, headers = {}, query = new URLSearchParams()) {
     const now = new Date().toISOString();
     if (path === '/me' && method === 'GET') return { status: 200, body: user };
     if (path === '/projects' && method === 'GET') {
@@ -208,21 +243,88 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
         const bad = check(p.id, f.content, `frames[${i}].content`);
         if (bad) return bad;
       }
-      Object.assign(p, { documentId: body.documentId, kind: body.kind, specVersion: body.specVersion, variants: body.variants, updatedAt: now });
-      p.frames = new Map(
-        body.frames.map((f) => [
-          f.variantId + '/' + f.stateId,
-          { ...f, revision: 1, lastSaveId: null, updatedAt: now, updatedBy: { id: user.id, displayName: user.displayName }, source: 'user' },
-        ])
-      );
+      setDocument(p, {
+        ...body, title: p.name, fileKey: 'legacy-' + body.documentId, documentRevision: 1,
+        createdAt: now, updatedAt: now, frames: docFrames(body.frames, now, user),
+      }, true);
       return { status: 200, body: docDto(p) };
+    }
+    const files = documentsOf(p);
+    if (rest === '/documents' && method === 'GET') {
+      const requested = Number(query.get('limit') ?? '50');
+      const limit = Math.min(requested, state.documentPageSize ?? 100);
+      const cursor = query.get('cursor');
+      const rows = [...files.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) ||
+        a.documentId.localeCompare(b.documentId));
+      const offset = cursor ? rows.findIndex((row) => cursor === p.id + '/' + row.documentId) + 1 : 0;
+      if (!Number.isInteger(requested) || requested < 1 || requested > 100 || (cursor && !offset))
+        return err(400, 'INVALID_INPUT', '잘못된 목록 페이지입니다.');
+      const documents = rows.slice(offset, offset + limit).map((f) => fileSummary(p, f));
+      return { status: 200, body: { documents,
+        nextCursor: offset + limit < rows.length ? p.id + '/' + documents.at(-1).documentId : null } };
+    }
+    const dm = rest.match(/^\/documents\/([^/]+)$/);
+    const doc = dm && files.get(dm[1]);
+    if (dm && method === 'GET') return doc
+      ? { status: 200, body: detail(p, doc) }
+      : err(404, 'NOT_FOUND', '문서를 찾을 수 없습니다.');
+    if ((rest === '/documents' && method === 'POST') || (dm && method === 'PATCH')) {
+      const create = method === 'POST';
+      const required = create ? ['operationId', 'documentId', 'kind', 'fileKey', 'title', 'specVersion', 'variants', 'frames']
+        : ['operationId', 'title', 'baseDocumentRevision'];
+      if (!body || required.length !== Object.keys(body).length || required.some((k) => !(k in body)) ||
+          !uuid.test(body.operationId) || !validTitle(body.title))
+        return err(400, 'INVALID_INPUT', '잘못된 문서 요청입니다.');
+      if (!create && !doc) return err(404, 'NOT_FOUND', '문서를 찾을 수 없습니다.');
+      const serialized = JSON.stringify([method, rest, body]);
+      const ops = p.documentOps ??= new Map();
+      const prior = ops.get(body.operationId);
+      if (prior) return prior.serialized === serialized
+        ? { status: 200, body: prior.result, replay: true }
+        : err(409, 'OPERATION_CONFLICT', '같은 작업 키로 다른 요청을 보냈습니다.');
+      let result;
+      if (create) {
+        if (!uuid.test(body.documentId) || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(body.fileKey) ||
+            !['single', 'spec'].includes(body.kind) || !Array.isArray(body.variants) || !body.frames?.length)
+          return err(400, 'INVALID_INPUT', '잘못된 문서 요청입니다.');
+        const duplicate = [...files.values()].find((file) => file.fileKey === body.fileKey);
+        if (duplicate) return err(409, 'FILE_KEY_EXISTS', '이미 있는 파일 키입니다.', { documentId: duplicate.documentId });
+        if (files.has(body.documentId)) return err(409, 'ID_CONFLICT', '이미 있는 문서 ID입니다.');
+        for (const [i, f] of body.frames.entries()) {
+          const bad = check(p.id, f.content, `frames[${i}].content`);
+          if (bad) return bad;
+        }
+        const file = { ...body, title: body.title.trim(), documentRevision: 1,
+          createdAt: now, updatedAt: now, frames: docFrames(body.frames, now, user) };
+        setDocument(p, file, false);
+        result = detail(p, file);
+      } else {
+        if (!Number.isSafeInteger(body.baseDocumentRevision) || body.baseDocumentRevision < 1)
+          return err(400, 'INVALID_INPUT', '잘못된 리비전입니다.');
+        if (doc.documentRevision !== body.baseDocumentRevision)
+          return err(409, 'DOCUMENT_REVISION_CONFLICT', '문서가 먼저 변경되었습니다.', { currentDocumentRevision: doc.documentRevision });
+        if (doc.title !== body.title.trim()) {
+          doc.title = body.title.trim();
+          changed(p, doc, now);
+        }
+        result = { file: fileSummary(p, doc) };
+      }
+      ops.set(body.operationId, { serialized, result });
+      return { status: create ? 201 : 200, body: result };
+    }
+    const revisionHeader = headers['x-dyh-documents'];
+    const frameRoute = rest.match(/^\/documents\/([^/]+)\/frames\//);
+    const frameDoc = frameRoute && files.get(frameRoute[1]);
+    if (frameRoute) {
+      if (revisionHeader !== undefined && revisionHeader !== '2') return err(400, 'INVALID_INPUT', '잘못된 파일 접근 모드입니다.');
+      if (!revisionHeader && frameRoute[1] !== p.documentId)
+        return err(409, 'DOCUMENT_REPLACED', '문서가 새로 바뀌었습니다.', { currentDocumentId: p.documentId });
+      if (!frameDoc) return err(404, 'NOT_FOUND', '문서를 찾을 수 없습니다.');
     }
     // F6-2 R17~R19
     const hm = rest.match(/^\/documents\/([^/]+)\/frames\/([^/]+)\/([^/]+)\/history(?:\/([^/]+)(\/restore)?)?$/);
     if (hm) {
-      if (hm[1] !== p.documentId)
-        return err(409, 'DOCUMENT_REPLACED', '문서가 새로 바뀌었습니다.', { currentDocumentId: p.documentId });
-      const f = p.frames.get(hm[2] + '/' + hm[3]);
+      const f = frameDoc.frames.get(hm[2] + '/' + hm[3]);
       if (!f) return err(404, 'NOT_FOUND', '프레임을 찾을 수 없습니다.');
       const items = f.history ?? [];
       if (!hm[4] && method === 'GET')
@@ -252,22 +354,19 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
         if (!h) return err(404, 'NOT_FOUND', '이력을 찾을 수 없습니다.');
         snapshot(f, now);
         Object.assign(f, { content: JSON.parse(JSON.stringify(h.content)), revision: f.revision + 1, lastSaveId: body.saveId, updatedAt: now, updatedBy: { id: user.id, displayName: user.displayName }, source: 'user' });
-        p.updatedAt = now;
+        changed(p, frameDoc, now);
         return { status: 200, body: { revision: f.revision, updatedAt: now } };
       }
     }
     const fm = rest.match(/^\/documents\/([^/]+)\/frames\/([^/]+)\/([^/]+)$/);
     if (fm && method === 'GET') {
-      if (fm[1] !== p.documentId) return err(404, 'NOT_FOUND', '문서를 찾을 수 없습니다.');
-      const f = p.frames.get(fm[2] + '/' + fm[3]);
+      const f = frameDoc.frames.get(fm[2] + '/' + fm[3]);
       if (!f) return err(404, 'NOT_FOUND', '프레임을 찾을 수 없습니다.');
       const { label: _l, kind: _k, baseStateId: _b, actions: _a, ...head } = summary(f);
-      return { status: 200, body: { documentId: p.documentId, ...head, content: f.content } };
+      return { status: 200, body: { documentId: frameDoc.documentId, ...head, content: f.content } };
     }
     if (fm && method === 'PUT') {
-      if (fm[1] !== p.documentId)
-        return err(409, 'DOCUMENT_REPLACED', '문서가 새로 바뀌었습니다.', { currentDocumentId: p.documentId });
-      const f = p.frames.get(fm[2] + '/' + fm[3]);
+      const f = frameDoc.frames.get(fm[2] + '/' + fm[3]);
       if (!f) return err(404, 'NOT_FOUND', '프레임을 찾을 수 없습니다.');
       if (f.revision === body.baseRevision + 1 && f.lastSaveId === body.saveId)
         return { status: 200, body: { revision: f.revision, updatedAt: f.updatedAt }, replay: true };
@@ -277,7 +376,7 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
       if (bad) return bad;
       snapshot(f, now);
       Object.assign(f, { content: body.content, revision: f.revision + 1, lastSaveId: body.saveId, updatedAt: now, updatedBy: { id: user.id, displayName: user.displayName }, source: 'user' });
-      p.updatedAt = now;
+      changed(p, frameDoc, now);
       return { status: 200, body: { revision: f.revision, updatedAt: now } };
     }
     if (rest === '/assets/missing' && method === 'POST') {
@@ -344,15 +443,15 @@ async function route(page, state) {
         headers: {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE',
-          'Access-Control-Allow-Headers': 'Authorization,Content-Type,Accept',
+          'Access-Control-Allow-Headers': 'Authorization,Content-Type,Accept,X-DYH-Documents',
         },
       });
-    const method = req.method(),
-      path = new URL(req.url()).pathname.replace('/api/v1', '');
+    const url = new URL(req.url());
+    const method = req.method(), path = url.pathname.replace('/api/v1', '');
     const raw = req.postDataBuffer() || Buffer.alloc(0);
     const type = req.headers()['content-type'] || '';
     const text = type.includes('json') ? raw.toString('utf8') : null;
-    const entry = { method, path, body: text, type, status: null, outcome: 'ok', user: null };
+    const entry = { method, path, search: url.search, body: text, type, documentsVersion: req.headers()['x-dyh-documents'], status: null, outcome: 'ok', user: null };
     state.log.push(entry);
     const action = state.hooks.map((h) => h(entry)).find(Boolean);
     if (action === 'drop-before') {
@@ -366,14 +465,15 @@ async function route(page, state) {
     let res;
     if (!user || state.unauthorized)
       res = { status: 401, body: { error: { code: 'UNAUTHORIZED', message: '로그인이 필요합니다.', detail: null } } };
+    else if (state.forward) res = await state.forward(entry, url.search, req.headers(), raw);
     else {
       let body = null;
       try {
         body = text ? JSON.parse(text) : null;
       } catch {
-        res = err(400, 'INVALID_INPUT', '요청 형식이 올바르지 않습니다.');
+        res = { status: 400, body: { error: { code: 'INVALID_INPUT', message: '요청 형식이 올바르지 않습니다.', detail: null } } };
       }
-      res ??= state.handle(method, path, user, body, raw, type);
+      res ??= state.handle(method, path, user, body, raw, type, req.headers(), url.searchParams);
     }
     entry.status = res.status;
     if (res.replay) entry.outcome = 'replay';

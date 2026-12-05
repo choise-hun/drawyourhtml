@@ -74,6 +74,8 @@ export type DocumentRecord = Workspace & {
   title: string;
   createdAt: number;
   documentRevision: number;
+  serverDocumentRevision?: number;
+  pendingCreate?: { body: string; localRevisions: Record<string, number> };
 };
 export type DocumentSummary = Pick<DocumentRecord, 'documentId' | 'title' | 'updatedAt'>;
 
@@ -353,12 +355,12 @@ export class Store {
     return doc;
   }
 
-  insertDocument(meta: DocumentRecord, frames: FrameRecord[], signal: AbortSignal) {
+  insertDocument(meta: DocumentRecord, frames: FrameRecord[], signal: AbortSignal, userId?: string) {
     return this.withDocumentWrite(meta.projectId, signal, () =>
       this.selectDocument(meta, signal, (tx) => {
         tx.objectStore('documents').add(meta);
         for (const frame of frames) tx.objectStore('frames').add(frame);
-      })
+      }, userId)
     );
   }
 
@@ -368,15 +370,16 @@ export class Store {
     return locks ? locks.request('dyh-documents:' + projectId, { signal }, write) : write();
   }
 
-  putActiveDocument(meta: DocumentRecord, signal: AbortSignal) {
-    return this.selectDocument(meta, signal);
+  putActiveDocument(meta: DocumentRecord, signal: AbortSignal, userId?: string) {
+    return this.selectDocument(meta, signal, undefined, userId);
   }
 
   /** 선택 포인터와 레거시 활성 메타를 함께 기록한다. 클라우드 연결과 같은 쓰기 잠금을 쓴다. */
   private async selectDocument(
     meta: DocumentRecord,
     signal: AbortSignal,
-    insert?: (tx: IDBTransaction) => void
+    insert?: (tx: IDBTransaction) => void,
+    userId?: string
   ) {
     signal.throwIfAborted();
     const tx = this.db.transaction(['projects', 'workspaces', 'documents', 'frames', 'links'], 'readwrite');
@@ -388,7 +391,9 @@ export class Store {
       if (!project) return fail.stop(new StorageError(MISSING_PROJECT));
       const link = tx.objectStore('links').get(meta.projectId);
       link.onsuccess = () => {
-        if (link.result) return fail.stop(new StorageError(CONFLICT_MESSAGE, false, true));
+        const bound = link.result as Link | undefined;
+        if (userId ? (!bound || bound.userId !== userId || bound.hiddenAt || (insert && bound.role === 'viewer')) : bound)
+          return fail.stop(new StorageError(CONFLICT_MESSAGE, false, true));
         const commit = () => {
           tx.objectStore('workspaces').put(meta);
           const { thumbnailDataUrl: _old, ...rest } = project;
@@ -656,53 +661,23 @@ export class Store {
    * 그 프로젝트의 지금 문서 프레임을 새 id로 옮기고 메타를 바꾼다. 프레임 revision·내용 불변.
    */
   async rekeyDocument(projectId: string, toId: string) {
-    const tx = this.db.transaction(['workspaces', 'documents', 'projects', 'frames', 'sync'], 'readwrite');
-    const metas = tx.objectStore('workspaces'),
-      frames = tx.objectStore('frames');
-    const req = metas.get(projectId);
-    req.onsuccess = () => {
-      const meta = req.result as Workspace | undefined;
-      if (!meta) return;
-      const from = meta.documentId;
-      const cursor = frames.index('projectId').openCursor(IDBKeyRange.only(projectId));
-      cursor.onsuccess = () => {
-        const c = cursor.result;
-        if (!c) return;
-        const f = c.value as FrameRecord;
-        if (f.documentId === from) {
-          frames.put({ ...f, documentId: toId });
-          c.delete();
-        }
-        c.continue();
-      };
-      const docs = tx.objectStore('documents');
-      const row = docs.get([projectId, from]);
-      row.onsuccess = () => {
-        if (!row.result) return;
-        docs.add({ ...row.result, documentId: toId });
-        docs.delete([projectId, from]);
-      };
-      const projects = tx.objectStore('projects');
-      const current = projects.get(projectId);
-      current.onsuccess = () => {
-        const p = current.result as Project | undefined;
-        if (p?.activeDocumentId === from) projects.put({ ...p, activeDocumentId: toId });
-      };
-      const sync = tx.objectStore('sync');
-      const pending = sync.index('projectId').openCursor(IDBKeyRange.only(projectId));
-      pending.onsuccess = () => {
-        const c = pending.result;
-        if (!c) return;
-        const record = c.value as SyncRecord;
-        if (record.documentId === from) {
-          sync.add({ ...record, documentId: toId });
-          c.delete();
-        }
-        c.continue();
-      };
-      metas.put({ ...meta, documentId: toId });
-    };
-    await done(tx);
+    await this.atomic(projectId, (s, w) => {
+      const from = LEGACY_DOCUMENT;
+      const doc = s.documents.find((item) => item.documentId === from);
+      if (!doc || !s.project || s.link) return;
+      const next = { ...doc, documentId: toId, fileKey: 'file-' + toId };
+      w.add('documents', next);
+      w.delete('documents', [projectId, from]);
+      if (s.project.activeDocumentId === from || s.meta?.documentId === from) w.selectDocument(s.project, next);
+      for (const frame of s.frames) if (frame.documentId === from) {
+        w.add('frames', { ...frame, documentId: toId });
+        w.delete('frames', frameKeyPath(frame));
+      }
+      for (const row of s.sync) if (row.documentId === from) {
+        w.add('sync', { ...row, documentId: toId });
+        w.delete('sync', frameKeyPath(row));
+      }
+    });
   }
   /** 로그아웃: 그 사용자의 연결을 숨긴다(이미 숨긴 것은 처음 시각 유지, E2) */
   async hideLinks(userId: string, now = Date.now()) {
@@ -746,15 +721,23 @@ export class Store {
   }
   async listSync(projectId: string, documentId: string) {
     const tx = this.db.transaction('sync');
-    const all = await request<SyncRecord[]>(tx.objectStore('sync').index('projectId').getAll(projectId));
-    return all.filter((r) => r.documentId === documentId);
+    // 같은 파일의 복합 키 범위만 읽는다. 배열 키는 프레임의 문자열 variantId보다 뒤에 정렬된다.
+    const range = IDBKeyRange.bound([projectId, documentId], [projectId, documentId, []]);
+    return request<SyncRecord[]>(tx.objectStore('sync').getAll(range));
+  }
+
+  async getSync(key: SyncKey) {
+    const tx = this.db.transaction('sync');
+    return request<SyncRecord | undefined>(tx.objectStore('sync').get(frameKeyPath(key)));
   }
   /**
    * 보낼 R9 본문을 먼저 커밋한다(E9). 그 사이 로컬 프레임이 다시 저장돼 revision이 `expectLocalRevision`이 아니면
    * 쓰지 않고 false. 이미 다른 pending이 있으면(다른 탭) 덮어쓰지 않고 false.
    */
-  async setPending(key: SyncKey, pending: Pending, expectLocalRevision: number) {
+  async setPending(key: SyncKey, pending: Pending, expectLocalRevision: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const tx = this.db.transaction(['frames', 'sync'], 'readwrite');
+    const result = signal ? this.abortable(tx, signal).done : done(tx);
     const sync = tx.objectStore('sync');
     let ok = false;
     const fReq = tx.objectStore('frames').get(frameKeyPath(key));
@@ -769,12 +752,14 @@ export class Store {
         ok = true;
       };
     };
-    await done(tx);
+    await result;
     return ok;
   }
   /** pending의 saveId가 같을 때만 확정한다(E9). */
-  async settlePending(key: SyncKey, saveId: string, revision: number) {
+  async settlePending(key: SyncKey, saveId: string, revision: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const tx = this.db.transaction('sync', 'readwrite');
+    const result = signal ? this.abortable(tx, signal).done : done(tx);
     const sync = tx.objectStore('sync');
     let ok = false;
     const req = sync.get(frameKeyPath(key));
@@ -789,7 +774,7 @@ export class Store {
       });
       ok = true;
     };
-    await done(tx);
+    await result;
     return ok;
   }
   setPendingDocument(projectId: string, pendingDocument: Link['pendingDocument']) {
@@ -833,7 +818,7 @@ export class Store {
             } satisfies SyncRecord);
           return;
         }
-        c.delete();
+        if ((c.value as SyncRecord).documentId === documentId) c.delete();
         c.continue();
       };
     };
@@ -876,7 +861,7 @@ export class Store {
     };
     const stop = () => fail(signal!.reason);
     signal?.addEventListener('abort', stop, { once: true });
-    const snap: Snap = { frames: [], sync: [], parts: [], documentCount: 0 };
+    const snap: Snap = { frames: [], sync: [], parts: [], documents: [] };
     let left = 7;
     const got = () => {
       if (--left) return;
@@ -893,7 +878,7 @@ export class Store {
         got();
       };
     };
-    const all = <K extends 'frames' | 'sync' | 'parts'>(name: string, key: K) => {
+    const all = <K extends 'frames' | 'sync' | 'parts' | 'documents'>(name: string, key: K) => {
       const req = tx.objectStore(name).index('projectId').getAll(projectId);
       req.onsuccess = () => {
         (snap as Record<string, unknown>)[key] = req.result;
@@ -906,11 +891,7 @@ export class Store {
     all('frames', 'frames');
     all('sync', 'sync');
     all('parts', 'parts');
-    const count = tx.objectStore('documents').index('projectId').count(projectId);
-    count.onsuccess = () => {
-      snap.documentCount = count.result;
-      got();
-    };
+    all('documents', 'documents');
     try {
       await done(tx);
     } catch (err) {
@@ -931,15 +912,16 @@ export type Snap = {
   frames: FrameRecord[];
   sync: SyncRecord[];
   parts: Part[];
-  documentCount: number;
+  documents: DocumentRecord[];
 };
-export type StoreName = 'projects' | 'parts' | 'workspaces' | 'frames' | 'links' | 'sync';
+export type StoreName = 'documents' | 'projects' | 'parts' | 'workspaces' | 'frames' | 'links' | 'sync';
 /** `atomic` 안에서 쓰는 도구. `removeProject`는 그 프로젝트의 모든 행을 지운다 */
 export type Writer = {
   put(store: StoreName, value: unknown): void;
   add(store: StoreName, value: unknown): void;
   delete(store: StoreName, key: IDBValidKey): void;
   removeProject(id: string): void;
+  selectDocument(project: Project, meta: DocumentRecord): void;
 };
 function writer(tx: IDBTransaction): Writer {
   return {
@@ -953,6 +935,11 @@ function writer(tx: IDBTransaction): Writer {
       tx.objectStore(name).delete(key);
     },
     removeProject: (id) => removeProject(tx, id),
+    selectDocument: (project, meta) => {
+      tx.objectStore('workspaces').put(meta);
+      const { thumbnailDataUrl: _old, ...rest } = project;
+      tx.objectStore('projects').put({ ...rest, activeDocumentId: meta.documentId });
+    },
   };
 }
 
@@ -992,13 +979,11 @@ export function snapDirty(s: Snap) {
   const link = s.link;
   if (!link) return false;
   if (link.blocked || link.pendingDocument) return true;
-  if (s.meta && s.meta.documentId !== link.serverDocumentId) return true;
+
   if (Object.keys(link.partOps ?? {}).length) return true;
   if (!link.partsInitialized && s.parts.length) return true;
-  const did = s.meta?.documentId;
-  const rows = new Map(s.sync.filter((r) => r.documentId === did).map((r) => [frameKeyString(r), r]));
-  if (s.sync.some((r) => r.pending || r.blocked)) return true;
-  return s.frames.some((f) => f.documentId === did && frameDirty(f, rows.get(frameKeyString(f))));
+  const rows = new Map(s.sync.map((r) => [JSON.stringify(frameKeyPath(r)), r]));
+  return s.frames.some((f) => frameDirty(f, rows.get(JSON.stringify(frameKeyPath(f)))));
 }
 
 export type SyncKey = { projectId: string; documentId: string } & FrameKey;

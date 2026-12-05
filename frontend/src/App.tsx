@@ -33,7 +33,54 @@ import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
 
 // F8-3의 클라우드 호환 전에는 명세 경로를 테스트 앱에서만 연다.
-const DEVICE_FILES = import.meta.env.MODE === 'test' && new URLSearchParams(location.search).get('deviceFiles') === '1';
+const DEVICE_FILES = import.meta.env.MODE !== 'test' || new URLSearchParams(location.search).get('deviceFiles') === '1';
+const LINK_RETURN = 'dyh:file-return';
+const LINK_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+type FileLink = { projectId: string; documentId: string };
+type LinkState = 'loading' | 'login' | 'missing' | 'failed';
+function fileLink(params = new URLSearchParams(location.search)) {
+  if (!params.has('projectId') && !params.has('documentId')) return null;
+  const projectId = params.get('projectId') ?? '', documentId = params.get('documentId') ?? '';
+  return LINK_UUID.test(projectId) && LINK_UUID.test(documentId) &&
+    params.getAll('projectId').length === 1 && params.getAll('documentId').length === 1
+    ? { projectId: projectId.toLowerCase(), documentId: documentId.toLowerCase() } : 'invalid';
+}
+function linkQuery(link: FileLink) {
+  return new URLSearchParams({ projectId: link.projectId, documentId: link.documentId }).toString();
+}
+function linkOwner(link: FileLink, account?: string) {
+  try {
+    const key = 'dyh:file-owner:' + linkQuery(link);
+    if (account) sessionStorage.setItem(key, account);
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writeFileUrl(link: FileLink | null, replace = false) {
+  const url = new URL(location.href);
+  url.searchParams.delete('projectId');
+  url.searchParams.delete('documentId');
+  if (link) {
+    url.searchParams.set('projectId', link.projectId);
+    url.searchParams.set('documentId', link.documentId);
+  }
+  if (url.href !== location.href)
+    window.history[replace ? 'replaceState' : 'pushState'](window.history.state, '', url);
+}
+function restoreFileReturn() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('code') && !params.has('error')) return;
+  try {
+    const saved = sessionStorage.getItem(LINK_RETURN);
+    sessionStorage.removeItem(LINK_RETURN);
+    if (!saved || fileLink(params)) return;
+    const link = fileLink(new URLSearchParams(saved));
+    if (link && link !== 'invalid') writeFileUrl(link, true);
+  } catch {
+    // 브라우저가 세션 저장소를 허용하지 않으면 현재 주소로 시작한다.
+  }
+}
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -144,7 +191,7 @@ function cloudDirty(ps: ProjectSession) {
 }
 
 /** 충돌 창 설명: 프레임/문서 이름 + 서버 편집자(AI는 `AI`, 없으면 생략) + 미반영 안내 */
-function conflictBody(c: ConflictTarget, doc: { variants: { id: string; label: string; stateIds: string[]; stateLabels: string[] }[] } | null) {
+function conflictBody(c: ConflictTarget, title: string | undefined, doc: { variants: { id: string; label: string; stateIds: string[]; stateLabels: string[] }[] } | null) {
   let what = '이 문서';
   if (c.key && c.key.variantId !== 'single') {
     const v = doc?.variants.find((x) => x.id === c.key!.variantId);
@@ -154,7 +201,7 @@ function conflictBody(c: ConflictTarget, doc: { variants: { id: string; label: s
   const d = c.info?.detail;
   const who = d?.source === 'ai' ? 'AI' : d?.updatedBy?.displayName;
   return (
-    `${what}이 다른 기기에서${who ? ` ${who}님에 의해` : ''} 먼저 바뀌었어요. ` +
+    `${title ? `‘${title}’ · ` : ''}${what}이 다른 기기에서${who ? ` ${who}님에 의해` : ''} 먼저 바뀌었어요. ` +
     '이 기기의 변경은 아직 클라우드에 반영되지 않았어요.'
   );
 }
@@ -222,6 +269,8 @@ export function App() {
     // F6-3 §5.2: `MCP AI 설정` 창(계정 메뉴) / 이 PC 첫 실행 안내(예외 7)
     [mcp, setMcp] = useState<'settings' | 'intro' | null>(null);
   const conflictJob = useRef<AbortController | null>(null);
+  const [linkState, setLinkState] = useState<LinkState | null>(() => fileLink() ? 'loading' : null);
+  const retryLink = useRef<() => void>(() => undefined);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   // F6-1: Home/편집기 화면과 열린 탭. 탭은 화면 상태일 뿐 프로젝트 데이터와 별개다(닫아도 데이터 유지).
   const [view, setView] = useState<View>('editor'),
@@ -239,6 +288,7 @@ export function App() {
   const sideHead = useRef<HTMLDivElement>(null);
   const [filePicker, setFilePicker] = useState<{ key: string; status: 'loading' | 'ready' | 'opening' | 'error' } | null>(null);
   const filePickerJob = useRef(0);
+  const emptyFileProject = useRef('');
   const fileTrigger = useRef<HTMLButtonElement>(null),
     filePanel = useRef<HTMLDivElement>(null);
   viewRef.current = view;
@@ -301,6 +351,8 @@ export function App() {
     session.current = s;
     e.onChange = () => s.changed();
     e.onGlassError = setError;
+    restoreFileReturn();
+    if (fileLink()) setLinkState('loading');
     const config = cloudConfig();
     const a = createAuth(config, (token) => fetchMe(config!.apiBase, token));
     auth.current = a;
@@ -331,17 +383,72 @@ export function App() {
     // 로그인 상태와 세션 연결을 맞춘다(E18). 부팅이 끝나기 전 변화는 부팅 뒤 한 번에 맞춘다.
     let booted = false;
     let requestedUser: string | null = null;
+    const followLink = async () => {
+      const target = fileLink();
+      if (!target) {
+        setLinkState(null);
+        return;
+      }
+      const seq = ++navSeq.current;
+      const cloud = s.cloud;
+      const owner = target === 'invalid' ? null : linkOwner(target);
+      if (target === 'invalid' || (cloud && owner && owner !== cloud.user.id)) {
+        setLinkState('missing');
+        setView('home');
+        s.park();
+        return;
+      }
+      if (!cloud || a.state.status === 'expired') {
+        setLinkState(config ? 'login' : 'failed');
+        setView('home');
+        s.park();
+        return;
+      }
+      setLinkState('loading');
+      const result = await s.openCloudFile(target.projectId, target.documentId);
+      if (seq !== navSeq.current || cloud !== s.cloud || result === 'cancelled') return;
+      if (result === 'opened') {
+        linkOwner(target, cloud.user.id);
+        touch(target.projectId);
+        setTabs((old) => withTab(old, target.projectId));
+        setView('editor');
+        setLinkState(null);
+      } else {
+        setLinkState(result);
+        setView('home');
+        s.park();
+      }
+    };
+    retryLink.current = () => void followLink();
+    const pop = () => {
+      s.cancelOpen();
+      if (fileLink()) void followLink();
+      else {
+        const seq = ++navSeq.current;
+        void s.leave().then((ok) => {
+          if (ok && seq === navSeq.current) {
+            setLinkState(null);
+            setView('home');
+          }
+        });
+      }
+    };
+    window.addEventListener('popstate', pop);
     const reconcile = async () => {
       const login = loginOf();
       const userId = login?.user.id ?? null;
       if (userId !== requestedUser) {
         requestedUser = userId;
+        const seq = ++navSeq.current;
+        if (fileLink()) setLinkState('loading');
         setUpload(null);
         setMcp(null);
         await s.setCloud(login);
-        void introFor(s.cloud && s.cloud.user.id === userId ? s.cloud : null);
+        if (seq !== navSeq.current) return;
+        if (fileLink()) await followLink();
+        else void introFor(s.cloud && s.cloud.user.id === userId ? s.cloud : null);
       }
-      if (userId && userId === requestedUser && s.cloud?.user.id === userId) void askUpload(s);
+      if (!fileLink() && userId && userId === requestedUser && s.cloud?.user.id === userId) void askUpload(s);
     };
     const unsubscribe = a.subscribe(() => {
       const text = a.takeError();
@@ -354,12 +461,15 @@ export function App() {
       .then(() => {
         requestedUser = s.cloud?.user.id ?? null;
         booted = true;
-        void introFor(s.cloud);
+        if (!fileLink()) void introFor(s.cloud);
         // 열린 탭 복원(§4.1): 중복·무효·다른 계정 ID를 빼고 8개까지. 비었으면 Home, 최근 프로젝트가 탭에 있으면 그 탭.
         const saved = readTabs();
         const visible = new Set(s.projects.map((p) => p.id));
         const active = s.active?.id;
-        if (saved === null) {
+        if (fileLink()) {
+          setTabs((saved ?? []).filter((id) => visible.has(id)).slice(0, TAB_MAX));
+          void followLink();
+        } else if (saved === null) {
           if (active) {
             touch(active);
             setTabs([active]);
@@ -627,6 +737,8 @@ export function App() {
       document.removeEventListener('visibilitychange', hide);
       document.removeEventListener('visibilitychange', back);
       window.removeEventListener('focus', back);
+      window.removeEventListener('popstate', pop);
+      navSeq.current++;
       dropJob.current?.abort();
       conflictJob.current?.abort();
     };
@@ -649,7 +761,7 @@ export function App() {
   useEffect(() => {
     // 문서가 바뀌어 미리보기가 무효가 되면 편집기 읽기 전용도 푼다(가져오기·프로젝트 전환은 미리 풀지만 안전망).
     // 이력 미리보기(F6-2)는 세션이 읽기 전용을 켜고 끈다.
-    if (!previewing && !s?.historyView && e?.readonly) e.setReadonly(false);
+    if (!previewing && !s?.historyView) e?.setReadonly(!!s?.readOnlyProject);
   });
   useEffect(() => {
     // 비교 모달을 연 동안 문서가 바뀌면 캡처를 버리고 닫는다.
@@ -799,7 +911,7 @@ export function App() {
   }
   async function open(input?: File) {
     // 이력 미리보기 중에는 문서를 바꾸지 않는다(편집·저장 0, F6-2 §5.1).
-    if (!input || !e || !s || s.historyView) return;
+    if (!input || !e || !s || s.historyView || s.readOnlyProject) return;
     const multi = s.deviceFiles;
     const context = multi ? s.fileContext() : null;
     if (multi && (pending.current || s.busy || s.switching)) return;
@@ -825,7 +937,10 @@ export function App() {
       // 교체 실패(저장소 오류·충돌)는 세션이 알린다. 실패하면 기존 프레임 전체가 그대로 남는다.
       if (multi) {
         if (s.fileContext() === context && await s.addImportedDocument(doc, request.signal)) {
-          if (pending.current === request) closeFilePicker(true);
+          if (pending.current === request) {
+            syncFileUrl(s);
+            closeFilePicker(true);
+          }
         }
       } else await s.replaceDocument(doc, request.signal);
     } catch (err) {
@@ -944,8 +1059,9 @@ export function App() {
   /** 충돌 창 열기: 지금 차단 대상을 읽는다(문서 우선, 활성 프레임 → 첫 차단 프레임) */
   async function openConflict() {
     if (!s || conflict) return;
+    const scope = s.fileContext();
     const target = await s.conflictTarget();
-    if (target && s.active?.id === target.projectId) setConflict({ target, busy: false, error: '' });
+    if (target && scope === s.fileContext() && s.active?.id === target.projectId) setConflict({ target, busy: false, error: '' });
   }
   function closeConflict() {
     conflictJob.current?.abort();
@@ -1047,6 +1163,13 @@ export function App() {
   async function signIn(provider: Provider) {
     try {
       await s?.flush();
+      const link = fileLink();
+      try {
+        if (link && link !== 'invalid') sessionStorage.setItem(LINK_RETURN, linkQuery(link));
+        else sessionStorage.removeItem(LINK_RETURN);
+      } catch {
+        // 저장소에 접근할 수 없는 환경에서도 로그인 자체는 허용한다.
+      }
       await auth.current?.signIn(provider);
     } catch {
       setError(LOGIN_FAILED);
@@ -1069,6 +1192,23 @@ export function App() {
   }
   // ---------- F6-1 화면 이동(§4.1): 세션 명령이 지금 계정·최신 요청에서 성공했을 때만 화면·탭을 함께 바꾼다 ----------
   const homeButton = () => document.querySelector<HTMLElement>('.tabbar [aria-label="홈"]');
+  function syncFileUrl(ps: ProjectSession) {
+    const projectId = ps.active?.id, documentId = ps.doc?.documentId;
+    const link = ps.linkOf(projectId);
+    if (projectId && documentId && link && LINK_UUID.test(documentId) && ps.isPublishedDocument) {
+      const target = { projectId, documentId };
+      linkOwner(target, link.userId);
+      writeFileUrl(target);
+    } else writeFileUrl(null);
+  }
+  function dismissFileLink() {
+    navSeq.current++;
+    session.current?.cancelOpen();
+    session.current?.park();
+    writeFileUrl(null, true);
+    setView('home');
+    setLinkState(null);
+  }
   /** 편집기 → Home: 지금 편집을 flush하고(실패면 편집기 유지) 잠금을 내려놓는다. 진입 때 R1을 다시 읽는다. */
   async function goHome() {
     const ps = session.current;
@@ -1076,6 +1216,7 @@ export function App() {
     const seq = ++navSeq.current;
     if (!(await ps.leave()) || seq !== navSeq.current) return;
     setView('home');
+    writeFileUrl(null);
     if (ps.cloud) void ps.refreshList();
   }
   /** 탭·카드로 편집기에 들어간다. 이미 열린 탭이면 탭을 새로 만들지 않고 활성화만. */
@@ -1084,6 +1225,7 @@ export function App() {
     if (!ps || !(await ps.enter(id)) || seq !== navSeq.current) return false;
     touch(id);
     setTabs((t) => withTab(t, id));
+    syncFileUrl(ps);
     setView('editor');
     return true;
   }
@@ -1118,6 +1260,7 @@ export function App() {
     } else {
       if (!(await ps.leave()) || seq !== navSeq.current) return;
       setView('home');
+      writeFileUrl(null);
       if (ps.cloud) void ps.refreshList();
     }
     setTabs((t) => t.filter((x) => x !== id));
@@ -1239,7 +1382,9 @@ export function App() {
   /** 저장 표찰 + 필요하면 [다시 시도]·[다시 로그인](F5-3 §4.1·§4.2) */
   function saveBadge(ps: ProjectSession) {
     const id = ps.active?.id;
-    const sync: SyncStatus = ps.cloud && id && ps.linkOf(id) ? ps.cloud.sync.status(id) : 'local';
+    const sync: SyncStatus = ps.cloud && id && ps.linkOf(id) ? ps.cloud.sync.status(id, ps.doc?.documentId) : 'local';
+    if (ps.readOnlyProject)
+      return <span className="save-state" role="status" data-align-group="tbRow:center-y@1150">보기 권한</span>;
     const local = ps.status as Exclude<SaveStatus, 'off'>;
     // 로컬 저장 실패·충돌이 우선. 아니면 동기화 상태(로컬 저장 대기 중이면 동기화 중…)
     const useSync = sync !== 'local' && local !== 'error' && local !== 'conflict';
@@ -1267,7 +1412,7 @@ export function App() {
           className="save-state"
           role="status"
           tabIndex={-1}
-          title={sync === 'error' || sync === 'offline' ? ps.cloud!.sync.errorText(id!) || undefined : undefined}
+          title={sync === 'error' || sync === 'offline' ? ps.cloud!.sync.errorText(id!, ps.doc?.documentId) || undefined : undefined}
           data-align-group="tbRow:center-y@1150"
         >
           {text}
@@ -1318,7 +1463,7 @@ export function App() {
   // ---------- 렌더 때 정규화(F6-1 §4.1): 탭·이름 창은 지금 계정의 보이는 프로젝트로만 본다 ----------
   const account = s?.cloud?.user.id ?? '';
   const shownTabs = s ? tabs.filter((id) => s.projects.some((p) => p.id === id)) : [];
-  const home = view === 'home';
+  const home = view === 'home' || !!linkState;
   const active = s?.active ?? null;
   const fileKey = !home && active && s?.deviceFiles ? JSON.stringify([account, active.id]) : '';
   const picker = fileKey && filePicker?.key === fileKey ? filePicker : null;
@@ -1356,6 +1501,16 @@ export function App() {
     filePickerJob.current++;
     setFilePicker(null);
   }, [fileKey]);
+  useEffect(() => {
+    if (!fileKey || s?.doc || !s?.linkOf(active?.id)) {
+      emptyFileProject.current = '';
+      return;
+    }
+    if (!viewLocked && emptyFileProject.current !== fileKey) {
+      emptyFileProject.current = fileKey;
+      void showFilePicker();
+    }
+  });
   async function pickFile(documentId: string) {
     if (!s || !active || !picker || viewLocked) return;
     finishFileEdit();
@@ -1364,14 +1519,17 @@ export function App() {
     setError('');
     const ok = await s.openDocument(active.id, documentId);
     if (job !== filePickerJob.current) return;
-    if (ok) closeFilePicker(true);
+    if (ok) {
+      syncFileUrl(s);
+      closeFilePicker(true);
+    }
     else setFilePicker({ key: fileKey, status: 'error' });
   }
   const selectedTab = !home && active && shownTabs.includes(active.id) ? active.id : null;
   const navLocked = !!s?.busy || !!switching;
   // F6-2: 이력 패널은 클라우드 프로젝트·편집 모드에서만. 미리보기 중에는 내보내기·가져오기·놓기를 막는다.
   const historyView = s?.historyView ?? null;
-  const cloudState = s?.cloud && active ? s.cloud.sync.status(active.id) : 'local';
+  const cloudState = s?.cloud && active ? s.cloud.sync.status(active.id, s.doc?.documentId) : 'local';
   const historyShown = history && !home && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
   const exportOff = !board || busy || saving || !!switching || !!compare || !!historyView;
   const shownAsk = nameAsk && nameAsk.account === account ? nameAsk : null;
@@ -1416,7 +1574,7 @@ export function App() {
           {
             type: 'item',
             label: 'HTML 가져오기…',
-            disabled: !!switching || s.busy || busy || !!historyView,
+            disabled: !!switching || s.busy || busy || !!historyView || s.readOnlyProject,
             onSelect: () => file.current?.click(),
           },
           {
@@ -1438,7 +1596,7 @@ export function App() {
                 {
                   type: 'item' as const,
                   label: uploading ? '올리는 중…' : '클라우드에 올리기',
-                  disabled: s.busy || !!switching || uploading || s.documents.length > 1,
+                  disabled: s.busy || !!switching || uploading,
                   onSelect: () => uploadOne(active.id),
                 },
                 { type: 'separator' as const },
@@ -1471,13 +1629,13 @@ export function App() {
           {
             type: 'item',
             label: '이름 변경',
-            disabled: s.busy || !!switching,
+            disabled: s.busy || !!switching || s.readOnlyProject,
             onSelect: () => renameProject(active.id, document.activeElement as HTMLElement | null),
           },
           {
             type: 'item',
             label: '프로젝트 삭제',
-            disabled: s.busy || !!switching || s.projects.length < 2,
+            disabled: s.busy || !!switching || s.projects.length < 2 || s.readOnlyProject,
             title: s.projects.length < 2 ? '마지막 프로젝트는 삭제할 수 없어요' : undefined,
             onSelect: () => void deleteProject(active.id),
           },
@@ -1608,7 +1766,7 @@ export function App() {
           role="tabpanel"
           id={PANEL_ID}
           aria-labelledby={selectedTab ? tabId(selectedTab) : undefined}
-          inert={home}
+          inert={home || !!linkState}
         >
         {fileKey && s && (
           <div
@@ -1667,13 +1825,13 @@ export function App() {
                     </time>
                   </button>
                 ))}
-                <button
+                {!s.readOnlyProject && <button
                   className="primary design-import"
                   type="button"
                   disabled={viewLocked}
                   data-align-group="design-files:left"
                   onClick={() => file.current?.click()}
-                >HTML 가져오기</button>
+                >HTML 가져오기</button>}
               </div>
             )}
           </div>
@@ -2208,10 +2366,26 @@ export function App() {
         {compare && (
           <CompareDialog title={compare.title} cards={compare.cards} onClose={closeCompare} />
         )}
+        {linkState && (
+          <CloudDialog
+            title={linkState === 'login' ? '로그인하고 시안 파일 열기'
+              : linkState === 'missing' ? '시안 파일을 찾을 수 없어요'
+              : linkState === 'loading' ? '시안 파일을 불러오는 중…' : '시안 파일을 열지 못했어요'}
+            body=""
+            onEscape={dismissFileLink}
+            actions={[
+              ...(linkState === 'login' ? [
+                { label: 'Google로 계속', onClick: () => void signIn('google') },
+                { label: 'GitHub로 계속', onClick: () => void signIn('github') },
+              ] : linkState === 'failed' ? [{ label: '다시 시도', onClick: () => retryLink.current() }] : []),
+              { label: '홈으로 이동', onClick: dismissFileLink },
+            ]}
+          />
+        )}
         {conflict && s && (
           <CloudDialog
             title="다른 기기에서 먼저 바뀌었어요"
-            body={conflictBody(conflict.target, s.doc)}
+            body={conflictBody(conflict.target, activeFile?.title, s.doc)}
             busy={conflict.busy}
             error={conflict.error}
             onEscape={closeConflict}

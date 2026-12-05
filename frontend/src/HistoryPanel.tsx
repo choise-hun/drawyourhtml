@@ -353,7 +353,7 @@ export function HistoryPanel({
           <button
             className="primary history-restore"
             data-align-group="histText:left"
-            disabled={!ready || busy || previewing || selected === null || (waiting && restore !== 'lost')}
+            disabled={s.readOnlyProject || !ready || busy || previewing || selected === null || (waiting && restore !== 'lost')}
             onClick={() => void run()}
           >
             {busy ? '복원 중…' : '이 버전으로 복원'}
