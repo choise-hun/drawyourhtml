@@ -42,6 +42,13 @@ class WorkspaceConcurrencyTest {
                 awaitLockWaiters(1)
 
                 // 조회가 대기하는 동안 같은 트랜잭션에서 옛 documentId의 프레임을 새 문서로 교체한다.
+                writer.execute("""
+                    INSERT INTO documents (project_id, id, file_key, title, kind, spec_version, variants_json, revision,
+                                           created_at, updated_at, updated_by, source)
+                    SELECT project_id, '$newDocumentId', 'legacy-$newDocumentId', title, kind, spec_version, variants_json,
+                           1, created_at, updated_at, updated_by, source
+                    FROM documents WHERE project_id = '$projectId' AND id = '$oldDocumentId'
+                """.trimIndent())
                 writer.execute("UPDATE frames SET document_id = '$newDocumentId', label = 'new' WHERE project_id = '$projectId'")
                 writer.execute("UPDATE projects SET document_id = '$newDocumentId' WHERE id = '$projectId'")
                 writer.commit()
