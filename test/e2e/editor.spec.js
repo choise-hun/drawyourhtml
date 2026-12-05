@@ -44,6 +44,26 @@ test('골든 파일 종류·수·대표 좌표와 배경 래스터', async ({ pa
   console.log('골든 가져오기', Date.now() - start, 'ms');
   await page.screenshot({ path: test.info().outputPath('golden.png') });
 });
+test('HTML 필 버튼은 두 축에 같은 곡률을 쓰고 원본 반경을 보존한다', async ({ page }) => {
+  await upload(page, 'radius.html', `
+    <style>
+      button { box-sizing: border-box; width: 120px; height: 48px; border: 2px solid black; }
+      .pill { border-radius: 9999px; }
+      .block { border-radius: 3px; }
+    </style>
+    <button class="pill">올리기</button>
+    <button class="block">닫기</button>
+  `);
+  const radii = () => page.evaluate(() =>
+    window.__DYH_TEST__.getCanvasJSON().objects.map(({ objects: [rect] }) => [rect.rx, rect.ry])
+  );
+  expect(await radii()).toEqual([[23, 23], [3, 3]]);
+
+  await page.reload();
+  await expect.poll(async () => (await scene(page))?.source.fileName).toBe('radius.html');
+  expect((await scene(page)).nodes.map((node) => node.style.radius)).toEqual([9999, 3]);
+  expect(await radii()).toEqual([[23, 23], [3, 3]]);
+});
 test('격리 문서·외부 요청 차단·제한·확인 취소', async ({ page }) => {
   const requests = [];
   page.on('request', (r) => {
