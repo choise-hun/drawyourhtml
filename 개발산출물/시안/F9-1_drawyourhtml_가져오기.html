@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F9-1 · 프로젝트 AI 연결 설정 시안</title>
+<style>
+* { box-sizing:border-box; }
+body { margin:0; color:#1d1d1f; background:#cdcdcb; font:14px/1.5 system-ui,sans-serif; }
+h1,h2,h3,p { margin:0; }
+button,select { font:inherit; }
+button,select { padding:8px 12px; min-height:36px; border:1px solid #b4b4b3; border-radius:6px; background:#e9e9e6; color:#1d1d1f; }
+button { cursor:pointer; }
+button:disabled { cursor:default; color:#60605e; }
+button:focus-visible,select:focus-visible,a:focus-visible { outline:2px solid #1c1e2a; outline-offset:2px; }
+.primary { background:#1c1e2a; border-color:#1c1e2a; color:#e9e9e6; font-weight:650; }
+.primary:disabled { background:#dbdbd9; color:#60605e; border-color:#b4b4b3; }
+.mock { position:relative; min-width:0; background:#bdbdba; border-radius:9px; overflow:hidden; }
+.appbar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:12px 16px; background:#1c1e2a; color:#e9e9e6; }
+.appbar strong { font-size:14px; }
+.appbar span { font-size:12px; }
+.dialog { display:grid; align-content:start; gap:12px; margin:16px; padding:16px; border-radius:9px; background:#e9e9e6; }
+.dialog h3 { font-size:18px; line-height:1.25; }
+.muted { color:#60605e; font-size:12px; }
+.row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.row > * { min-width:0; overflow-wrap:anywhere; }
+.target,.status { display:grid; gap:4px; padding:10px 12px; border-radius:6px; background:#dbdbd9; }
+.target { border-left:3px solid #fb5102; }
+.stack { display:grid; gap:8px; }
+.project { display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; width:100%; text-align:left; }
+.project strong { overflow-wrap:anywhere; }
+label { display:grid; gap:4px; }
+label > select { width:100%; }
+.notice { border-left:3px solid #1c1e2a; }
+.actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.appbar + .dialog { max-width:480px; }
+
+body { display:flex; flex-direction:column; gap:48px; }
+body > section { display:flex; flex-direction:column; gap:48px; }
+[data-dyh-state] { width:520px; min-height:420px; border-radius:0; }
+</style>
+</head>
+<body data-dyh-spec="1" data-dyh-width="520">
+
+<section data-dyh-variant="A" data-dyh-label="A · 설정에서 프로젝트 선택" data-dyh-recommended>
+<div class="mock" data-dyh-state="default" data-dyh-state-label="진입"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>MCP AI 설정</h3><p>어느 프로젝트에 AI를 연결할까요?</p><button type="button" class="project" data-dyh-goto="setup"><strong>쇼핑몰 개편</strong><span>선택 →</span></button><p class="muted">개인 토큰 관리는 계정 설정에서 계속 사용할 수 있어요.</p></div></div>
+<div class="mock" data-dyh-state="setup" data-dyh-state-label="대상 확인"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트에 AI 연결</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="target"><span class="muted">AI 클라이언트</span><strong>Codex</strong></div><div class="actions"><button type="button" class="primary" data-dyh-goto="pending">셋업 프롬프트 복사</button><button type="button" data-dyh-goto="default">뒤로</button></div></div></div>
+<div class="mock" data-dyh-state="pending" data-dyh-state-label="클라이언트 연결 대기"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>클라이언트에서 연결하기</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="status" role="status"><strong>클라이언트 연결 대기</strong><p>복사한 프롬프트를 Codex에 5분 안에 붙여넣으세요. 프롬프트는 한 번 사용할 수 있어요.</p></div><div class="actions"><button type="button" data-dyh-goto="connected">연결 완료 화면 보기</button><button type="button" data-dyh-goto="setup">뒤로</button></div></div></div>
+<div class="mock" data-dyh-state="connected" data-dyh-state-label="연결됨"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트 AI 연결</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="row"><strong data-client>Codex</strong><span class="muted">연결됨</span></div><div class="actions"><button type="button" data-dyh-toast="실제 앱에서는 폐기 확인을 열어요.">연결 폐기</button><button type="button" data-dyh-goto="default">닫기</button></div></div></div>
+</section>
+<section data-dyh-variant="B" data-dyh-label="B · 프로젝트에서 바로 연결">
+<div class="mock" data-dyh-state="default" data-dyh-state-label="진입"><div class="appbar"><strong>drawyourhtml</strong><span>Home · 쇼핑몰 개편</span></div><div class="dialog"><h3>쇼핑몰 개편</h3><div class="target"><span class="muted">클라우드 프로젝트</span><strong>시안 파일 2개</strong><span>상품 목록.html · 장바구니.html</span></div><button type="button" class="primary" data-dyh-goto="setup">AI 연결</button></div></div>
+<div class="mock" data-dyh-state="setup" data-dyh-state-label="대상 확인"><div class="appbar"><strong>drawyourhtml</strong><span>Home · 쇼핑몰 개편</span></div><div class="dialog"><h3>프로젝트에 AI 연결</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="target"><span class="muted">AI 클라이언트</span><strong>Codex</strong></div><div class="actions"><button type="button" class="primary" data-dyh-goto="pending">셋업 프롬프트 복사</button><button type="button" data-dyh-goto="default">뒤로</button></div></div></div>
+<div class="mock" data-dyh-state="pending" data-dyh-state-label="클라이언트 연결 대기"><div class="appbar"><strong>drawyourhtml</strong><span>Home · 쇼핑몰 개편</span></div><div class="dialog"><h3>클라이언트에서 연결하기</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="status" role="status"><strong>클라이언트 연결 대기</strong><p>복사한 프롬프트를 Codex에 5분 안에 붙여넣으세요. 프롬프트는 한 번 사용할 수 있어요.</p></div><div class="actions"><button type="button" data-dyh-goto="connected">연결 완료 화면 보기</button><button type="button" data-dyh-goto="setup">뒤로</button></div></div></div>
+<div class="mock" data-dyh-state="connected" data-dyh-state-label="연결됨"><div class="appbar"><strong>drawyourhtml</strong><span>Home · 쇼핑몰 개편</span></div><div class="dialog"><h3>프로젝트 AI 연결</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="row"><strong data-client>Codex</strong><span class="muted">연결됨</span></div><div class="actions"><button type="button" data-dyh-toast="실제 앱에서는 폐기 확인을 열어요.">연결 폐기</button><button type="button" data-dyh-goto="default">닫기</button></div></div></div>
+</section>
+<section data-dyh-variant="C" data-dyh-label="C · 프로젝트별 연결 목록">
+<div class="mock" data-dyh-state="default" data-dyh-state-label="진입"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>MCP AI 설정</h3><p>프로젝트별로 AI 연결을 관리하세요.</p><button type="button" class="project" data-dyh-goto="setup"><strong>쇼핑몰 개편</strong><span>연결 0개 →</span></button><div class="target"><strong>브랜드 가이드</strong><span class="muted">연결 1개 · Claude Code</span></div><p class="muted">개인 토큰 관리는 계정 설정에서 계속 사용할 수 있어요.</p></div></div>
+<div class="mock" data-dyh-state="setup" data-dyh-state-label="대상 확인"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트에 AI 연결</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="target"><span class="muted">AI 클라이언트</span><strong>Codex</strong></div><div class="actions"><button type="button" class="primary" data-dyh-goto="pending">셋업 프롬프트 복사</button><button type="button" data-dyh-goto="default">뒤로</button></div></div></div>
+<div class="mock" data-dyh-state="pending" data-dyh-state-label="클라이언트 연결 대기"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>클라이언트에서 연결하기</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="status" role="status"><strong>클라이언트 연결 대기</strong><p>복사한 프롬프트를 Codex에 5분 안에 붙여넣으세요. 프롬프트는 한 번 사용할 수 있어요.</p></div><div class="actions"><button type="button" data-dyh-goto="connected">연결 완료 화면 보기</button><button type="button" data-dyh-goto="setup">뒤로</button></div></div></div>
+<div class="mock" data-dyh-state="connected" data-dyh-state-label="연결됨"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트 AI 연결</h3><div class="target"><span class="muted">연결 대상</span><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><div class="row"><strong data-client>Codex</strong><span class="muted">연결됨</span></div><div class="actions"><button type="button" data-dyh-toast="실제 앱에서는 폐기 확인을 열어요.">연결 폐기</button><button type="button" data-dyh-goto="default">닫기</button></div></div></div>
+</section>
+</body>
+</html>

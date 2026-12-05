@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F9-2 · 신규 프로젝트 연결 시안</title>
+<style>
+:root { --page:#cdcdcb; --panel:#e9e9e6; --card:#dbdbd9; --line:#b4b4b3; --ink:#1d1d1f; --bar:#1c1e2a; --muted:#60605e; --accent:#fb5102; --r-card:6px; --r-info:9px; }
+* { box-sizing:border-box; }
+body { margin:0; color:var(--ink); background:var(--page); font:14px/1.5 system-ui,sans-serif; }
+h1,h2,h3,p { margin:0; }
+h1 { font-size:24px; } h2,h3 { font-size:18px; }
+main,header.page { max-width:1320px; margin:auto; padding:20px 16px; }
+header.page { display:grid; gap:8px; }
+button,select,input { min-height:44px; padding:8px 12px; border:1px solid var(--line); border-radius:var(--r-card); color:var(--ink); background:var(--panel); font:inherit; }
+button { cursor:pointer; }
+button:disabled { cursor:default; color:var(--muted); }
+:focus-visible { outline:2px solid var(--bar); outline-offset:2px; }
+.primary { background:var(--bar); border-color:var(--bar); color:var(--panel); font-weight:650; }
+.primary:disabled { background:var(--card); border-color:var(--line); color:var(--muted); }
+button[aria-pressed="true"] { background:var(--bar); color:var(--panel); }
+.cands { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:16px; margin-top:12px; }
+.cand { min-width:0; padding:12px; border:2px solid var(--line); border-radius:var(--r-info); background:var(--panel); display:grid; align-content:start; gap:10px; }
+.cand.recommended { border-color:var(--accent); }
+@media (min-width:1120px) { .cand > h3 + p { min-height:3em; } }
+.mock { min-width:0; min-height:398px; background:var(--page); border-radius:var(--r-info); overflow:hidden; }
+.appbar { display:flex; justify-content:space-between; gap:8px; padding:12px 16px; background:var(--bar); color:var(--panel); flex-wrap:wrap; }
+.dialog { display:grid; align-content:start; gap:10px; margin:12px; padding:14px; border-radius:var(--r-info); background:var(--panel); overflow-wrap:anywhere; }
+.target { display:grid; gap:4px; padding:10px 12px; border-left:3px solid var(--accent); border-radius:var(--r-card); background:var(--card); }
+.row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.row > *,label > * { min-width:0; }
+.project { display:block; width:100%; text-align:left; }
+label { display:grid; gap:4px; }
+.muted { color:var(--muted); font-size:12px; }
+[hidden] { display:none !important; }
+#spec,#except,#fullflow { display:grid; gap:10px; margin-top:24px; }
+#except .mock { width:min(100%,520px); min-height:0; }
+.wide { overflow:auto; }
+table { width:100%; min-width:620px; border-collapse:collapse; background:var(--panel); }
+th,td { padding:8px; text-align:left; vertical-align:top; border:1px solid var(--line); }
+</style>
+</head>
+<body >
+
+<header class="page"><h1>F9-2 · 새 프로젝트에 AI 연결</h1><p>MCP AI 설정에 새 프로젝트 연결을 어디에 둘지 고릅니다. 카드마다 이름 입력부터 연결 확인까지 눌러볼 수 있어요.</p></header>
+<main>
+<section class="element" id="el-entry" data-chosen="">
+<h2>새 프로젝트 연결 진입점</h2>
+<label class="row">후보 바로 보기 <select data-for="el-entry"><option value="">전체 후보</option><option value="A">A · 프로젝트 목록 첫 행</option><option value="B">B · 목록 제목 옆 버튼</option><option value="C">C · 기존/새 프로젝트 탭</option></select></label>
+<div class="cands"><article class="cand recommended" data-id="A"><h3 tabindex="-1">A · 프로젝트 목록 첫 행 · 추천</h3><p>기존 프로젝트를 고르는 목록 맨 위에서 시작합니다. 기존 프로젝트가 0개여도 같은 버튼을 찾을 수 있습니다.</p><div class="preview"><div class="mock" data-screen="default"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>어느 프로젝트에 AI를 연결할까요?</h3><button type="button" class="primary project" data-open="setup">+ 새 프로젝트 연결</button><button type="button" class="project" data-open="existing">쇼핑몰 개편</button></div></div>
+<div class="mock" data-screen="setup" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>새 프로젝트에 AI 연결</h3><label>프로젝트 이름<input name="projectName" type="text" value="쇼핑몰 개편 2" required></label><p class="muted">AI가 첫 시안 파일을 게시할 때 프로젝트가 만들어져요.</p><label>AI 클라이언트<select><option>Codex</option><option>Claude Code</option><option>Cursor</option></select></label><div class="row"><button type="button" class="primary" data-open="pending">셋업 프롬프트 복사</button><button type="button" data-open="default">뒤로</button></div></div></div>
+<div class="mock" data-screen="pending" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>클라이언트에서 연결하기</h3><div class="target"><strong data-project-name>쇼핑몰 개편 2</strong><span>첫 시안과 함께 만들 프로젝트</span></div><p role="status">클라이언트 연결 대기</p><p>복사한 프롬프트를 <strong data-client-name>Codex</strong>에 5분 안에 붙여넣으세요.</p><div class="row"><button type="button" data-open="ready">연결 확인</button><button type="button" data-open="setup">뒤로</button></div></div></div>
+<div class="mock" data-screen="ready" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트 AI 연결</h3><div class="target"><strong data-project-name>쇼핑몰 개편 2</strong><span>첫 시안 게시 대기</span></div><p><strong data-client-name>Codex</strong> 연결됨</p><div class="row"><button type="button" data-open="revoke">연결 폐기</button><button type="button" data-open="default">닫기</button></div></div></div>
+<div class="mock" data-screen="revoke" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>연결을 폐기할까요?</h3><p>이 연결로 첫 시안을 게시할 수 없게 돼요.</p><div class="row"><button type="button" class="primary" data-open="revoked">폐기 확인</button><button type="button" data-open="ready">취소</button></div></div></div>
+<div class="mock" data-screen="revoked" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>연결을 폐기했어요</h3><button type="button" data-open="default">닫기</button></div></div>
+<div class="mock" data-screen="existing" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트에 AI 연결</h3><div class="target"><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><button type="button" data-open="default">뒤로</button></div></div></div><p>새 프로젝트 → 이름과 클라이언트 선택 → 복사 → 클라이언트 연결 확인</p><p>진입점이 같은 영역에 있습니다. 기존 프로젝트가 많은 사용자에게도 첫 행이 계속 보입니다.</p><p class="muted">참조 · F9-1 프로젝트 선택 목록과 단일 목록의 생성 행(S-08)</p></article><article class="cand" data-id="B"><h3 tabindex="-1">B · 프로젝트 목록 제목 옆 버튼</h3><p>제목과 새 프로젝트 버튼을 같은 줄에 두고 아래에는 기존 프로젝트만 표시합니다.</p><div class="preview"><div class="mock" data-screen="default"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><div class="row"><h3>연결할 프로젝트</h3><button type="button" class="primary" data-open="setup">+ 새 프로젝트</button></div><button type="button" class="project" data-open="existing">쇼핑몰 개편</button></div></div>
+<div class="mock" data-screen="setup" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>새 프로젝트에 AI 연결</h3><label>프로젝트 이름<input name="projectName" type="text" value="쇼핑몰 개편 2" required></label><p class="muted">AI가 첫 시안 파일을 게시할 때 프로젝트가 만들어져요.</p><label>AI 클라이언트<select><option>Codex</option><option>Claude Code</option><option>Cursor</option></select></label><div class="row"><button type="button" class="primary" data-open="pending">셋업 프롬프트 복사</button><button type="button" data-open="default">뒤로</button></div></div></div>
+<div class="mock" data-screen="pending" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>클라이언트에서 연결하기</h3><div class="target"><strong data-project-name>쇼핑몰 개편 2</strong><span>첫 시안과 함께 만들 프로젝트</span></div><p role="status">클라이언트 연결 대기</p><p>복사한 프롬프트를 <strong data-client-name>Codex</strong>에 5분 안에 붙여넣으세요.</p><div class="row"><button type="button" data-open="ready">연결 확인</button><button type="button" data-open="setup">뒤로</button></div></div></div>
+<div class="mock" data-screen="ready" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트 AI 연결</h3><div class="target"><strong data-project-name>쇼핑몰 개편 2</strong><span>첫 시안 게시 대기</span></div><p><strong data-client-name>Codex</strong> 연결됨</p><div class="row"><button type="button" data-open="revoke">연결 폐기</button><button type="button" data-open="default">닫기</button></div></div></div>
+<div class="mock" data-screen="revoke" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>연결을 폐기할까요?</h3><p>이 연결로 첫 시안을 게시할 수 없게 돼요.</p><div class="row"><button type="button" class="primary" data-open="revoked">폐기 확인</button><button type="button" data-open="ready">취소</button></div></div></div>
+<div class="mock" data-screen="revoked" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>연결을 폐기했어요</h3><button type="button" data-open="default">닫기</button></div></div>
+<div class="mock" data-screen="existing" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트에 AI 연결</h3><div class="target"><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><button type="button" data-open="default">뒤로</button></div></div></div><p>제목 옆 새 프로젝트 → 이름과 클라이언트 선택 → 복사 → 클라이언트 연결 확인</p><p>목록은 기존 프로젝트만 담습니다. 좁은 폭에서는 제목과 버튼이 두 줄이 될 수 있습니다.</p><p class="muted">참조 · 모바일 목록의 제목·추가 버튼 패턴과 단일 목적지 선택(S-08)</p></article><article class="cand" data-id="C"><h3 tabindex="-1">C · 기존/새 프로젝트 탭</h3><p>목록 위에서 연결 대상을 기존 프로젝트와 새 프로젝트 중 선택합니다.</p><div class="preview"><div class="mock" data-screen="default"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>어느 프로젝트에 AI를 연결할까요?</h3><div class="row"><button type="button" aria-pressed="true" data-open="default">기존 프로젝트</button><button type="button" aria-pressed="false" data-open="setup">새 프로젝트</button></div><button type="button" class="project" data-open="existing">쇼핑몰 개편</button></div></div>
+<div class="mock" data-screen="setup" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><div class="row"><button type="button" aria-pressed="false" data-open="default">기존 프로젝트</button><button type="button" aria-pressed="true" data-open="setup">새 프로젝트</button></div><h3>새 프로젝트에 AI 연결</h3><label>프로젝트 이름<input name="projectName" type="text" value="쇼핑몰 개편 2" required></label><p class="muted">AI가 첫 시안 파일을 게시할 때 프로젝트가 만들어져요.</p><label>AI 클라이언트<select><option>Codex</option><option>Claude Code</option><option>Cursor</option></select></label><div class="row"><button type="button" class="primary" data-open="pending">셋업 프롬프트 복사</button><button type="button" data-open="default">뒤로</button></div></div></div>
+<div class="mock" data-screen="pending" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>클라이언트에서 연결하기</h3><div class="target"><strong data-project-name>쇼핑몰 개편 2</strong><span>첫 시안과 함께 만들 프로젝트</span></div><p role="status">클라이언트 연결 대기</p><p>복사한 프롬프트를 <strong data-client-name>Codex</strong>에 5분 안에 붙여넣으세요.</p><div class="row"><button type="button" data-open="ready">연결 확인</button><button type="button" data-open="setup">뒤로</button></div></div></div>
+<div class="mock" data-screen="ready" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트 AI 연결</h3><div class="target"><strong data-project-name>쇼핑몰 개편 2</strong><span>첫 시안 게시 대기</span></div><p><strong data-client-name>Codex</strong> 연결됨</p><div class="row"><button type="button" data-open="revoke">연결 폐기</button><button type="button" data-open="default">닫기</button></div></div></div>
+<div class="mock" data-screen="revoke" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>연결을 폐기할까요?</h3><p>이 연결로 첫 시안을 게시할 수 없게 돼요.</p><div class="row"><button type="button" class="primary" data-open="revoked">폐기 확인</button><button type="button" data-open="ready">취소</button></div></div></div>
+<div class="mock" data-screen="revoked" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>연결을 폐기했어요</h3><button type="button" data-open="default">닫기</button></div></div>
+<div class="mock" data-screen="existing" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>프로젝트에 AI 연결</h3><div class="target"><strong>쇼핑몰 개편</strong><span>이 프로젝트의 시안 파일을 읽고 수정할 수 있어요.</span></div><button type="button" data-open="default">뒤로</button></div></div></div><p>새 프로젝트 탭 → 이름과 클라이언트 선택 → 복사 → 클라이언트 연결 확인</p><p>두 연결 경로가 분명합니다. 기존 목록과 새 프로젝트 폼을 한눈에 볼 수는 없습니다.</p><p class="muted">참조 · 설정 화면의 분리된 모드 선택 패턴(S-01·S-08)</p></article></div>
+</section>
+<section id="spec"><h2>명세</h2><div class="wide"><table>
+<thead><tr><th>채택안</th><th>차선·탈락안</th><th>추천 이유</th><th>값</th><th>흐름</th><th>상태</th></tr></thead>
+<tbody><tr data-el="el-entry"><td>미정 (A 추천)</td><td>B·C 검토 중</td><td>확정된 A안의 목록에서 바로 시작하며 빈 계정에도 같은 동작을 제공</td><td>1열, 모달 최대 480px, 여백 16px 이상, 좁은 폭 동작 높이 44px, 카드 6px·안내 9px</td><td>프로젝트 선택 → 이름 → 복사 → 연결 확인</td><td>결정 전</td></tr></tbody>
+</table></div></section>
+<section id="except"><h2>예외 화면 · 추천 A</h2><div class="row"><button type="button" data-state="empty" aria-pressed="true">프로젝트 없음</button><button type="button" data-state="invalid" aria-pressed="false">이름 누락</button><button type="button" data-state="busy" aria-pressed="false">연속 클릭</button><button type="button" data-state="failed" aria-pressed="false">발급 실패</button><button type="button" data-state="signed-out" aria-pressed="false">로그인 필요</button></div><div class="mock" data-screen="empty"><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>어느 프로젝트에 AI를 연결할까요?</h3><button type="button" class="primary project" data-example="setup">+ 새 프로젝트 연결</button><p>아직 클라우드 프로젝트가 없어요.</p></div></div>
+<div class="mock" data-screen="invalid" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>새 프로젝트에 AI 연결</h3><label>프로젝트 이름<input type="text" aria-invalid="true"></label><p role="alert">프로젝트 이름을 입력하세요.</p><button type="button" class="primary" disabled>셋업 프롬프트 복사</button></div></div>
+<div class="mock" data-screen="busy" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>새 프로젝트에 AI 연결</h3><div class="target">쇼핑몰 개편 2</div><p role="status">셋업 프롬프트를 준비하고 있어요.</p><button type="button" class="primary" disabled>준비 중…</button></div></div>
+<div class="mock" data-screen="failed" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>새 프로젝트에 AI 연결</h3><div class="target">쇼핑몰 개편 2</div><p role="alert">프롬프트를 준비하지 못했어요. 연결을 확인하고 다시 시도하세요.</p><button type="button" data-example="setup">다시 시도</button></div></div>
+<div class="mock" data-screen="signed-out" hidden><div class="appbar"><strong>drawyourhtml</strong><span>프로필 · MCP AI 설정</span></div><div class="dialog"><h3>MCP AI 설정</h3><p role="alert">로그인이 필요해요.</p><button type="button" data-example="default">닫기</button></div></div></section>
+<section id="fullflow"><h2>전체 흐름</h2><p>프로필 → MCP AI 설정 → 새 프로젝트 연결 → 이름과 클라이언트 선택 → 셋업 프롬프트 복사 → 클라이언트에서 연결 → AI 첫 시안 게시 → 반환 링크에서 편집</p></section>
+</main>
+
+<script>
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const preview = button.closest('.preview');
+  const target = button.dataset.open;
+  if (target && preview) {
+    if (target === 'pending') {
+      const field = preview.querySelector('input[name="projectName"]');
+      field.setCustomValidity('');
+      const name = field.value.trim();
+      if (!name) {
+        field.setCustomValidity('프로젝트 이름을 입력하세요.');
+        field.reportValidity();
+        return;
+      }
+      for (const node of preview.querySelectorAll('[data-project-name]')) node.textContent = name;
+      const client = preview.querySelector('select').value;
+      for (const node of preview.querySelectorAll('[data-client-name]')) node.textContent = client;
+    }
+    for (const panel of preview.querySelectorAll('[data-screen]')) panel.hidden = panel.dataset.screen !== target;
+    const heading = preview.querySelector('[data-screen]:not([hidden]) h3');
+    heading.tabIndex = -1;
+    heading.focus();
+  }
+  if (button.dataset.state) {
+    const area = button.closest('#except');
+    for (const tab of area.querySelectorAll('[data-state]')) tab.setAttribute('aria-pressed', String(button === tab));
+    for (const panel of area.querySelectorAll('[data-screen]')) panel.hidden = panel.dataset.screen !== button.dataset.state;
+  }
+  if (button.dataset.example) {
+    const first = document.querySelector('.cand[data-id="A"]');
+    if (button.dataset.example === 'setup') first.querySelector('[data-open="setup"]').click();
+    else first.querySelector('h3').focus();
+    first.scrollIntoView({block:'center'});
+  }
+});
+for (const field of document.querySelectorAll('input')) field.addEventListener('input', () => field.setCustomValidity(''));
+document.querySelector('[data-for="el-entry"]').addEventListener('change', (event) => {
+  const card = document.querySelector('[data-id="' + event.target.value + '"]');
+  if (card) card.querySelector('h3').focus();
+});
+</script>
+
+
+</body>
+</html>
