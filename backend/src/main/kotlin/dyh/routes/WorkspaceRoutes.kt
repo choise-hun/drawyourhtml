@@ -10,6 +10,9 @@ import dyh.user.UserService
 import dyh.workspace.AssetPutResponse
 import dyh.workspace.AssetService
 import dyh.workspace.FrameContent
+import dyh.workspace.FileRequests
+import dyh.workspace.FileResponse
+import dyh.workspace.rule
 import dyh.workspace.FrameKey
 import dyh.workspace.MissingResponse
 import dyh.workspace.PartService
@@ -39,6 +42,12 @@ private val VARIANT_PATH = setOf("single", "A", "B", "C")
 /** 형식이 틀린 경로 값도 미존재와 같은 404(존재를 드러내지 않는다) */
 private fun ApplicationCall.pathUuid(name: String): UUID =
     parameters[name]?.takeIf { UUID_RE.matches(it) }?.let(UUID::fromString) ?: throw projectNotFound()
+
+private fun ApplicationCall.documentAccess(): Boolean {
+    val values = request.headers.getAll("X-DYH-Documents") ?: return false
+    if (values != listOf("2")) rule("X-DYH-Documents", "지원하는 버전은 2입니다")
+    return true
+}
 
 private fun ApplicationCall.pathHash(): String =
     parameters["hex"]?.takeIf { FrameContent.HEX.matches(it) } ?: throw projectNotFound()
@@ -145,6 +154,35 @@ fun Route.registerWorkspaceRoutes(
                 }
             }
 
+            route("documents") {
+                get {
+                    val raw = call.request.queryParameters["limit"]
+                    val limit = raw?.toIntOrNull() ?: if (raw == null) 50 else rule("limit", "정수가 필요합니다")
+                    call.noStore()
+                    call.respond(ws().listDesignFiles(call.requireAuth().userId, call.pathUuid("pid"), limit, call.request.queryParameters["cursor"]))
+                }
+                post {
+                    val user = call.requireAuth().userId
+                    val pid = call.pathUuid("pid")
+                    val req = FileRequests.create(call.receiveJsonLimited(DOCUMENT_BODY_LIMIT))
+                    val result = ws().createDesignFile(user, pid, req)
+                    call.noStore()
+                    call.respond(if (result.created) HttpStatusCode.Created else HttpStatusCode.OK, result.file)
+                }
+                get("{did}") {
+                    call.noStore()
+                    call.respond(ws().getDesignFile(call.requireAuth().userId, call.pathUuid("pid"), call.pathUuid("did")))
+                }
+                patch("{did}") {
+                    val user = call.requireAuth().userId
+                    val pid = call.pathUuid("pid")
+                    val did = call.pathUuid("did")
+                    val req = FileRequests.rename(call.receiveJsonLimited(JSON_BODY_LIMIT))
+                    call.noStore()
+                    call.respond(FileResponse(ws().renameDesignFile(user, pid, did, req)))
+                }
+            }
+
             route("documents/{did}/frames/{v}/{s}") {
                 // R8
                 get {
@@ -152,7 +190,7 @@ fun Route.registerWorkspaceRoutes(
                     val pid = call.pathUuid("pid")
                     val did = call.pathUuid("did")
                     val key = call.pathFrameKey()
-                    val row = ws().getFrame(auth.userId, pid, did, key)
+                    val row = ws().getFrame(auth.userId, pid, did, key, documentAccess = call.documentAccess())
                     val content = FrameContent.gunzip(row.contentGz)
                     val head = buildJsonObject {
                         put("documentId", row.documentId.toString())
@@ -174,7 +212,7 @@ fun Route.registerWorkspaceRoutes(
                     val req = Requests.framePut(call.receiveJsonLimited(FRAME_BODY_LIMIT))
                     val refs = FrameContent.validateFrame(req.content, "content")
                     val gz = FrameContent.gzip(FrameContent.encode(req.content))
-                    val saved = ws().saveFrame(auth.userId, pid, did, key, req, gz, refs)
+                    val saved = ws().saveFrame(auth.userId, pid, did, key, req, gz, refs, documentAccess = call.documentAccess())
                     call.noStore()
                     call.respond(saved)
                 }
@@ -187,7 +225,7 @@ fun Route.registerWorkspaceRoutes(
                         val did = call.pathUuid("did")
                         val key = call.pathFrameKey()
                         call.noStore()
-                        call.respond(ws().listHistory(auth.userId, pid, did, key))
+                        call.respond(ws().listHistory(auth.userId, pid, did, key, documentAccess = call.documentAccess()))
                     }
                     route("{rev}") {
                         // R18
@@ -197,7 +235,7 @@ fun Route.registerWorkspaceRoutes(
                             val did = call.pathUuid("did")
                             val key = call.pathFrameKey()
                             val rev = call.pathRevision()
-                            val row = ws().getHistory(auth.userId, pid, did, key, rev)
+                            val row = ws().getHistory(auth.userId, pid, did, key, rev, documentAccess = call.documentAccess())
                             val content = FrameContent.gunzip(row.contentGz)
                             val head = buildJsonObject {
                                 put("revision", row.item.revision)
@@ -215,7 +253,7 @@ fun Route.registerWorkspaceRoutes(
                             val key = call.pathFrameKey()
                             val rev = call.pathRevision()
                             val (base, saveId) = Requests.restore(call.receiveJsonLimited(JSON_BODY_LIMIT))
-                            val saved = ws().restoreHistory(auth.userId, pid, did, key, rev, base, saveId)
+                            val saved = ws().restoreHistory(auth.userId, pid, did, key, rev, base, saveId, documentAccess = call.documentAccess())
                             call.noStore()
                             call.respond(saved)
                         }

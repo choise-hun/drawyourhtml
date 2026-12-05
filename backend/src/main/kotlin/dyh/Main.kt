@@ -109,6 +109,7 @@ fun Application.module(
 
         allowHeader(HttpHeaders.Authorization)
         allowHeader(HttpHeaders.ContentType)
+        allowHeader("X-DYH-Documents")
         allowHeader(HttpHeaders.Accept)
 
         for (origin in allowedOrigins) {

@@ -134,3 +134,30 @@ object SetupTicketsTable : Table("setup_tickets") {
 
     override val primaryKey = PrimaryKey(ticketHash)
 }
+
+object DocumentsTable : Table("documents") {
+    val projectId = uuid("project_id")
+    val id = uuid("id")
+    val fileKey = text("file_key")
+    val title = text("title")
+    val kind = text("kind")
+    val specVersion = integer("spec_version").nullable()
+    val variants = text("variants_json")
+    val revision = long("revision")
+    val createdAt = timestampWithTimeZone("created_at")
+    val updatedAt = timestampWithTimeZone("updated_at")
+    val updatedBy = uuid("updated_by").nullable()
+    val writeSource = text("source")
+
+    override val primaryKey = PrimaryKey(projectId, id)
+}
+
+object DocumentOperationsTable : Table("document_operations") {
+    val userId = uuid("user_id")
+    val projectId = uuid("project_id")
+    val operationId = uuid("operation_id")
+    val requestHash = binary("request_hash")
+    val result = text("result_json") // PostgreSQL jsonb, read as text for the response DTO
+
+    override val primaryKey = PrimaryKey(userId, projectId, operationId)
+}

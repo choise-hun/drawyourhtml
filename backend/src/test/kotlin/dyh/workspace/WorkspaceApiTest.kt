@@ -211,7 +211,7 @@ class WorkspaceApiTest {
         assertEquals(createdBody, Ws.body(replay.bodyAsText()))
         assertEquals(rows, Ws.snapshot(pid))
 
-        // 프레임 하나를 저장해 이력을 만든 뒤, 틀린 expected로 교체 → 409, 맞는 expected → 옛 프레임·이력 0행
+        // 프레임 하나를 저장해 이력을 만든 뒤, 틀린 expected로 교체 → 409, 맞는 expected → 옛 프레임·이력 보존
         assertEquals(HttpStatusCode.OK, client.saveFrame(a, pid, d1, 1, UUID.randomUUID(), content, "A", "default").status)
         val wrong = client.putDocument(a, pid, Ws.singleDoc(UUID.randomUUID(), UUID.randomUUID(), content))
         assertEquals(HttpStatusCode.Conflict, wrong.status)
@@ -225,8 +225,8 @@ class WorkspaceApiTest {
         val ok = client.putDocument(a, pid, Ws.singleDoc(d2, d1, content))
         assertEquals(HttpStatusCode.OK, ok.status)
         assertEquals("single", Ws.body(ok.bodyAsText()).getValue("kind").jsonPrimitive.content)
-        assertEquals(0L, Ws.count("SELECT count(*) FROM frames WHERE document_id = '$d1'"))
-        assertEquals(0, Ws.history(pid).size)
+        assertEquals(3L, Ws.count("SELECT count(*) FROM frames WHERE document_id = '$d1'"))
+        assertEquals(listOf(1L), Ws.history(pid).map { it.first })
         assertEquals(d2.toString(), Ws.body(client.call(HttpMethod.Get, "/api/v1/projects/$pid", a).bodyAsText()).getValue("documentId").jsonPrimitive.content)
     }
 

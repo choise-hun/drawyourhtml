@@ -141,8 +141,8 @@ class FrameSyncApiTest {
                 }
                 else -> fail("round $round 저장 ${save.status}: ${save.bodyAsText()}")
             }
-            assertEquals(0, Ws.count("SELECT count(*) FROM frames WHERE document_id = '$current'"))
-            assertEquals(0, Ws.count("SELECT count(*) FROM frame_history WHERE document_id = '$current'"))
+            assertEquals(if (save.status == HttpStatusCode.OK) 2L else 1L, Ws.frameRevision(setup.pid, current))
+            assertEquals(if (save.status == HttpStatusCode.OK) 1L else 0L, Ws.count("SELECT count(*) FROM frame_history WHERE document_id = '$current'"))
             assertEquals(1, Ws.frameRevision(setup.pid, next))
             current = next
         }
