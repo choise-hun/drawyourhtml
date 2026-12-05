@@ -151,6 +151,7 @@ data class FrameRow(
 
 data class ProjectCreateRequest(val id: UUID, val name: String)
 
+@Serializable
 data class FrameInput(
     val variantId: String,
     val stateId: String,
@@ -324,5 +325,81 @@ object Requests {
         if (raw.isEmpty() || raw.size > 1000) rule("sha256", "1~1,000개여야 합니다")
         raw.forEachIndexed { i, h -> if (!FrameContent.HEX.matches(h)) rule("sha256[$i]", "sha256 hex 형식이 아닙니다") }
         return raw.distinct()
+    }
+}
+
+@Serializable
+data class FileSummaryDto(
+    val projectId: String, val documentId: String, val fileKey: String, val title: String, val kind: String,
+    val documentRevision: Long, val createdAt: String, val updatedAt: String, val source: String
+)
+
+@Serializable
+data class DesignFileDto(
+    val file: FileSummaryDto, val specVersion: Int?, val variants: List<VariantDto>, val frames: List<FrameSummary>
+)
+
+@Serializable
+data class DesignFilesPageDto(val documents: List<FileSummaryDto>, val nextCursor: String?)
+
+@Serializable
+data class FileResponse(val file: FileSummaryDto)
+
+data class CreateDesignFileResult(val file: DesignFileDto, val created: Boolean)
+data class DesignFileCreateRequest(
+    val operationId: UUID, val fileKey: String, val title: String, val document: PreparedDocument, val hash: ByteArray
+)
+data class DesignFileRenameRequest(val operationId: UUID, val baseDocumentRevision: Long, val title: String)
+
+object FileRequests {
+    private val keyPattern = Regex("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
+    private fun title(body: JsonObject): String {
+        val raw = Fields.str(body, "title")
+        if (raw.any(Char::isISOControl)) rule("title", "제어문자를 포함할 수 없습니다")
+        return Requests.name(raw.trim(), "title")
+    }
+
+    private fun canonical(e: JsonElement): JsonElement = when (e) {
+        is JsonObject -> JsonObject(e.toSortedMap().mapValues { canonical(it.value) })
+        is JsonArray -> JsonArray(e.map(::canonical))
+        else -> e
+    }
+
+    internal fun hash(text: String): ByteArray =
+        java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+
+    fun create(body: JsonObject): DesignFileCreateRequest {
+        if (body.keys != setOf("operationId", "documentId", "fileKey", "title", "kind", "specVersion", "variants", "frames")) badFormat()
+        val operation = Fields.uuid(body, "operationId")
+        val key = Fields.str(body, "fileKey")
+        if (!keyPattern.matches(key)) rule("fileKey", "파일 키 형식이 아닙니다")
+        val title = title(body)
+        for (element in Fields.arr(body, "frames")) {
+            val frame = element as? JsonObject ?: badFormat()
+            Fields.element(frame, "baseStateId")
+            for (action in Fields.arr(frame, "actions")) {
+                val obj = action as? JsonObject ?: badFormat()
+                Fields.element(obj, "goto")
+                Fields.element(obj, "toast")
+            }
+        }
+        val doc = FrameContent.prepareDocument(Requests.document(body))
+        val normalized = buildJsonObject {
+            put("documentId", doc.req.documentId.toString())
+            put("fileKey", key)
+            put("title", title)
+            put("kind", doc.req.kind)
+            put("specVersion", doc.req.specVersion)
+            put("variants", Json.encodeToJsonElement(doc.req.variants))
+            put("frames", Json.encodeToJsonElement(doc.frames.map { it.input }))
+        }
+        return DesignFileCreateRequest(operation, key, title, doc, hash("create:" + canonical(normalized)))
+    }
+
+    fun rename(body: JsonObject): DesignFileRenameRequest {
+        if (body.keys != setOf("operationId", "baseDocumentRevision", "title")) badFormat()
+        val base = Fields.long(body, "baseDocumentRevision")
+        if (base < 1) rule("baseDocumentRevision", "1 이상이어야 합니다")
+        return DesignFileRenameRequest(Fields.uuid(body, "operationId"), base, title(body))
     }
 }

@@ -7,6 +7,8 @@ import dyh.api.NotFoundException
 import dyh.api.PayloadTooLarge
 import dyh.api.ServiceUnavailableException
 import dyh.db.DatabaseFactory.dbQuery
+import dyh.db.DocumentsTable as Files
+import dyh.db.DocumentOperationsTable as Operations
 import dyh.db.FrameHistoryTable
 import dyh.db.FramesTable
 import dyh.db.ProjectAssetsTable
@@ -22,6 +24,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.jetbrains.exposed.sql.*
+import org.jetbrains.exposed.sql.SqlExpressionBuilder.plus
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.inList
 import org.jetbrains.exposed.sql.statements.StatementType
@@ -285,6 +288,17 @@ class WorkspaceService(
 
     private fun readDocument(projectId: UUID, p: ResultRow = projectRow(projectId)): DocumentRaw {
         val documentId = p[ProjectsTable.documentId] ?: return DocumentRaw(null, null, null, "[]", null, emptyList())
+        return DocumentRaw(
+            documentId = documentId,
+            kind = p[ProjectsTable.documentKind],
+            specVersion = p[ProjectsTable.specVersion],
+            variantsJson = p[ProjectsTable.documentVariants],
+            updatedAt = p[ProjectsTable.documentUpdatedAt]?.let(::iso),
+            frames = readFrames(projectId, documentId)
+        )
+    }
+
+    private fun readFrames(projectId: UUID, documentId: UUID): List<FrameRaw> {
         val rows = FramesTable.select(
             FramesTable.variantId, FramesTable.stateId, FramesTable.label, FramesTable.kind, FramesTable.baseStateId,
             FramesTable.actions, FramesTable.revision, FramesTable.updatedAt, FramesTable.updatedBy, FramesTable.writeSource
@@ -293,27 +307,20 @@ class WorkspaceService(
             .orderBy(FramesTable.position to SortOrder.ASC)
             .toList()
         val users = userRefs(rows.mapNotNull { it[FramesTable.updatedBy] })
-        return DocumentRaw(
-            documentId = documentId,
-            kind = p[ProjectsTable.documentKind],
-            specVersion = p[ProjectsTable.specVersion],
-            variantsJson = p[ProjectsTable.documentVariants],
-            updatedAt = p[ProjectsTable.documentUpdatedAt]?.let(::iso),
-            frames = rows.map {
-                FrameRaw(
-                    variantId = it[FramesTable.variantId],
-                    stateId = it[FramesTable.stateId],
-                    label = it[FramesTable.label],
-                    kind = it[FramesTable.kind],
-                    baseStateId = it[FramesTable.baseStateId],
-                    actionsJson = it[FramesTable.actions],
-                    revision = it[FramesTable.revision],
-                    updatedAt = iso(it[FramesTable.updatedAt]),
-                    updatedBy = it[FramesTable.updatedBy]?.let { id -> users[id] },
-                    source = it[FramesTable.writeSource]
-                )
-            }
-        )
+        return rows.map {
+            FrameRaw(
+                variantId = it[FramesTable.variantId],
+                stateId = it[FramesTable.stateId],
+                label = it[FramesTable.label],
+                kind = it[FramesTable.kind],
+                baseStateId = it[FramesTable.baseStateId],
+                actionsJson = it[FramesTable.actions],
+                revision = it[FramesTable.revision],
+                updatedAt = iso(it[FramesTable.updatedAt]),
+                updatedBy = it[FramesTable.updatedBy]?.let { id -> users[id] },
+                source = it[FramesTable.writeSource]
+            )
+        }
     }
 
     /** 저장된 JSON 문자열 해석은 트랜잭션 밖에서 */
@@ -348,11 +355,11 @@ class WorkspaceService(
 
     /**
      * 문서 교체(W10): 프로젝트 행 잠금 → 같은 documentId면 재생 → expected 불일치면 409 → 자산·상한 확인 →
-     * 옛 프레임(이력은 FK로 함께) 삭제 + 새 프레임 revision 1 삽입. 문서 생성은 이력을 만들지 않는다(W12)
+     * 기존 파일을 보존하고 새 프레임 revision 1 삽입. 문서 생성은 이력을 만들지 않는다(W12)
      */
     suspend fun replaceDocument(userId: UUID, projectId: UUID, doc: PreparedDocument): DocumentDto = dbQuery(database()) {
-        requireWriter(projectId, userId)
         val p = lockProject(projectId)
+        requireWriter(projectId, userId)
         val req = doc.req
         val current = p[ProjectsTable.documentId]
         if (current == req.documentId) return@dbQuery readDocument(projectId)
@@ -369,27 +376,59 @@ class WorkspaceService(
                 }
             )
         }
+        // A v2 client may already have chosen the suggested key for another file.
+        var key = "legacy-${req.documentId}"
+        while (fileIdForKey(projectId, key) != null) key = "legacy-${UUID.randomUUID()}"
+        insertFile(projectId, userId, doc, key, p[ProjectsTable.name], movePointer = true)
+        readDocument(projectId)
+    }.toDto()
+
+    private fun fileWhere(projectId: UUID, id: UUID) =
+        (Files.projectId eq projectId) and (Files.id eq id)
+
+    private fun fileRow(projectId: UUID, id: UUID): ResultRow =
+        Files.selectAll().where { fileWhere(projectId, id) }.singleOrNull() ?: throw projectNotFound()
+
+    private fun fileIdForKey(projectId: UUID, key: String): UUID? =
+        Files.select(Files.id).where { (Files.projectId eq projectId) and (Files.fileKey eq key) }.singleOrNull()?.get(Files.id)
+
+    private fun insertFile(projectId: UUID, userId: UUID, doc: PreparedDocument, key: String, title: String, movePointer: Boolean) {
+        val req = doc.req
+        val duplicate = fileIdForKey(projectId, key)
+        if (duplicate != null) throw Conflict("FILE_KEY_EXISTS", "이미 사용 중인 파일 키입니다.", buildJsonObject {
+            put("documentId", duplicate.toString())
+            put("fileKey", key)
+        })
+        if (!Files.select(Files.id).where { fileWhere(projectId, req.documentId) }.empty()) {
+            throw Conflict("ID_CONFLICT", "이미 쓰인 문서 id입니다.")
+        }
         requireAssets(projectId, doc.refs)
-
-        val oldFrames = FramesTable.select(FramesTable.contentBytes.sum())
-            .where { FramesTable.projectId eq projectId }
-            .single()[FramesTable.contentBytes.sum()]?.toLong() ?: 0L
-        val oldHistory = FrameHistoryTable.select(FrameHistoryTable.contentBytes.sum())
-            .where { FrameHistoryTable.projectId eq projectId }
-            .single()[FrameHistoryTable.contentBytes.sum()]?.toLong() ?: 0L
-        val added = doc.frames.sumOf { it.contentGz.size.toLong() }
-        quotaCheck(projectId, added - oldFrames - oldHistory, limitsOf)
-
+        quotaCheck(projectId, doc.frames.sumOf { it.contentGz.size.toLong() }, limitsOf)
         val now = ts(clock.nowMicros())
-        FramesTable.deleteWhere { FramesTable.projectId eq projectId }
-        ProjectsTable.update({ ProjectsTable.id eq projectId }) {
-            it[documentId] = req.documentId
-            it[documentKind] = req.kind
+        Files.insert {
+            it[Files.projectId] = projectId
+            it[id] = req.documentId
+            it[fileKey] = key
+            it[Files.title] = title
+            it[kind] = req.kind
             it[specVersion] = req.specVersion
-            it[documentVariants] = doc.variantsJson
-            it[documentUpdatedAt] = now
-            it[documentUpdatedBy] = userId
-            it[documentSource] = SOURCE_USER
+            it[variants] = doc.variantsJson
+            it[revision] = 1
+            it[createdAt] = now
+            it[updatedAt] = now
+            it[updatedBy] = userId
+            it[writeSource] = SOURCE_USER
+        }
+        ProjectsTable.update({ ProjectsTable.id eq projectId }) {
+            if (movePointer) {
+                it[documentId] = req.documentId
+                it[documentKind] = req.kind
+                it[specVersion] = req.specVersion
+                it[documentVariants] = doc.variantsJson
+                it[documentUpdatedAt] = now
+                it[documentUpdatedBy] = userId
+                it[documentSource] = SOURCE_USER
+            }
             it[updatedAt] = now
         }
         FramesTable.batchInsert(doc.frames, shouldReturnGeneratedValues = false) { f ->
@@ -410,14 +449,133 @@ class WorkspaceService(
             this[FramesTable.updatedBy] = userId
             this[FramesTable.writeSource] = SOURCE_USER
         }
-        readDocument(projectId)
-    }.toDto()
+    }
+
+    private fun summary(row: ResultRow) = FileSummaryDto(
+        row[Files.projectId].toString(), row[Files.id].toString(), row[Files.fileKey], row[Files.title],
+        row[Files.kind], row[Files.revision], iso(row[Files.createdAt]), iso(row[Files.updatedAt]), row[Files.writeSource]
+    )
+
+    private fun readFile(projectId: UUID, id: UUID): DesignFileDto {
+        val row = fileRow(projectId, id)
+        val doc = DocumentRaw(id, row[Files.kind], row[Files.specVersion], row[Files.variants],
+            iso(row[Files.updatedAt]), readFrames(projectId, id)).toDto()
+        return DesignFileDto(summary(row), doc.specVersion, doc.variants, doc.frames)
+    }
+
+    suspend fun getDesignFile(userId: UUID, projectId: UUID, documentId: UUID): DesignFileDto = dbQuery(database()) {
+        projectRow(projectId, ForUpdateOption.PostgreSQL.ForShare())
+        requireMember(projectId, userId)
+        readFile(projectId, documentId)
+    }
+
+    private fun decodeCursor(cursor: String, projectId: UUID): Pair<OffsetDateTime, UUID> {
+        fun invalid(): Nothing = rule("cursor", "유효한 프로젝트 커서가 아닙니다")
+        if (cursor.length > 256) invalid()
+        val parts = try {
+            java.util.Base64.getUrlDecoder().decode(cursor).toString(Charsets.UTF_8).split('|')
+        } catch (_: IllegalArgumentException) { invalid() }
+        if (parts.size != 3 || parts[0] != projectId.toString()) invalid()
+        val time = try { OffsetDateTime.parse(parts[1]) } catch (_: java.time.format.DateTimeParseException) { invalid() }
+        return time to (Fields.uuidOrNull(parts[2]) ?: invalid())
+    }
+
+    suspend fun listDesignFiles(userId: UUID, projectId: UUID, limit: Int, cursor: String?): DesignFilesPageDto = dbQuery(database()) {
+        requireMember(projectId, userId)
+        if (limit !in 1..100) rule("limit", "1~100이어야 합니다")
+        val query = Files.selectAll().where { Files.projectId eq projectId }
+        if (cursor != null) {
+            val (time, id) = decodeCursor(cursor, projectId)
+            query.andWhere { (Files.updatedAt less time) or ((Files.updatedAt eq time) and (Files.id greater id)) }
+        }
+        val rows = query.orderBy(Files.updatedAt to SortOrder.DESC, Files.id to SortOrder.ASC)
+            .limit(limit + 1).map(::summary)
+        val page = rows.take(limit)
+        val next = if (rows.size > limit) page.last().let {
+            java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("$projectId|${it.updatedAt}|${it.documentId}".toByteArray())
+        } else null
+        DesignFilesPageDto(page, next)
+    }
+
+    private fun replay(user: UUID, project: UUID, operation: UUID, hash: ByteArray): String? {
+        val row = Operations.selectAll().where {
+            (Operations.userId eq user) and (Operations.projectId eq project) and (Operations.operationId eq operation)
+        }.singleOrNull() ?: return null
+        if (!row[Operations.requestHash].contentEquals(hash)) {
+            throw Conflict("OPERATION_CONFLICT", "같은 작업 ID에 다른 요청이 있습니다.",
+                buildJsonObject { put("operationId", operation.toString()) })
+        }
+        return row[Operations.result]
+    }
+
+    private fun record(user: UUID, project: UUID, operation: UUID, hash: ByteArray, result: String) {
+        TransactionManager.current().exec(
+            """INSERT INTO document_operations(user_id,project_id,operation_id,request_hash,result_json)
+               VALUES (?,?,?,?,CAST(? AS jsonb))""",
+            listOf(UUIDColumnType() to user, UUIDColumnType() to project, UUIDColumnType() to operation,
+                Operations.requestHash.columnType to hash, TextColumnType() to result)
+        )
+    }
+
+    suspend fun createDesignFile(userId: UUID, projectId: UUID, request: DesignFileCreateRequest): CreateDesignFileResult =
+        dbQuery(database()) {
+            val project = lockProject(projectId)
+            requireWriter(projectId, userId)
+            replay(userId, projectId, request.operationId, request.hash)?.let {
+                return@dbQuery CreateDesignFileResult(Json.decodeFromString(it), false)
+            }
+            insertFile(projectId, userId, request.document, request.fileKey, request.title,
+                movePointer = project[ProjectsTable.documentId] == null)
+            val file = readFile(projectId, request.document.req.documentId)
+            record(userId, projectId, request.operationId, request.hash, Json.encodeToString(file))
+            CreateDesignFileResult(file, true)
+        }
+
+    private fun updateFile(projectId: UUID, documentId: UUID, userId: UUID, source: String, now: OffsetDateTime, title: String? = null) {
+        check(Files.update({ fileWhere(projectId, documentId) }) {
+            it.update(revision, revision + 1L)
+            it[updatedAt] = now
+            it[updatedBy] = userId
+            it[Files.writeSource] = source
+            if (title != null) it[Files.title] = title
+        } == 1)
+    }
+
+    suspend fun renameDesignFile(userId: UUID, projectId: UUID, documentId: UUID, request: DesignFileRenameRequest): FileSummaryDto {
+        val hash = FileRequests.hash("rename:$documentId:${request.baseDocumentRevision}:${request.title}")
+        return dbQuery(database()) {
+            lockProject(projectId)
+            requireWriter(projectId, userId)
+            replay(userId, projectId, request.operationId, hash)?.let { return@dbQuery Json.decodeFromString<FileResponse>(it).file }
+            val row = fileRow(projectId, documentId)
+            if (row[Files.revision] != request.baseDocumentRevision) {
+                throw Conflict("DOCUMENT_REVISION_CONFLICT", "파일이 먼저 변경되었습니다.", buildJsonObject {
+                    put("documentId", documentId.toString())
+                    put("currentDocumentRevision", row[Files.revision])
+                })
+            }
+            val file = if (request.title == row[Files.title]) summary(row) else {
+                val now = ts(clock.nowMicros())
+                updateFile(projectId, documentId, userId, SOURCE_USER, now, request.title)
+                ProjectsTable.update({ ProjectsTable.id eq projectId }) { it[updatedAt] = now }
+                summary(fileRow(projectId, documentId))
+            }
+            record(userId, projectId, request.operationId, hash, Json.encodeToString(FileResponse(file)))
+            file
+        }
+    }
 
     private fun documentReplaced(current: UUID?) = Conflict(
         "DOCUMENT_REPLACED",
         "문서가 새로 바뀌었습니다.",
         buildJsonObject { put("currentDocumentId", current?.toString()) }
     )
+
+    private fun checkDocument(projectId: UUID, id: UUID, current: UUID?, documentAccess: Boolean) {
+        if (current == id) return
+        if (!documentAccess) throw documentReplaced(current)
+        if (Files.select(Files.id).where { fileWhere(projectId, id) }.empty()) throw projectNotFound()
+    }
 
     private fun frameWhere(projectId: UUID, documentId: UUID, key: FrameKey): Op<Boolean> =
         (FramesTable.projectId eq projectId) and (FramesTable.documentId eq documentId) and
@@ -446,10 +604,10 @@ class WorkspaceService(
      * R8. 본문은 gzip 그대로 돌려준다(해제는 호출자가 트랜잭션 밖에서).
      * [writer] = F6-3 AI 쓰기 전 읽기: viewer는 검증보다 먼저 403(READ_ONLY)
      */
-    suspend fun getFrame(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, writer: Boolean = false): FrameRow = dbQuery(database()) {
+    suspend fun getFrame(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, writer: Boolean = false, documentAccess: Boolean = false): FrameRow = dbQuery(database()) {
         if (writer) requireWriter(projectId, userId) else requireMember(projectId, userId)
-        val current = projectRow(projectId)[ProjectsTable.documentId]
-        if (current != documentId) throw documentReplaced(current)
+        val current = projectRow(projectId, ForUpdateOption.PostgreSQL.ForShare())[ProjectsTable.documentId]
+        checkDocument(projectId, documentId, current, documentAccess)
         val f = FramesTable.selectAll().where { frameWhere(projectId, documentId, key) }.singleOrNull()
             ?: throw NotFoundException(FRAME_NOT_FOUND)
         val by = f[FramesTable.updatedBy]
@@ -480,11 +638,12 @@ class WorkspaceService(
         contentGz: ByteArray,
         refs: Set<String>,
         source: String = SOURCE_USER,
-        forceSnapshot: Boolean = false
+        forceSnapshot: Boolean = false,
+        documentAccess: Boolean = false
     ): FrameSaveDto = dbQuery(database()) {
-        requireWriter(projectId, userId)
         val current = lockProject(projectId)[ProjectsTable.documentId]
-        if (current != documentId) throw documentReplaced(current)
+        requireWriter(projectId, userId)
+        checkDocument(projectId, documentId, current, documentAccess)
         val f = FramesTable.select(
             FramesTable.revision, FramesTable.contentBytes, FramesTable.updatedBy, FramesTable.writeSource,
             FramesTable.lastSaveId, FramesTable.updatedAt
@@ -555,6 +714,7 @@ class WorkspaceService(
         }
         // 프로젝트 행 잠금 아래에서 revision을 확인했으므로 항상 1행이다(조건부 WHERE는 이중 방어)
         check(updated == 1) { "프레임 revision 갱신 0행" }
+        updateFile(projectId, documentId, userId, source, now)
         ProjectsTable.update({ ProjectsTable.id eq projectId }) { it[updatedAt] = now }
         FrameSaveDto(req.baseRevision + 1, iso(now))
     }
@@ -569,18 +729,18 @@ class WorkspaceService(
     }
 
     /** 멤버·현재 문서·프레임 존재 확인(같은 dbQuery 안). 프레임 행을 돌려준다 */
-    private fun frameHead(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, writer: Boolean): ResultRow {
+    private fun frameHead(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, writer: Boolean, documentAccess: Boolean): ResultRow {
         if (writer) requireWriter(projectId, userId) else requireMember(projectId, userId)
         val current = projectRow(projectId, ForUpdateOption.PostgreSQL.ForShare())[ProjectsTable.documentId]
-        if (current != documentId) throw documentReplaced(current)
+        checkDocument(projectId, documentId, current, documentAccess)
         return FramesTable.select(
             FramesTable.revision, FramesTable.updatedAt, FramesTable.updatedBy, FramesTable.writeSource, FramesTable.lastSaveId
         ).where { frameWhere(projectId, documentId, key) }.singleOrNull() ?: throw NotFoundException(FRAME_NOT_FOUND)
     }
 
     /** R17. 최근 [HISTORY_KEEP]개, revision 내림차순 */
-    suspend fun listHistory(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey): HistoryListDto = dbQuery(database()) {
-        val f = frameHead(userId, projectId, documentId, key, writer = false)
+    suspend fun listHistory(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, documentAccess: Boolean = false): HistoryListDto = dbQuery(database()) {
+        val f = frameHead(userId, projectId, documentId, key, writer = false, documentAccess = documentAccess)
         val rows = FrameHistoryTable.select(
             FrameHistoryTable.revision, FrameHistoryTable.createdAt, FrameHistoryTable.authorId,
             FrameHistoryTable.writeSource, FrameHistoryTable.contentBytes
@@ -610,9 +770,9 @@ class WorkspaceService(
     }
 
     /** R18. 본문은 gzip 그대로(해제는 호출자가 트랜잭션 밖에서) */
-    suspend fun getHistory(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, revision: Long): HistoryRow =
+    suspend fun getHistory(userId: UUID, projectId: UUID, documentId: UUID, key: FrameKey, revision: Long, documentAccess: Boolean = false): HistoryRow =
         dbQuery(database()) {
-            frameHead(userId, projectId, documentId, key, writer = false)
+            frameHead(userId, projectId, documentId, key, writer = false, documentAccess = documentAccess)
             val h = FrameHistoryTable.selectAll()
                 .where { historyWhere(projectId, documentId, key) and (FrameHistoryTable.revision eq revision) }
                 .singleOrNull() ?: throw historyNotFound()
@@ -642,10 +802,11 @@ class WorkspaceService(
         key: FrameKey,
         revision: Long,
         baseRevision: Long,
-        saveId: UUID
+        saveId: UUID,
+        documentAccess: Boolean = false
     ): FrameSaveDto {
         val read = dbQuery(database()) {
-            val f = frameHead(userId, projectId, documentId, key, writer = true)
+            val f = frameHead(userId, projectId, documentId, key, writer = true, documentAccess = documentAccess)
             if (f[FramesTable.revision] == baseRevision + 1 && f[FramesTable.lastSaveId] == saveId) {
                 return@dbQuery RestoreRead.Replay(FrameSaveDto(f[FramesTable.revision], iso(f[FramesTable.updatedAt])))
             }
@@ -665,7 +826,7 @@ class WorkspaceService(
         return saveFrame(
             userId, projectId, documentId, key,
             FramePutRequest(baseRevision, saveId, content), gz, refs,
-            source = SOURCE_USER, forceSnapshot = true
+            source = SOURCE_USER, forceSnapshot = true, documentAccess = documentAccess
         )
     }
 }
