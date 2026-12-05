@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>F8-2 파일 목록 시안</title>
+<style>
+:root {
+  --bg:#cdcdcb; --surface:#bdbdba; --paper:#e6e6e4; --cream:#e9e9e6; --ink:#1d1d1f;
+  --strong:#1c1e2a; --muted:#60605e; --accent:#fb5102; --seam:#b4b4b3; --panel:#dbdbd9;
+  --r-block:3px; --r-card:6px; --r-info:9px; --r-arch:18px; --r-pill:9999px;
+}
+* { box-sizing:border-box; }
+body { margin:0; display:flex; flex-direction:column; gap:48px; font:14px/1.5 "Noto Sans KR",system-ui,sans-serif; background:var(--paper); }
+[data-dyh-state] { position:relative; width:1150px; min-height:460px; overflow:hidden; }
+
+.stage { position:relative; background:var(--bg); color:var(--ink); min-width:0; }
+.m-top, .m-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px;
+  background:var(--paper); border-bottom:1px solid var(--seam); }
+.m-top strong { background:var(--panel); border-radius:var(--r-card); padding:4px 8px; }
+.m-toolbar { min-height:48px; }
+.stage button, .state button { color:var(--ink); border:1px solid var(--seam); background:var(--cream);
+  border-radius:var(--r-card); font:inherit; min-height:32px; padding:4px 8px; cursor:pointer; }
+.stage button:disabled { cursor:default; }
+.stage button[aria-current="true"], .stage .primary, .state [aria-pressed="true"] {
+  color:var(--cream); background:var(--strong); border-color:var(--strong); }
+.stage .m-active-tab { background:var(--paper); border-bottom:2px solid var(--strong); }
+.stage .m-open { margin-left:auto; }
+.m-main { display:grid; grid-template-columns:204px minmax(0,1fr); min-height:320px; }
+.m-side { min-width:0; padding:12px; background:var(--panel); border-right:1px solid var(--seam); }
+.m-side p { margin:0; }
+.m-storage { color:var(--muted); font-size:12px; }
+.m-tabs { display:flex; flex-wrap:wrap; gap:4px; margin:12px 0; }
+.m-files { display:grid; gap:8px; }
+.m-files h4, .m-files p { margin:0; }
+.m-files button { text-align:left; }
+.m-files .m-file { display:grid; gap:2px; width:100%; overflow-wrap:anywhere; }
+.m-file time { font-size:12px; }
+.m-files .m-row { background:var(--cream); padding:8px; border-radius:var(--r-card); overflow-wrap:anywhere; }
+.m-files .m-add { justify-self:start; }
+.m-pop { position:absolute; top:96px; right:12px; width:280px; max-width:calc(100% - 24px);
+  background:var(--paper); border:1px solid var(--seam); border-radius:var(--r-info); padding:12px; z-index:1; }
+.m-full { min-height:320px; padding:16px; background:var(--panel); }
+.m-full .m-files { max-width:560px; margin:auto; }
+.m-canvas { min-width:0; padding:16px; display:grid; align-content:center; justify-items:center; }
+.m-art { width:min(100%,390px); min-height:160px; padding:20px; background:var(--cream);
+  border:1px solid var(--seam); border-radius:var(--r-arch); display:grid; align-content:center; gap:8px; }
+.m-art h4, .m-art p { margin:0; overflow-wrap:anywhere; }
+.m-art h4 { font-size:20px; }
+.m-art p { color:var(--muted); }
+.m-art .m-caption { font-size:12px; }
+.m-message { padding:8px 12px; background:var(--cream); display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.m-message p { margin:0; }
+
+</style>
+</head>
+<body data-dyh-spec="1" data-dyh-width="1150">
+<section data-dyh-variant="A" data-dyh-label="A · 좌측 파일 탭" data-dyh-recommended>
+  <div class="stage" data-dyh-state="default" data-dyh-state-label="파일 목록">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><strong>상품 목록.html</strong><button type="button" class="m-open" data-dyh-goto="default">레이어</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button" class="m-active-tab" data-dyh-goto="default">파일</button><button type="button" data-dyh-goto="default">레이어</button><span>파츠</span></div><nav class="m-files" aria-label="시안 파일"><h4>시안 파일</h4><button type="button" class="m-file" data-dyh-goto="default" aria-current="true"><span>상품 목록.html</span><time>오늘 11:42 · 편집 중</time></button><button type="button" class="m-file" data-dyh-goto="opened"><span>장바구니.html</span><time>어제 16:18</time></button><button type="button" class="primary m-add" data-dyh-goto="importing">HTML 가져오기</button></nav></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">상품 목록.html</p><h4>여름 컬렉션</h4><p>신상품과 추천 상품</p></div></div></div>
+  </div>
+  <div class="stage" data-dyh-state="opened" data-dyh-state-label="장바구니 편집">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><strong>장바구니.html</strong><button type="button" class="m-open" data-dyh-goto="default">레이어</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button" class="m-active-tab" data-dyh-goto="default">파일</button><button type="button" data-dyh-goto="default">레이어</button><span>파츠</span></div><nav class="m-files" aria-label="시안 파일"><h4>시안 파일</h4><button type="button" class="m-file" data-dyh-goto="default"><span>상품 목록.html</span><time>오늘 11:42</time></button><button type="button" class="m-file" data-dyh-goto="opened" aria-current="true"><span>장바구니.html</span><time>어제 16:18 · 편집 중</time></button><button type="button" class="primary m-add" data-dyh-goto="importing">HTML 가져오기</button></nav></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">장바구니.html</p><h4>장바구니</h4><p>담은 상품 2개</p></div></div></div>
+  </div>
+  <div class="stage" data-dyh-state="importing" data-dyh-state-label="가져오기 중">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><strong>상품 목록.html</strong><button type="button" class="m-open" data-dyh-goto="default">레이어</button></div><div class="m-message" role="status"><p>시안 파일을 가져오는 중…</p><button type="button" data-dyh-goto="default">취소</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button" class="m-active-tab" data-dyh-goto="default">파일</button><button type="button" data-dyh-goto="default">레이어</button><span>파츠</span></div><nav class="m-files" aria-label="시안 파일"><h4>시안 파일</h4><button type="button" class="m-file" data-dyh-goto="default" aria-current="true"><span>상품 목록.html</span><time>오늘 11:42 · 편집 중</time></button><button type="button" class="m-file" data-dyh-goto="opened"><span>장바구니.html</span><time>어제 16:18</time></button><button type="button" class="m-add" disabled>HTML 가져오기</button></nav></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">상품 목록.html</p><h4>여름 컬렉션</h4><p>신상품과 추천 상품</p></div></div></div><div class="m-message"><button type="button" data-dyh-goto="failed">가져오기 실패 보기</button></div>
+  </div>
+  <div class="stage" data-dyh-state="failed" data-dyh-state-label="가져오기 실패">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><strong>상품 목록.html</strong><button type="button" class="m-open" data-dyh-goto="default">레이어</button></div><div class="m-message" role="alert"><p>시안 파일을 가져오지 못했어요</p><button type="button" data-dyh-goto="importing">다시 선택</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button" class="m-active-tab" data-dyh-goto="default">파일</button><button type="button" data-dyh-goto="default">레이어</button><span>파츠</span></div><nav class="m-files" aria-label="시안 파일"><h4>시안 파일</h4><button type="button" class="m-file" data-dyh-goto="default" aria-current="true"><span>상품 목록.html</span><time>오늘 11:42 · 편집 중</time></button><button type="button" class="m-file" data-dyh-goto="opened"><span>장바구니.html</span><time>어제 16:18</time></button><button type="button" class="primary m-add" data-dyh-goto="importing">HTML 가져오기</button></nav></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">상품 목록.html</p><h4>여름 컬렉션</h4><p>신상품과 추천 상품</p></div></div></div>
+  </div>
+</section>
+<section data-dyh-variant="B" data-dyh-label="B · 현재 파일 드롭다운">
+  <div class="stage" data-dyh-state="default" data-dyh-state-label="파일 목록">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><button type="button" class="m-open" data-dyh-goto="default" aria-expanded="true">상품 목록.html ▾</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button">레이어</button><span>파츠</span></div><p>페이지 제목</p><p>상품 카드</p></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">상품 목록.html</p><h4>여름 컬렉션</h4><p>신상품과 추천 상품</p></div></div></div><div class="m-pop"><nav class="m-files" aria-label="시안 파일"><h4>시안 파일</h4><button type="button" class="m-file" data-dyh-goto="default" aria-current="true"><span>상품 목록.html</span><time>오늘 11:42 · 편집 중</time></button><button type="button" class="m-file" data-dyh-goto="opened"><span>장바구니.html</span><time>어제 16:18</time></button><button type="button" class="primary m-add" data-dyh-goto="importing">HTML 가져오기</button></nav></div>
+  </div>
+  <div class="stage" data-dyh-state="opened" data-dyh-state-label="장바구니 편집">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><button type="button" class="m-open" data-dyh-goto="default" aria-expanded="false">장바구니.html ▾</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button">레이어</button><span>파츠</span></div><p>페이지 제목</p><p>상품 카드</p></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">장바구니.html</p><h4>장바구니</h4><p>담은 상품 2개</p></div></div></div>
+  </div>
+  <div class="stage" data-dyh-state="importing" data-dyh-state-label="가져오기 중">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><button type="button" class="m-open" data-dyh-goto="default" aria-expanded="false">상품 목록.html ▾</button></div><div class="m-message" role="status"><p>시안 파일을 가져오는 중…</p><button type="button" data-dyh-goto="default">취소</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button">레이어</button><span>파츠</span></div><p>페이지 제목</p><p>상품 카드</p></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">상품 목록.html</p><h4>여름 컬렉션</h4><p>신상품과 추천 상품</p></div></div></div><div class="m-message"><button type="button" data-dyh-goto="failed">가져오기 실패 보기</button></div>
+  </div>
+  <div class="stage" data-dyh-state="failed" data-dyh-state-label="가져오기 실패">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><button type="button" class="m-open" data-dyh-goto="default" aria-expanded="true">상품 목록.html ▾</button></div><div class="m-message" role="alert"><p>시안 파일을 가져오지 못했어요</p><button type="button" data-dyh-goto="importing">다시 선택</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button">레이어</button><span>파츠</span></div><p>페이지 제목</p><p>상품 카드</p></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">상품 목록.html</p><h4>여름 컬렉션</h4><p>신상품과 추천 상품</p></div></div></div><div class="m-pop"><nav class="m-files" aria-label="시안 파일"><h4>시안 파일</h4><button type="button" class="m-file" data-dyh-goto="default" aria-current="true"><span>상품 목록.html</span><time>오늘 11:42 · 편집 중</time></button><button type="button" class="m-file" data-dyh-goto="opened"><span>장바구니.html</span><time>어제 16:18</time></button><button type="button" class="primary m-add" data-dyh-goto="importing">HTML 가져오기</button></nav></div>
+  </div>
+</section>
+<section data-dyh-variant="C" data-dyh-label="C · 프로젝트 파일 화면">
+  <div class="stage" data-dyh-state="default" data-dyh-state-label="파일 목록">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><strong>시안 파일</strong><button type="button" class="m-open" data-dyh-goto="default">편집기로 돌아가기</button></div><div class="m-full"><nav class="m-files" aria-label="시안 파일"><button type="button" class="m-file" data-dyh-goto="default" aria-current="true"><span>상품 목록.html</span><time>오늘 11:42 · 편집 중</time></button><button type="button" class="m-file" data-dyh-goto="opened"><span>장바구니.html</span><time>어제 16:18</time></button><button type="button" class="primary m-add" data-dyh-goto="importing">HTML 가져오기</button></nav></div>
+  </div>
+  <div class="stage" data-dyh-state="opened" data-dyh-state-label="장바구니 편집">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><strong>장바구니.html</strong><button type="button" class="m-open" data-dyh-goto="default">시안 파일</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button">레이어</button><span>파츠</span></div><p>페이지 제목</p><p>상품 카드</p></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">장바구니.html</p><h4>장바구니</h4><p>담은 상품 2개</p></div></div></div>
+  </div>
+  <div class="stage" data-dyh-state="importing" data-dyh-state-label="가져오기 중">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><strong>상품 목록.html</strong><button type="button" class="m-open" data-dyh-goto="default">시안 파일</button></div><div class="m-message" role="status"><p>시안 파일을 가져오는 중…</p><button type="button" data-dyh-goto="default">취소</button></div><div class="m-main"><aside class="m-side"><strong>쇼핑몰 개편</strong><p class="m-storage">이 기기</p><div class="m-tabs"><button type="button">레이어</button><span>파츠</span></div><p>페이지 제목</p><p>상품 카드</p></aside><div class="m-canvas"><div class="m-art"><p class="m-caption">상품 목록.html</p><h4>여름 컬렉션</h4><p>신상품과 추천 상품</p></div></div></div><div class="m-message"><button type="button" data-dyh-goto="failed">가져오기 실패 보기</button></div>
+  </div>
+  <div class="stage" data-dyh-state="failed" data-dyh-state-label="가져오기 실패">
+    <div class="m-top"><span>drawyourhtml</span><span>Home</span><strong>쇼핑몰 개편</strong></div><div class="m-toolbar"><strong>시안 파일</strong><button type="button" class="m-open" data-dyh-goto="default">편집기로 돌아가기</button></div><div class="m-message" role="alert"><p>시안 파일을 가져오지 못했어요</p><button type="button" data-dyh-goto="importing">다시 선택</button></div><div class="m-full"><nav class="m-files" aria-label="시안 파일"><button type="button" class="m-file" data-dyh-goto="default" aria-current="true"><span>상품 목록.html</span><time>오늘 11:42 · 편집 중</time></button><button type="button" class="m-file" data-dyh-goto="opened"><span>장바구니.html</span><time>어제 16:18</time></button><button type="button" class="primary m-add" data-dyh-goto="importing">HTML 가져오기</button></nav></div>
+  </div>
+</section>
+</body>
+</html>

@@ -1255,33 +1255,37 @@ export class CloudSync {
     for (const id of projectIds) {
       const projectName = names.get(id) ?? '';
       try {
-        signal.throwIfAborted();
-        await beforeEach(id);
-        signal.throwIfAborted();
-        await this.api.createProject(id, projectName, signal);
-        const link = await this.store.atomic(id, (s, w) => {
-          if (!s.project) throw new Error('프로젝트를 찾을 수 없어요.');
-          if (s.link) return s.link;
-          const ops: Record<string, PartOp> = {};
-          for (const p of s.parts) ops[p.id] = { kind: 'put', body: null, deleteAfterPut: false };
-          const l: Link = {
-            projectId: id,
-            userId: this.user.id,
-            role: 'owner',
-            serverDocumentId: null,
-            pendingDocument: null,
-            uploadedAt: Date.now(),
-            hiddenAt: null,
-            blocked: null,
-            partsInitialized: true,
-            partOps: ops,
-          };
-          w.put('links', l);
-          if (s.project.recoveredForUserId) {
-            const { recoveredForUserId: _r, ...plain } = s.project;
-            w.put('projects', plain);
-          }
-          return l;
+        const link = await this.store.withDocumentWrite(id, signal, async () => {
+          signal.throwIfAborted();
+          await beforeEach(id);
+          signal.throwIfAborted();
+          await this.api.createProject(id, projectName, signal);
+          return this.store.atomic(id, (s, w) => {
+            if (!s.project) throw new Error('프로젝트를 찾을 수 없어요.');
+            if (s.link) return s.link;
+            if (s.documentCount > 1)
+              throw new Error('여러 시안 파일을 담은 프로젝트는 아직 올릴 수 없어요.');
+            const ops: Record<string, PartOp> = {};
+            for (const p of s.parts) ops[p.id] = { kind: 'put', body: null, deleteAfterPut: false };
+            const l: Link = {
+              projectId: id,
+              userId: this.user.id,
+              role: 'owner',
+              serverDocumentId: null,
+              pendingDocument: null,
+              uploadedAt: Date.now(),
+              hiddenAt: null,
+              blocked: null,
+              partsInitialized: true,
+              partOps: ops,
+            };
+            w.put('links', l);
+            if (s.project.recoveredForUserId) {
+              const { recoveredForUserId: _r, ...plain } = s.project;
+              w.put('projects', plain);
+            }
+            return l;
+          });
         });
         this.linked(link);
         const out = await this.kick(id);

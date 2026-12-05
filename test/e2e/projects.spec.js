@@ -258,7 +258,7 @@ function dump(p) {
 }
 const frameOf = (d, v, s) => d.frames.find((f) => f.variantId === v && f.stateId === s);
 
-test('S1 실제 v1 DB를 v2로 한 번만 이관하고, 이관 중단 시 v1 원본을 보존한 채 다음 열기에서 재시도한다', async ({ page }) => {
+test('S1 실제 v1 DB를 v4로 한 번만 이관하고, 이관 중단 시 v1 원본을 보존한 채 다음 열기에서 재시도한다', async ({ page }) => {
   // v1 레코드에 넣을 실제 직렬화 보드: 지금 앱에서 가져와 수정·저장한 프레임을 쓴다.
   await upload(page);
   await page.locator('.layer').last().click();
@@ -350,7 +350,7 @@ test('S1 실제 v1 DB를 v2로 한 번만 이관하고, 이관 중단 시 v1 원
   });
   await expect(page.locator('.frames')).toHaveCount(0); // 일반 HTML은 전환 줄 없음
   d = await dump(page);
-  expect(d.version).toBe(3); // F5-3 E6: v1 → v3(이관은 v1→v2 단계 그대로 한 번)
+  expect(d.version).toBe(4); // F8-2: v1 프레임 이관과 파일 목록 등록을 같은 업그레이드에서 수행한다.
   expect(d.projects.map((x) => [x.id, x.updatedAt])).toEqual([['p1', 2000], ['p2', 1500], ['p3', 1200]]);
   expect(d.parts.map((x) => x.id)).toEqual(['part1']);
   expect(d.workspaces).toEqual([
@@ -365,7 +365,7 @@ test('S1 실제 v1 DB를 v2로 한 번만 이관하고, 이관 중단 시 v1 원
   expect(p1.nodes[0].x).toBeCloseTo(40, 0);
   expect(p2).toMatchObject({ board: null, nodes: [], groups: [], revision: 0, updatedAt: 1500 });
 
-  // v2 재열기는 이관을 반복하지 않는다(같은 레코드 그대로).
+  // v4 재열기는 이관을 반복하지 않는다(같은 레코드 그대로).
   await page.reload();
   await idle(page);
   expect(await dump(page)).toEqual(d);
@@ -683,4 +683,186 @@ test('S4 저장 중 프로젝트를 지우면 늦은 저장이 레코드를 되�
   expect(d.projects.map((x) => x.id)).not.toContain(doomed);
   expect(d.frames.filter((f) => f.projectId === doomed)).toEqual([]);
   expect(d.workspaces.filter((w) => w.projectId === doomed)).toEqual([]);
+});
+
+test('F8-2 v3 파일과 대기 작업을 보존하고 파일 추가·저장 실패·전환·취소·재시작을 격리한다', async ({ page }) => {
+  await openSpec(page);
+  await page.getByRole('combobox', { name: '상태' }).selectOption('modal');
+  await expect.poll(async () => (await frameState(page)).active.stateId).toBe('modal');
+  const projectId = await idle(page);
+  const original = await frameState(page);
+  const owner = 'other-account';
+  const shadowId = 'hidden-project';
+  const v3 = await page.evaluate(async ({ name, projectId, shadowId, owner }) => {
+    const wait = (req) => new Promise((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const current = await wait(indexedDB.open(name));
+    const legacyStores = ['projects', 'workspaces', 'frames', 'parts', 'links', 'sync'];
+    const read = current.transaction(legacyStores);
+    const rows = Object.fromEntries(await Promise.all(legacyStores.map(async (name) =>
+      [name, await wait(read.objectStore(name).getAll())])));
+    current.close();
+    delete rows.projects[0].activeDocumentId;
+    rows.projects.push({ ...rows.projects[0], id: shadowId, name: '숨긴 프로젝트' });
+    rows.workspaces.push({ ...rows.workspaces[0], projectId: shadowId });
+    rows.frames.push(...rows.frames.map((frame) => ({ ...frame, projectId: shadowId })));
+    const meta = rows.workspaces[0];
+    rows.links.push({
+      projectId: shadowId, userId: owner, hiddenAt: Date.now(), serverDocumentId: meta.documentId,
+      role: 'owner', pendingDocument: null, blocked: null,
+    });
+    rows.sync.push({
+      projectId: shadowId, documentId: meta.documentId, variantId: 'A', stateId: 'modal',
+      serverRevision: 3, syncedLocalRevision: 0, blocked: null,
+      pending: { saveId: 'retained-operation', baseRevision: 3, localRevision: 1, body: '{}' },
+    });
+    rows.parts.push({ id: 'old-part', projectId, name: '이관 파츠', nodes: [] });
+    await wait(indexedDB.deleteDatabase(name));
+    const open = indexedDB.open(name, 3);
+    open.onupgradeneeded = () => {
+      const db = open.result;
+      db.createObjectStore('projects', { keyPath: 'id' }).createIndex('updatedAt', 'updatedAt');
+      db.createObjectStore('workspaces', { keyPath: 'projectId' });
+      const parts = db.createObjectStore('parts', { keyPath: 'id' });
+      parts.createIndex('projectId', 'projectId');
+      parts.createIndex('updatedAt', 'updatedAt');
+      db.createObjectStore('links', { keyPath: 'projectId' }).createIndex('userId', 'userId');
+      for (const store of ['frames', 'sync']) {
+        db.createObjectStore(store, { keyPath: ['projectId', 'documentId', 'variantId', 'stateId'] })
+          .createIndex('projectId', 'projectId');
+      }
+      for (const store of legacyStores)
+        for (const row of rows[store]) open.transaction.objectStore(store).put(row);
+    };
+    (await wait(open)).close();
+    return Object.fromEntries(Object.entries(rows).filter(([store]) => store !== 'projects'));
+  }, { name: DB, projectId, owner, shadowId });
+
+  await page.goto('/?deviceFiles=1');
+  await idle(page);
+  expect(await frameState(page)).toMatchObject({ documentId: original.documentId, active: original.active });
+  const migrated = await page.evaluate(async ({ name, stores }) => {
+    const wait = (request) => new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const db = await wait(indexedDB.open(name));
+    const tx = db.transaction(stores);
+    const result = Object.fromEntries(await Promise.all(stores.map(async (store) =>
+      [store, await wait(tx.objectStore(store).getAll())])));
+    db.close();
+    return { version: db.version, ...result };
+  }, { name: DB, stores: ['projects', 'documents', ...Object.keys(v3)] });
+  expect(migrated.version).toBe(4);
+  for (const [store, rows] of Object.entries(v3)) {
+    expect(migrated[store]).toHaveLength(rows.length);
+    expect(migrated[store]).toEqual(expect.arrayContaining(rows));
+  }
+  expect(migrated.documents).toHaveLength(2);
+  expect(migrated.projects).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: projectId, activeDocumentId: original.documentId }),
+    expect.objectContaining({ id: shadowId, activeDocumentId: original.documentId }),
+  ]));
+
+  const trigger = page.getByRole('button', { name: /^시안 파일 목록/ });
+  const files = page.getByRole('navigation', { name: '시안 파일' });
+  const first = files.getByRole('button', { name: /기본 프로젝트/ });
+  const second = files.getByRole('button', { name: /두번째.html/ });
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(first).toHaveAttribute('aria-current', 'true');
+  await expect(files.getByText('숨긴 프로젝트')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+
+  await upload(page, '두번째.html');
+  const added = (await frameState(page)).documentId;
+  expect(added).not.toBe(original.documentId);
+  await setDelay(page, 60000);
+  await page.locator('.layer').last().click();
+  await page.keyboard.press('Shift+ArrowRight');
+  const edited = shape(await scene(page));
+  expect(edited.nodes[0].bbox.x).toBeCloseTo(40, 0);
+  await hook(page, 'holdSave');
+  await trigger.click();
+  await first.click();
+  await expect.poll(() => hook(page, 'heldSave')).toBe(1);
+  expect((await frameState(page)).documentId).toBe(added);
+  await page.evaluate(() => window.__DYH_TEST__.releaseSave(true));
+  await expect(files.getByRole('alert')).toBeVisible();
+  await expect(second).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByRole('button', { name: '실행 취소' })).toBeEnabled();
+  expect(shape(await scene(page))).toEqual(edited);
+  expect((await dump(page)).frames.find((frame) => frame.documentId === added).revision).toBe(0);
+
+  await first.click();
+  await expect(trigger).toBeFocused();
+  await expect.poll(() => frameState(page)).toMatchObject({
+    documentId: original.documentId, active: original.active, revision: original.revision,
+  });
+  await trigger.click();
+  await second.click();
+  await expect.poll(async () => shape(await scene(page))).toEqual(edited);
+  await expect(page.getByRole('button', { name: '실행 취소' })).toBeEnabled();
+
+  await hook(page, 'holdDocument');
+  const settled = await hook(page, 'importsSettled');
+  await uploadSpec(page, specDoc(), '취소할 시안.html');
+  await expect.poll(() => hook(page, 'heldDocument')).toBe(1);
+  await page.getByRole('button', { name: '가져오기 취소' }).click();
+  await hook(page, 'releaseDocument');
+  await expect.poll(() => hook(page, 'importsSettled')).toBeGreaterThan(settled);
+  // 문서 행을 예약한 뒤, 트랜잭션이 끝나기 전에 실제 취소 버튼을 누른다.
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (row) {
+      const request = add.call(this, row);
+      if (this.name === 'documents' && row.title === '커밋 전 취소.html') {
+        IDBObjectStore.prototype.add = add;
+        queueMicrotask(() => {
+          document.querySelector('.empty button').click();
+          sessionStorage.setItem('dyh-cancel-insert', 'yes');
+        });
+      }
+      return request;
+    };
+  });
+  const beforeInsert = await hook(page, 'importsSettled');
+  await uploadSpec(page, specDoc(), '커밋 전 취소.html');
+  await expect.poll(() => hook(page, 'importsSettled')).toBeGreaterThan(beforeInsert);
+  expect(await page.evaluate(() => sessionStorage.getItem('dyh-cancel-insert'))).toBe('yes');
+  await page.reload();
+  await idle(page);
+  expect(shape(await scene(page))).toEqual(edited);
+  await trigger.click();
+  await expect(second).toHaveAttribute('aria-current', 'true');
+  await expect(files.getByRole('button')).toHaveCount(3); // 파일 두 건과 가져오기
+  await expect(files.getByText('취소할 시안.html')).toHaveCount(0);
+  const final = await dump(page);
+  expect(new Set(final.frames.filter((f) => f.projectId === projectId).map((f) => f.documentId)))
+    .toEqual(new Set([original.documentId, added]));
+
+  // 다른 탭이 프로젝트의 활성 파일을 A로 바꿔도 늦은 B 저장은 B에만 커밋된다.
+  const other = await page.context().newPage();
+  await other.goto('/?deviceFiles=1');
+  await idle(other);
+  await setDelay(page, 0);
+  await hook(page, 'holdSave');
+  await page.locator('.layer').last().click();
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(() => hook(page, 'heldSave')).toBe(1);
+  await other.getByRole('button', { name: /^시안 파일 목록/ }).click();
+  await other.getByRole('navigation', { name: '시안 파일' }).getByRole('button', { name: /기본 프로젝트/ }).click();
+  await expect.poll(() => frameState(other)).toMatchObject({ documentId: original.documentId, revision: original.revision });
+  await hook(page, 'releaseSave');
+  await saved(page);
+  const writes = (await dump(page)).frames;
+  expect(writes.find((f) => f.projectId === projectId && f.documentId === added).revision).toBe(2);
+  expect(writes.filter((f) => f.projectId === projectId && f.documentId === original.documentId))
+    .toEqual(final.frames.filter((f) => f.projectId === projectId && f.documentId === original.documentId));
+  await page.reload();
+  await idle(page);
+  expect((await frameState(page)).documentId).toBe(original.documentId);
 });

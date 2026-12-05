@@ -1672,3 +1672,80 @@ aside.history {
 .cloud-dialog .mcp-confirm p {
   margin: 4px 0 8px;
 }
+
+/* F8-2 B: 상단 파일명 버튼과 목록의 오른쪽 끝을 맞춘다. */
+.design-bar {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: 44px;
+  padding: 0 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--seam);
+  z-index: 5;
+}
+.design-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  max-width: 280px;
+}
+.design-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-trigger svg {
+  flex: none;
+}
+#design-files {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 16px;
+  width: 280px;
+  max-height: calc(100dvh - 96px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+  background: var(--paper);
+}
+#design-files p {
+  margin: 0;
+}
+.design-file {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  min-height: 40px;
+  overflow-wrap: anywhere;
+}
+.design-file[aria-current='true'] {
+  color: var(--cream);
+  background: var(--strong);
+}
+.design-file time {
+  font-size: 12px;
+}
+.design-import {
+  align-self: flex-start;
+  min-height: 32px;
+}
+.has-design-files .workspace {
+  height: calc(100dvh - 84px);
+}
+.has-design-files.has-frames .workspace {
+  height: calc(100dvh - 128px);
+}
+.has-design-files .notice {
+  top: 88px;
+}
+.has-design-files.has-frames .notice {
+  top: 132px;
+}

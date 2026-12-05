@@ -15,6 +15,8 @@ import {
   Store,
   StorageError,
   frameDirty,
+  documentRecord,
+  type DocumentSummary,
   type FrameKey,
   type FrameRecord,
   type Part,
@@ -128,6 +130,9 @@ export class ProjectSession {
   notice = '';
   /** 지금 문서 메타(F4-2). 문서가 없는 프로젝트면 null */
   doc: Workspace | null = null;
+  documents: DocumentSummary[] = [];
+  private documentSlots = new Map<string, Map<string, Slot>>();
+  private documentJob?: AbortController;
   status: SaveStatus = 'off';
   /** 프로젝트 작업(부팅·전환·생성·이름 바꾸기·삭제·문서 교체)이 도는 중 */
   busy = false;
@@ -183,7 +188,8 @@ export class ProjectSession {
     private notify: () => void,
     private onError: (message: string) => void,
     /** 전환 직전에 진행 중인 가져오기 등을 취소한다. */
-    private interrupt: () => void
+    private interrupt: () => void,
+    private deviceFilesEnabled = false
   ) {}
 
   /** 줄에 선 프로젝트 작업이 모두 끝날 때까지 기다린다(가져오기 시작 전에 쓴다). */
@@ -216,7 +222,70 @@ export class ProjectSession {
     };
   }
 
+  get deviceFiles() {
+    return !!(this.deviceFilesEnabled && this.store && this.active &&
+      !this.links.has(this.active.id) && this.visible(this.active));
+  }
+
+  fileContext() {
+    return JSON.stringify([this.gen, this.cloud?.user.id, this.active?.id, this.doc?.documentId]);
+  }
+
+  async readDocuments(projectId: string) {
+    const scope = this.fileContext();
+    if (!this.deviceFiles || this.active?.id !== projectId) return null;
+    const rows = await this.need().listDocuments(projectId);
+    if (this.disposed || scope !== this.fileContext()) return null;
+    this.documents = rows;
+    this.notify();
+    return rows;
+  }
+
+  private rememberDocument() {
+    if (!this.doc) return;
+    if (this.frame)
+      this.slots.set(keyOf(this.frame.meta), { ...this.frame, state: this.editor.snapshot() });
+    this.documentSlots.set(this.doc.documentId, this.slots);
+  }
+
+  openDocument(projectId: string, documentId: string): Promise<boolean> {
+    if (!this.deviceFiles || this.active?.id !== projectId || this.busy || this.switching)
+      return Promise.resolve(false);
+    if (this.frame && this.doc?.documentId === documentId) return Promise.resolve(true);
+    return this.run(async (gen) => {
+      const job = new AbortController();
+      this.documentJob = job;
+      this.editor.setLocked(true);
+      try {
+        const store = this.need();
+        if (!(await this.flush())) return false;
+        job.signal.throwIfAborted();
+        const doc = await store.getDocument(projectId, documentId);
+        if (!doc) throw new StorageError('시안 파일을 찾을 수 없어요.');
+        const slots = new Map(this.documentSlots.get(documentId));
+        const slot = await this.resolve(doc, doc.activeFrame, slots);
+        await store.putActiveDocument(doc, job.signal);
+        if (this.disposed || gen !== this.gen) return false;
+        this.interrupt();
+        this.rememberDocument();
+        this.dropThumb(projectId);
+        if (this.active) this.active.thumbnailDataUrl = undefined;
+        this.doc = doc;
+        this.slots = slots;
+        this.editor.setLocked(false);
+        this.show(slot);
+        if (slot.state.board)
+          this.queueThumb(projectId, documentId, doc.activeFrame, slot.revision, slot.state.board, slot.state.nodes);
+        return true;
+      } finally {
+        this.documentJob = undefined;
+        this.editor.setLocked(false);
+      }
+    }).then((ok) => ok === true);
+  }
+
   private run<T>(op: (gen: number) => Promise<T>): Promise<T | undefined> {
+    this.documentJob?.abort();
     const gen = ++this.gen;
     this.busy = true;
     this.notify();
@@ -1131,7 +1200,7 @@ export class ProjectSession {
     const store = this.need();
     const out: Project[] = [];
     for (const p of this.projects) {
-      if (this.links.has(p.id)) continue;
+      if (this.links.has(p.id) || (await store.listDocuments(p.id)).length > 1) continue;
       if ((await store.getWorkspace(p.id)) || (await store.countParts(p.id)) > 0) out.push(p);
     }
     return out;
@@ -1151,6 +1220,8 @@ export class ProjectSession {
           progress(++count);
           if (this.active?.id === id && !(await this.flush()))
             throw new StorageError('올리기 준비가 다른 작업에 밀렸어요. 다시 시도해 주세요.');
+          if ((await store.listDocuments(id)).length > 1)
+            throw new StorageError('여러 시안 파일을 담은 프로젝트는 아직 올릴 수 없어요.');
           const meta = await store.getWorkspace(id);
           if (meta && !UUID_RE.test(meta.documentId)) {
             await store.rekeyDocument(id, crypto.randomUUID());
@@ -1282,10 +1353,11 @@ export class ProjectSession {
     // Home에서는 편집기로 돌아가는 명령이 선점한 잠금만 유지한다.
     if (linked && (!this.parked || this.editLock?.pid === project.id)) await this.holdEdit(project.id);
     else this.releaseEdit();
-    const [doc, parts, rows] = await Promise.all([
-      store.getWorkspace(project.id),
+    const [doc, parts, rows, documents] = await Promise.all([
+      this.deviceFilesEnabled && !linked ? store.getActiveDocument(project.id) : store.getWorkspace(project.id),
       store.listParts(project.id),
       cloud && linked ? cloud.sync.partRows(project.id) : Promise.resolve(null),
+      this.deviceFilesEnabled && !linked ? store.listDocuments(project.id) : [],
     ]);
     let slot: Slot | null = null,
       failure: unknown = null;
@@ -1301,7 +1373,9 @@ export class ProjectSession {
       }
     }
     if (gen !== this.gen || this.disposed) return;
+    if (this.active?.id !== project.id) this.documentSlots.clear();
     this.active = project;
+    this.documents = documents;
     const shown = rows ? new Set(rows.filter((r) => r.cached).map((r) => r.id)) : null;
     this.parts = shown ? parts.filter((p) => shown.has(p.id)) : parts;
     this.partRows = rows ?? this.parts.map(rowOf);
@@ -1389,7 +1463,11 @@ export class ProjectSession {
       slot.revision = revision;
       this.saved = { board, nodes };
       const p = this.projects.find((x) => x.id === project.id);
-      if (p) p.updatedAt = record.updatedAt;
+      if (p) p.updatedAt = Math.max(p.updatedAt, record.updatedAt);
+      if (this.deviceFiles)
+        this.documents = this.documents.map((row) => row.documentId === record.documentId
+          ? { ...row, updatedAt: Math.max(row.updatedAt, record.updatedAt) } : row)
+          .sort((a, b) => b.updatedAt - a.updatedAt || (a.documentId < b.documentId ? -1 : 1));
       if (board) this.queueThumb(project.id, slot.meta.documentId, slot.meta, revision, board, nodes);
       this.status =
         this.editor.board === board && this.editor.nodes === nodes ? 'saved' : 'pending';
@@ -1531,17 +1609,33 @@ export class ProjectSession {
     return this.run(() => this.replace(document, signal)).then((ok) => ok ?? false);
   }
 
-  private async replace(document: ImportedDocument, signal: AbortSignal) {
+  addImportedDocument(document: ImportedDocument, signal: AbortSignal): Promise<boolean> {
+    if (!this.deviceFiles || this.busy || this.switching) return Promise.resolve(false);
+    return this.run(async (gen) => {
+      const job = new AbortController();
+      this.documentJob = job;
+      try {
+        return await this.replace(document, AbortSignal.any([signal, job.signal]), gen);
+      } finally {
+        this.documentJob = undefined;
+      }
+    }).then((ok) => ok === true);
+  }
+
+  private async replace(document: ImportedDocument, signal: AbortSignal, addAtGeneration?: number) {
     const project = this.active,
       store = this.store;
     if (store && !project) return false;
     const projectId = project?.id ?? '';
+    const add = addAtGeneration !== undefined;
     clearTimeout(this.timer);
     this.timer = undefined;
     this.editor.setLocked(true);
     let committed = false;
     try {
-      await this.chain;
+      if (add) {
+        if (!(await this.flush())) return false;
+      } else await this.chain;
       signal.throwIfAborted();
       const documentId = crypto.randomUUID(),
         now = Date.now();
@@ -1614,13 +1708,20 @@ export class ProjectSession {
         activeFrame,
         updatedAt: now,
       };
-      if (store) await store.replaceDocument(meta, frames, this.doc?.documentId ?? null, signal);
+      const file = documentRecord(meta, frames[0]?.board?.source.fileName ?? '시안 파일', false);
+      if (add) await this.need().insertDocument(file, frames, signal);
+      else if (store) await store.replaceDocument(meta, frames, this.doc?.documentId ?? null, signal);
       committed = true;
       if (project) {
         this.cloud?.sync.saved(project.id);
         this.dropThumb(project.id);
       }
-      if (this.disposed || (project && this.active?.id !== project.id)) return true;
+      if (this.disposed || (project && this.active?.id !== project.id) ||
+          (add && addAtGeneration !== this.gen)) return true;
+      if (add) {
+        this.rememberDocument();
+        this.documents = [file, ...this.documents];
+      }
       if (project) {
         const p = this.projects.find((x) => x.id === project.id);
         if (p) {
@@ -1637,12 +1738,13 @@ export class ProjectSession {
         this.queueThumb(project.id, documentId, activeFrame, 0, first.state.board, first.state.nodes);
       return true;
     } catch (err) {
-      if (!signal.aborted) this.onError(message(err));
+      if (!signal.aborted)
+        this.onError((add ? '시안 파일을 가져오지 못했어요: ' : '') + message(err));
       return false;
     } finally {
       this.editor.setLocked(false);
       // 실패·취소: 보류했던 수정분을 다시 예약한다(R8).
-      if (!committed) this.changed();
+      if (!committed && !add) this.changed();
       if (!this.disposed) this.notify();
     }
   }
@@ -1705,6 +1807,7 @@ export class ProjectSession {
     this.releaseEdit();
     this.disposed = true;
     this.gen++;
+    this.documentJob?.abort();
     clearTimeout(this.timer);
     void this.queue.then(() => this.store?.close());
   }
