@@ -233,7 +233,7 @@ export class CloudSync {
       if (error && (st === 'error' || st === 'offline')) return transient(error) ? 'offline' : 'error';
       if (failure?.size && !error && (st === 'error' || st === 'offline')) return 'synced';
       if (st === 'conflict' && blocked && !blocked.has(documentId)) return 'synced';
-      if (st === 'syncing' && this.pendingFiles.has(projectId) && !this.pendingFiles.get(projectId)?.has(documentId)) return 'synced';
+      if (st === 'syncing' && this.pendingFiles.get(projectId)?.size && !this.pendingFiles.get(projectId)?.has(documentId)) return 'synced';
     }
     return st;
   }
@@ -436,8 +436,11 @@ export class CloudSync {
         if (!(await this.store.listSync(pid, documentId)).length)
           await this.pushNewFile(pid, meta, signal);
         if (await this.pushFrames(pid, meta, signal) === 'conflict') blocked.add(documentId);
-        if (edit !== undefined && this.pendingFiles.get(pid)?.get(documentId) === edit)
-          this.pendingFiles.get(pid)?.delete(documentId);
+        if (edit !== undefined && this.pendingFiles.get(pid)?.get(documentId) === edit) {
+          const files = this.pendingFiles.get(pid);
+          files?.delete(documentId);
+          if (files && !files.size) this.pendingFiles.delete(pid);
+        }
       } catch (err) {
         signal.throwIfAborted();
         if (err instanceof CloudError && (err.status === 401 || err.status === 403)) throw err;
@@ -1237,6 +1240,9 @@ export class CloudSync {
         own
       );
       if (!ok) throw new Error('그 사이 내용이 바뀌었어요. 다시 시도해 주세요.');
+      const files = this.pendingFiles.get(pid) ?? new Map<string, number>();
+      files.set(did, (files.get(did) ?? 0) + 1);
+      this.pendingFiles.set(pid, files);
       this.state.set(pid, 'syncing');
       const out = await this.kick(pid);
       if (out instanceof Error) throw out;

@@ -120,7 +120,12 @@ test('U3: 409 에러 본문을 CloudError(409, code, detail)로 해석한다', a
 
   const api = new CloudApi('http://cloud.test/api/v1', auth, fetchImpl);
   await assert.rejects(
-    api.putFrame('p1', 'd1', { variantId: 'single', stateId: 'default' }, '{"baseRevision":4}'),
+    api.putFrame(
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+      { variantId: 'single', stateId: 'default' },
+      '{"baseRevision":4}'
+    ),
     (err) => {
       assert.ok(err instanceof CloudError);
       assert.equal(err.status, 409);

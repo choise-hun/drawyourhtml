@@ -9,7 +9,7 @@ const hook = (p, name, ...args) => p.evaluate(([n, a]) => window.__DYH_TEST__[n]
 const badge = (p) => p.locator('.save-state');
 const SYNCED = '저장됨 · 동기화됨';
 const isT4 = (l) => l.method === 'POST' && l.path === '/mcp/setup-tickets';
-const isR6 = (l) => l.method === 'GET' && /^\/projects\/[^/]+\/document$/.test(l.path);
+const isR6 = (l) => l.method === 'GET' && /^\/projects\/[^/]+\/documents\/[^/]+$/.test(l.path);
 const isR9 = (l) => l.method === 'PUT' && /\/frames\/[^/]+\/[^/]+$/.test(l.path);
 const clip = (p) => p.evaluate(() => navigator.clipboard.readText());
 

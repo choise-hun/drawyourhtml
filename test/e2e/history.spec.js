@@ -165,6 +165,9 @@ test('H7 이력 열기 → 미리보기(편집·저장 0) → 현재로 복귀 �
   await openHome(b);
   await b.locator('.home-card').filter({ has: b.locator(`[aria-describedby="home-meta-${pid}"]`) }).locator('.home-open').click();
   await expect.poll(() => hook(b, 'activeProject')).toBe(pid);
+  await idle(b);
+  await b.getByRole('navigation', { name: '시안 파일' }).locator('.design-file').first().click();
+  await expect(b.getByRole('button', { name: /^시안 파일 목록 · / })).toBeVisible();
   await expect.poll(() => sceneXs(b)).toEqual(rev1);
   await ctx.close();
 });
