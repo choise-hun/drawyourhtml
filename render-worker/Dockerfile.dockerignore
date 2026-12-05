@@ -1,0 +1,10 @@
+**
+!package.json
+!package-lock.json
+!frontend/
+!frontend/src/
+!frontend/src/**
+!render-worker/
+!render-worker/*.ts
+!render-worker/*.mjs
+!render-worker/*.cjs

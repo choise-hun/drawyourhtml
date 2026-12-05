@@ -86,7 +86,9 @@ fun Application.module(
     val assetService: AssetService? = db?.let { AssetService(it, clock, planLimits) }
     val partService: PartService? = db?.let { PartService(it, clock, planLimits) }
     val tokenService: TokenService? = db?.let { TokenService(it, clock) }
-    val mcpServer: McpServer? = db?.let { McpServer(McpTools(workspaceService, assetService, clock)) }
+    val publishOrigin = System.getenv("PUBLISH_APP_ORIGIN")?.takeIf { it in allowedOrigins }
+    val queue = db?.let { dyh.mcp.publish.PublishQueue(it, checkNotNull(workspaceService), publishOrigin) }
+    val mcpServer: McpServer? = db?.let { McpServer(McpTools(workspaceService, assetService, clock, queue)) }
 
     // Cloud Run은 TLS를 끝내고 http로 넘긴다. X-Forwarded-Proto로 https를 알아야 CORS가 같은 출처를 알아본다.
     // 호스트·클라이언트 IP 헤더는 위조될 수 있어 믿지 않는다

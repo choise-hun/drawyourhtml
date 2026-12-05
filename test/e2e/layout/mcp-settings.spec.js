@@ -61,6 +61,7 @@ for (const width of [390, 768, 1150, 1280, 1440, 1920]) {
     await page.getByRole('button', { name: /^계정:/ }).click();
     await page.getByRole('menuitem', { name: 'MCP AI 설정' }).click();
     const dialog = page.getByRole('dialog', { name: 'MCP AI 설정' });
+    await dialog.getByRole('button', { name: '개인 토큰 관리' }).click();
     await expect(dialog.getByRole('list', { name: '연결된 토큰' }).getByRole('listitem')).toHaveCount(2);
     await dialog.getByRole('button', { name: 'Copy setup prompt' }).click();
     await expect(dialog.getByText('연결 확인 — 대기 중…')).toBeVisible();
@@ -77,5 +78,80 @@ for (const width of [390, 768, 1150, 1280, 1440, 1920]) {
     await expect(dialog.getByRole('menu', { name: 'OPEN IN' })).toBeVisible();
     expect((await checkLayout(page, { width })).fails).toEqual([]);
     await page.screenshot({ path: info.outputPath('mcp-openin.png') });
+  });
+}
+
+// F9-1 A안: 데스크톱 프로필에서 열고 모달이 열린 상태에서 각 폭으로 전환한다.
+for (const width of [390, 768, 1150, 1280]) {
+  test('F9-1 프로젝트 연결 배치 ' + width, async ({ page, context }, info) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const cloud = await installFakeCloud(page);
+    await loginAndUpload(page);
+    const title = '길어서 여러 줄에 표시되는 프로젝트 이름 · '.repeat(4).trim();
+    cloud.projects.values().next().value.name = title;
+    await page.getByRole('button', { name: /^계정:/ }).click();
+    await page.getByRole('menuitem', { name: 'MCP AI 설정' }).click();
+    await page.getByRole('dialog', { name: 'MCP AI 설정' }).getByRole('button', { name: title }).click({ timeout: 3000 });
+    await page.setViewportSize({ width, height: 800 });
+    const dialog = page.getByRole('dialog', { name: '프로젝트에 AI 연결' });
+    await expect(dialog.getByText(title.trim(), { exact: true })).toBeVisible();
+    await expect(dialog.getByRole('heading')).toBeFocused();
+    expect((await dialog.boundingBox()).width).toBe(Math.min(480, width - 32));
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    if (width < 1150) expect((await dialog.getByRole('button', { name: '뒤로' }).boundingBox()).height).toBeGreaterThanOrEqual(44);
+    if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: info.outputPath('project-mcp-setup.png') });
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('button', { name: '뒤로' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByLabel('AI 클라이언트')).toBeFocused();
+
+    const response = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/mcp/project-setup-tickets'));
+    await dialog.getByRole('button', { name: '셋업 프롬프트 복사' }).click();
+    const ticket = await (await response).json();
+    const waiting = page.getByRole('dialog', { name: '클라이언트에서 연결하기' });
+    await expect(waiting.getByRole('heading')).toBeFocused();
+    const clientName = '긴 클라이언트 표시 이름 · '.repeat(4).trim();
+    cloud.bindProject(ticket.connectionId, clientName, true);
+    await waiting.getByRole('button', { name: '연결 확인' }).click();
+    const connected = page.getByRole('dialog', { name: '프로젝트 AI 연결' });
+    await connected.getByRole('button', { name: clientName + ' 연결 폐기' }).click();
+    const confirm = page.getByRole('dialog', { name: '연결을 폐기할까요?' });
+    await expect(confirm.getByRole('heading')).toBeFocused();
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: info.outputPath('project-mcp-revoke.png') });
+  });
+}
+
+for (const width of [390, 768, 1150, 1280]) {
+  test('F9-2 새 프로젝트 첫 행과 이름 입력 ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const cloud = await installFakeCloud(page);
+    await loginAndUpload(page);
+    await page.getByRole('button', { name: /^계정:/ }).click();
+    await page.getByRole('menuitem', { name: 'MCP AI 설정' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('listitem').first()).toContainText('새 프로젝트 연결', {timeout: 2000});
+    await dialog.getByRole('button', { name: '+ 새 프로젝트 연결' }).click();
+    await page.setViewportSize({ width, height: 800 });
+    await dialog.getByRole('button', { name: '셋업 프롬프트 복사' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('프로젝트 이름을 입력하세요.');
+    const name = '긴 이름'.repeat(20);
+    await dialog.getByRole('textbox', { name: '프로젝트 이름' }).fill(' ' + name + ' ');
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    await page.screenshot({ path: info.outputPath('f9-2-new.png') });
+    const initialStatus = page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('/mcp/project-setup-tickets/'));
+    const issued = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/mcp/project-setup-tickets'));
+    await dialog.getByRole('button', { name: '셋업 프롬프트 복사' }).click();
+    const response = await issued;
+    expect(response.request().postDataJSON()).toEqual({ mode: 'new', projectName: name });
+    const { connectionId } = await response.json();
+    expect((await (await initialStatus).json()).state).toBe('pending');
+    cloud.bindProject(connectionId, 'Codex', true);
+    await dialog.getByRole('button', { name: '연결 확인' }).click();
+    await expect(dialog.getByText('첫 시안 게시 대기', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Codex 연결 폐기' }).click();
+    await dialog.getByRole('button', { name: '폐기 확인' }).click();
+    await expect(dialog.getByRole('heading')).toHaveText('연결을 폐기했어요');
   });
 }

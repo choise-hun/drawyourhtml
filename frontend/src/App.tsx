@@ -267,7 +267,7 @@ export function App() {
     [uploading, setUploading] = useState(false),
     [conflict, setConflict] = useState<Conflict | null>(null),
     // F6-3 §5.2: `MCP AI 설정` 창(계정 메뉴) / 이 PC 첫 실행 안내(예외 7)
-    [mcp, setMcp] = useState<'settings' | 'intro' | null>(null);
+    [mcp, setMcp] = useState<{ mode: 'settings' | 'intro'; userId: string } | null>(null);
   const conflictJob = useRef<AbortController | null>(null);
   const [linkState, setLinkState] = useState<LinkState | null>(() => fileLink() ? 'loading' : null);
   const retryLink = useRef<() => void>(() => undefined);
@@ -375,7 +375,7 @@ export function App() {
       if (!login || readIntro(login.user.id)) return;
       try {
         const list = await login.api.listTokens();
-        if (!list.length && s.cloud?.user.id === login.user.id && !readIntro(login.user.id)) setMcp('intro');
+        if (!list.length && s.cloud?.user.id === login.user.id && !readIntro(login.user.id)) setMcp((open) => open ?? { mode: 'intro', userId: login.user.id });
       } catch {
         // 오프라인·만료: 안내를 건너뛴다
       }
@@ -442,7 +442,7 @@ export function App() {
         const seq = ++navSeq.current;
         if (fileLink()) setLinkState('loading');
         setUpload(null);
-        setMcp(null);
+        setMcp((open) => open?.mode === 'settings' ? open : null);
         await s.setCloud(login);
         if (seq !== navSeq.current) return;
         if (fileLink()) await followLink();
@@ -1665,6 +1665,22 @@ export function App() {
       });
     }
   }
+  const mcpAuth = auth.current?.state;
+  const mcpApi = mcp && mcpAuth?.status === 'signed-in' && mcpAuth.user.id === mcp.userId &&
+    s?.cloud?.user.id === mcp.userId ? s.cloud.api : null;
+  const mcpDialog = mcp && (
+    <McpSettings
+      key={mcpApi ? mcp.userId : 'mcp-signed-out'}
+      api={mcpApi}
+      intro={mcp.mode === 'intro'}
+      skillUrl={skillUrlOf()}
+      onClose={() => {
+        writeIntro(mcp.userId);
+        setMcp(null);
+        document.querySelector<HTMLElement>('.account-avatar')?.focus();
+      }}
+    />
+  );
   return (
     <main>
       <div className="mobile">데스크톱(폭 1150px 이상)에서 열어 주세요</div>
@@ -1729,7 +1745,9 @@ export function App() {
               setOpen={setLoginOpen}
               onSignIn={signIn}
               onSignOut={signOut}
-              onMcp={() => setMcp('settings')}
+              onMcp={() => {
+                if (s?.cloud) setMcp({ mode: 'settings', userId: s.cloud.user.id });
+              }}
             />
           )}
         </TopTabBar>
@@ -2403,20 +2421,7 @@ export function App() {
             ]}
           />
         )}
-        {mcp && s?.cloud && !(mcp === 'intro' && upload) && (
-          <McpSettings
-            key={s.cloud.user.id}
-            api={s.cloud.api}
-            intro={mcp === 'intro'}
-            skillUrl={skillUrlOf()}
-            onClose={() => {
-              // 건너뛰기·닫기 모두 플래그를 세워 다시 자동으로 열지 않는다(§5.2 첫 실행)
-              if (s.cloud) writeIntro(s.cloud.user.id);
-              setMcp(null);
-              document.querySelector<HTMLElement>('.account-avatar')?.focus();
-            }}
-          />
-        )}
+        {mcp?.mode === 'intro' && mcpApi && !upload && mcpDialog}
         {upload?.phase === 'logout' && (
           <CloudDialog
             title="로그아웃할까요?"
@@ -2478,6 +2483,7 @@ export function App() {
           />
         )}
       </div>
+      {mcp?.mode === 'settings' && mcpDialog}
     </main>
   );
 }

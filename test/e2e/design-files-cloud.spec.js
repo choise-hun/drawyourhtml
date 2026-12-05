@@ -237,6 +237,22 @@ test('두 기기의 충돌과 이력은 파일별로 격리되고 다른 계정�
     const history = await frame(other, pid, a, '/history');
     expect(history.current.revision).toBe(firstAlpha.revision + 1);
 
+    await device.setOffline(true);
+    await nudge(other);
+    await expect.poll(() => hook(other, 'saveStatus')).toBe('saved');
+    await pick(page, 'Alpha');
+    await nudge(page);
+    await expect.poll(async () => (await frame(page, pid, a)).revision).toBe(firstAlpha.revision + 2);
+    await device.setOffline(false);
+    await expect(badge(other)).toHaveText('충돌 · 확인하기');
+    await badge(other).click();
+    const overwriteDialog = other.getByRole('dialog', { name: '다른 기기에서 먼저 바뀌었어요' });
+    await expect(overwriteDialog).toContainText('Alpha.html');
+    await overwriteDialog.getByRole('button', { name: '내 변경으로 덮어쓰기' }).click();
+    await expect(overwriteDialog).toBeHidden();
+    await expect(badge(other)).toHaveText('저장됨 · 동기화됨');
+    expect((await frame(other, pid, a)).revision).toBe(firstAlpha.revision + 3);
+
     await other.getByRole('button', { name: '계정: Kim' }).click();
     await other.getByRole('menuitem', { name: '로그아웃' }).click();
     const login = other.getByRole('dialog', { name: '로그인하고 시안 파일 열기' });
@@ -261,5 +277,144 @@ test('두 기기의 충돌과 이력은 파일별로 격리되고 다른 계정�
     await openLink(other, pid, a, 'Alpha');
   } finally {
     await device.close();
+  }
+});
+
+// 실행은 support/run-f8-real-cloud.js --f9-publish. SDK 의존성은 격리된 test-results/f9-sdk에 설치한다.
+if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용자 편집·재게시·메타 복원', async ({page}) => {
+  test.setTimeout(90000);
+  const {createRequire} = require('node:module');
+  const load = createRequire(require('node:path').resolve('test-results/f9-sdk/package.json'));
+  const {Client} = load('@modelcontextprotocol/sdk/client/index.js');
+  const {StreamableHTTPClientTransport} = load('@modelcontextprotocol/sdk/client/streamableHttp.js');
+  const base = process.env.DYH_F8_REAL_API;
+  const jwt = process.env.DYH_F8_JWT_U1;
+  async function rest(path, body, actor = jwt) {
+    const res = await fetch(base + path, {method: body ? 'POST' : 'GET', headers: {
+      'Content-Type':'application/json', Authorization:'Bearer ' + actor, 'X-DYH-Documents':'2'
+    }, body: body && JSON.stringify(body)});
+    expect(res.ok, path + ' ' + res.status).toBe(true);
+    return res.json();
+  }
+  const clients = [];
+  async function connect(pat) {
+    const sdk = new Client({name:'F9 test',version:'1.0'});
+    clients.push(sdk);
+    await sdk.connect(new StreamableHTTPClientTransport(new URL(base.replace('/api/v1','/mcp')), {
+      requestInit:{headers:{Authorization:'Bearer ' + pat}}
+    }));
+    return sdk;
+  }
+  async function newConnection(actor = jwt) {
+    const issue = await rest('/mcp/project-setup-tickets',{mode:'new',projectName:'F9 실제 프로젝트'},actor);
+    const redeemed = await rest('/mcp/setup-tickets/redeem',{ticket:issue.ticket,clientName:'SDK'},actor);
+    expect(redeemed.connectionId).toBe(issue.connectionId);
+    return connect(redeemed.token);
+  }
+  async function tool(client,name,args) {
+    const res = await client.callTool({name,arguments:args});
+    expect(res.isError, JSON.stringify(res.structuredContent?.error)).toBeFalsy();
+    return res.structuredContent;
+  }
+  try {
+    const sdk = await newConnection();
+    expect((await tool(sdk,'get_project_context',{})).state).toBe('unprovisioned');
+    expect(await tool(sdk,'list_design_files',{})).toEqual({documents:[],nextCursor:null});
+    async function publish(args) {
+      const operationId = randomUUID();
+      await tool(sdk,'publish_design',{operationId,...args});
+      let result;
+      await expect.poll(async () => {
+        result = await tool(sdk,'get_publish_status',{operationId});
+        return result.error?.code || result.status;
+      }, {timeout:60000}).toBe('succeeded');
+      return result;
+    }
+    // 실제 컨테이너를 렌더 중 멈춰 취소/커밋 경계의 순서를 고정한다.
+    const docker = (...args) => require('node:child_process').execFileSync('docker',args,{encoding:'utf8'}).trim();
+    const cancelId = randomUUID();
+    await tool(sdk,'publish_design',{intent:'create',operationId:cancelId,fileKey:'cancel',title:'취소',
+      html: '<p>취소 검사</p>'.repeat(10000)});
+    let container;
+    try {
+      await expect.poll(() => {
+        container = docker('ps','-q','--filter','label=dyh.publish.operation=' + cancelId);
+        return !!container;
+      },{intervals:[25,50,100]}).toBe(true);
+      docker('pause',container);
+      const config = JSON.parse(docker('inspect',container))[0];
+      expect(config.HostConfig.NetworkMode).toBe('none');
+      expect(config.HostConfig.ReadonlyRootfs).toBe(true);
+      expect(config.HostConfig.Privileged).toBe(false);
+      expect(config.Config.User).toBe('pwuser');
+      expect(config.HostConfig.CapDrop).toContain('ALL');
+      expect(config.HostConfig.PidsLimit).toBe(128);
+      expect(config.HostConfig.Memory).toBe(768*1024*1024);
+      expect(config.HostConfig.NanoCpus).toBe(2e9);
+      expect(config.Mounts.filter(m => m.Type === 'bind')).toEqual([]);
+      expect(config.Config.Env.map(e => e.split('=')[0])).not.toEqual(expect.arrayContaining(['DATABASE_URL']));
+      expect(config.Config.Env.some(e => /^(DB_PASSWORD|SUPABASE_|DYH_MCP_TOKEN|AUTHORIZATION)/i.test(e))).toBe(false);
+      expect((await tool(sdk,'cancel_publish',{operationId:cancelId})).status).toBe('cancelled');
+      await expect.poll(() => docker('ps','-aq','--filter','label=dyh.publish.operation=' + cancelId)).toBe('');
+      expect((await tool(sdk,'get_project_context',{})).state).toBe('unprovisioned');
+    } finally {
+      if (container && docker('ps','-aq','--filter','id='+container)) docker('rm','-f',container);
+    }
+    const spec = require('node:fs').readFileSync('개발산출물/시안/F9-2_drawyourhtml_가져오기.html','utf8');
+    const [a,b] = await Promise.all([
+      publish({intent:'create',fileKey:'alpha',title:'Alpha.html',html:'<button>첫 문구</button>'}),
+      publish({intent:'create',fileKey:'beta',title:'Beta.html',html:spec})
+    ]);
+    expect(a.projectId).toBe(b.projectId);
+    expect(a.documentId).not.toBe(b.documentId);
+    expect((await tool(sdk,'list_design_files',{})).documents).toHaveLength(2);
+    await cloudFor(page);
+    await page.goto(a.openUrl);
+    await page.getByRole('button',{name:'Google로 계속'}).click();
+    await expect(picker(page)).toHaveAccessibleName('시안 파일 목록 · Alpha.html');
+    const key = {projectId:a.projectId,documentId:a.documentId,variantId:'single',stateId:'default'};
+    const before = await tool(sdk,'read_frame',key);
+    await nudge(page);
+    await expect.poll(async () => (await tool(sdk,'read_frame',key)).revision).toBe(before.revision+1);
+    const moved = await tool(sdk,'read_frame',key);
+    const x = moved.content.nodes[0].bbox.x;
+    expect(x).toBeGreaterThan(before.content.nodes[0].bbox.x);
+    moved.content.nodes[0].text.content = 'AI 최신 문구';
+    await tool(sdk,'update_frame',{...key,baseRevision:moved.revision,saveId:randomUUID(),content:moved.content});
+    const edited = await tool(sdk,'read_frame',key);
+    expect(edited.content.nodes[0].bbox.x).toBe(x);
+    expect(edited.content.nodes[0].text.content).toBe('AI 최신 문구');
+    expect((await frame(page,a.projectId,a.documentId,'/history')).items.length).toBeGreaterThan(0);
+    const file = () => tool(sdk,'get_design_file',{documentId:b.documentId});
+    const previous = await file();
+    const revised = await publish({intent:'revise',documentId:b.documentId,baseDocumentRevision:1,
+      frames:[{variantId:'A',stateId:'default'}],html:spec.replace('data-dyh-state-label="프로젝트 선택"','data-dyh-state-label="새 레이블"')});
+    expect(revised.documentRevision).toBe(2);
+    const after = await file();
+    expect(after.frames[0].label).toBe('새 레이블');
+    expect(after.frames.slice(1)).toEqual(previous.frames.slice(1));
+    await rest('/projects/' + b.projectId + '/documents/' + b.documentId + '/frames/A/default/history/1/restore',
+      {baseRevision:2,saveId:randomUUID()});
+    const restored = await file();
+    expect(restored.frames[0].label).toBe(previous.frames[0].label);
+    expect(restored.variants).toEqual(previous.variants);
+    expect(restored.frames.slice(1)).toEqual(previous.frames.slice(1));
+    const hash = before.content.board.backgroundAsset.replace('sha256:','');
+    const uri = 'dyh://projects/' + a.projectId + '/assets/' + hash;
+    expect((await sdk.readResource({uri})).contents[0].blob.length).toBeGreaterThan(0);
+    const crossAccount = await fetch(base + '/projects/' + a.projectId + '/assets/' + hash,
+      {headers:{Authorization:'Bearer ' + process.env.DYH_F8_JWT_U2}});
+    expect(crossAccount.status).toBe(404);
+    for (const actor of [jwt, process.env.DYH_F8_JWT_U2]) {
+      await rest('/me',undefined,actor);
+      const other = await newConnection(actor);
+      const denied = await other.callTool({name:'get_publish_status',arguments:{operationId:a.operationId}});
+      expect(denied.structuredContent.error.code).toBe('NOT_FOUND');
+      await expect(other.readResource({uri})).rejects.toThrow(/Resource not found/);
+    }
+    const account = await connect((await rest('/mcp/tokens',{name:'계정'})).token);
+    expect((await account.listTools()).tools.map(t => t.name)).not.toContain('publish_design');
+  } finally {
+    await Promise.all(clients.map(c => c.close()));
   }
 });

@@ -10,6 +10,9 @@ import dyh.auth.requireAuth
 import dyh.mcp.McpHttpResult
 import dyh.mcp.McpServer
 import dyh.mcp.McpText
+import dyh.mcp.ProjectConnectionsResponse
+import dyh.mcp.ProjectRedeemDto
+import dyh.mcp.ProjectTicketDto
 import dyh.mcp.TicketDto
 import dyh.mcp.TokenService
 import dyh.mcp.TokensResponse
@@ -23,6 +26,8 @@ import io.ktor.server.plugins.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.UUID
 
 /** `/mcp` 본문 상한(F6-2 §3.3): 쓰기 본문 + JSON-RPC 틀. 프레임 W4 상한과 같다 */
@@ -30,6 +35,7 @@ private const val MCP_BODY_LIMIT: Long = 8L * 1024 * 1024
 private const val JSON_BODY_LIMIT: Long = 64L * 1024
 private const val MAX_NAME = 60
 private const val MAX_JSON_DEPTH = 64
+private const val PROJECT_MCP_UNAVAILABLE = "SERVICE_UNAVAILABLE"
 private val UUID_RE = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 /** 요청이 들어온 공개 주소(Cloud Run은 X-Forwarded-Proto로 https). 셋업 프롬프트·SKILL.md에 적을 주소 */
@@ -49,6 +55,13 @@ private fun nameField(o: kotlinx.serialization.json.JsonObject, key: String): St
     return v
 }
 
+private fun JsonObject.requireStringFields(vararg fields: String) {
+    if (keys.any { it !in fields }) rule("body", "허용되지 않는 필드가 있습니다")
+    for (field in fields) {
+        if ((this[field] as? JsonPrimitive)?.isString != true) rule(field, "문자열이어야 합니다")
+    }
+}
+
 /**
  * F6-3 AI 연동(F6-2 명세 §3.2·§3.3·§3.5).
  * - `/api/v1/mcp/tokens`·`setup-tickets`(T1~T4): JWT 전용 — PAT가 토큰을 만들지 못하게(`acceptPat=false`).
@@ -64,6 +77,15 @@ fun Route.registerMcpRoutes(
     allowedOrigins: List<String>
 ) {
     fun tokenSvc() = tokens ?: throw ServiceUnavailableException()
+    fun projectTokenSvc() = tokens ?: throw ServiceUnavailableException(code = PROJECT_MCP_UNAVAILABLE)
+
+    fun Route.installProjectJwt() {
+        install(AuthPlugin) {
+            this.jwtVerifier = jwtVerifier
+            this.userService = userService
+            unavailableCode = PROJECT_MCP_UNAVAILABLE
+        }
+    }
 
     route("/api/v1/mcp") {
         route("tokens") {
@@ -115,10 +137,63 @@ fun Route.registerMcpRoutes(
             post("redeem") {
                 val o = call.receiveJsonLimited(JSON_BODY_LIMIT)
                 val ticket = Fields.str(o, "ticket")
+                val isProject = ticket.startsWith(TokenService.PROJECT_TICKET_PREFIX)
+                if (isProject) o.requireStringFields("ticket", "clientName")
                 val clientName = nameField(o, "clientName")
-                val created = tokenSvc().redeem(ticket, clientName)
+                val mcpUrl = call.publicBase() + "/mcp"
+                if (isProject) {
+                    val (created, connectionId) = projectTokenSvc().redeemProject(ticket, clientName)
+                    call.noStore()
+                    call.respond(HttpStatusCode.Created, ProjectRedeemDto(
+                        created.token, created.id, created.name, mcpUrl, connectionId.toString()
+                    ))
+                } else {
+                    val created = tokenSvc().redeem(ticket, clientName)
+                    call.noStore()
+                    call.respond(HttpStatusCode.Created, RedeemDto(created.token, created.id, created.name, mcpUrl))
+                }
+            }
+        }
+        route("project-setup-tickets") {
+            installProjectJwt()
+            post {
+                val auth = call.requireAuth()
+                val input = call.receiveJsonLimited(JSON_BODY_LIMIT)
+                val (ticket, expiresAt, connectionId) = when (Fields.str(input, "mode")) {
+                    "existing" -> {
+                        input.requireStringFields("mode", "projectId")
+                        val id = Fields.uuidOrNull(Fields.str(input, "projectId")) ?: rule("projectId", "UUID여야 합니다")
+                        projectTokenSvc().issueProjectTicket(auth.userId, id)
+                    }
+                    "new" -> {
+                        input.requireStringFields("mode", "projectName")
+                        val name = dyh.workspace.Requests.name(Fields.str(input, "projectName"), "projectName")
+                        projectTokenSvc().issueNewProjectTicket(auth.userId, name)
+                    }
+                    else -> rule("mode", "existing 또는 new여야 합니다")
+                }
+                val base = call.publicBase()
                 call.noStore()
-                call.respond(HttpStatusCode.Created, RedeemDto(created.token, created.id, created.name, call.publicBase() + "/mcp"))
+                call.respond(HttpStatusCode.Created, ProjectTicketDto(
+                    ticket, expiresAt, "$base/mcp", "$base/SKILL.md", connectionId.toString()
+                ))
+            }
+            get("{connectionId}") {
+                val auth = call.requireAuth()
+                val id = call.parameters["connectionId"]?.let(Fields::uuidOrNull)
+                    ?: rule("connectionId", "UUID여야 합니다")
+                val status = projectTokenSvc().projectTicketStatus(auth.userId, id)
+                call.noStore()
+                call.respond(status)
+            }
+        }
+        route("project-connections") {
+            installProjectJwt()
+            get {
+                val auth = call.requireAuth()
+                val connections = projectTokenSvc().listProjectConnections(auth.userId)
+                call.noStore()
+                call.respond(ProjectConnectionsResponse(connections))
             }
         }
     }
@@ -128,6 +203,7 @@ fun Route.registerMcpRoutes(
             this.jwtVerifier = jwtVerifier
             this.userService = userService
             patOnly = true
+            acceptProjectPat = true
         }
         post {
             val auth = call.requireAuth()
@@ -139,7 +215,7 @@ fun Route.registerMcpRoutes(
                 return@post
             }
             val bytes = call.receiveBytesLimited(MCP_BODY_LIMIT)
-            val result: McpHttpResult = if (!withinDepth(bytes, MAX_JSON_DEPTH)) McpHttpResult(HttpStatusCode.BadRequest, server.parseError()) else server.handle(call.request.headers, bytes, auth.userId)
+            val result: McpHttpResult = if (!withinDepth(bytes, MAX_JSON_DEPTH)) McpHttpResult(HttpStatusCode.BadRequest, server.parseError()) else server.handle(call.request.headers, bytes, auth)
             call.noStore()
             val body = result.body
             if (body == null) call.respond(result.status)

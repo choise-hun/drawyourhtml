@@ -43,6 +43,7 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
     // F6-3 T1~T4: 토큰(폐기 포함)·발급한 티켓. ticketTtlMs로 만료를 앞당길 수 있다
     tokens: [],
     tickets: [],
+    projectTickets: [],
     ticketTtlMs: 5 * 60 * 1000,
   };
   /** AI 클라이언트가 티켓을 교환(T5)하고 바로 MCP를 한 번 쓴 것 흉내: 그 사용자의 새 토큰 + lastUsedAt */
@@ -51,6 +52,16 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
     const t = { id: crypto.randomUUID(), userId: state.users[userKey].id, name, tokenHint: 'AbCd', createdAt: now, lastUsedAt: now, revoked: false };
     state.tokens.push(t);
     return t;
+  };
+  state.bindProject = (id, name, confirmed = false) => {
+    const ticket = state.projectTickets.find((t) => t.connectionId === id);
+    const now = new Date().toISOString();
+    const connection = {
+      connectionId: id, tokenId: crypto.randomUUID(), name,
+      createdAt: now, boundAt: ticket.mode === 'new' ? null : now, connectedAt: confirmed ? now : null, lastUsedAt: null, revoked: false,
+    };
+    ticket.connection = connection;
+    return connection;
   };
   state.handle = handle;
   /**
@@ -208,6 +219,8 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
     if (tm && method === 'DELETE') {
       const t = state.tokens.find((x) => x.id === tm[1] && x.userId === user.id);
       if (t) t.revoked = true;
+      const project = state.projectTickets.find((x) => x.userId === user.id && x.connection?.tokenId === tm[1]);
+      if (project) project.connection.revoked = true;
       return { status: 204, body: null };
     }
     if (path === '/mcp/setup-tickets' && method === 'POST') {
@@ -217,6 +230,50 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
         status: 201,
         body: { ticket, expiresAt: new Date(Date.now() + state.ticketTtlMs).toISOString(), mcpUrl: 'http://cloud.test/mcp', skillUrl: 'http://cloud.test/SKILL.md' },
       };
+    }
+    const projectConnection = (ticket) => {
+      const { connection, projectId } = ticket;
+      const project = state.projects.get(projectId);
+      const available = project?.owner === user.id;
+      return {
+        connectionId: connection.connectionId, tokenId: connection.tokenId, name: connection.name,
+        state: available ? 'bound' : ticket.mode === 'new' ? 'unprovisioned' : 'unavailable', projectId: available ? projectId : null,
+        projectName: available ? project.name : ticket.projectName ?? null, role: available ? 'owner' : null, createdAt: connection.createdAt, boundAt: connection.boundAt,
+        connectedAt: connection.connectedAt, lastUsedAt: connection.lastUsedAt,
+      };
+    };
+    if (path === '/mcp/project-setup-tickets' && method === 'POST') {
+      const project = state.projects.get(body?.projectId);
+      if (body.mode !== 'new' && project?.owner !== user.id) return err(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
+      const ticket = {
+        ticket: 'dyh_ptkt_' + crypto.randomBytes(32).toString('base64url'),
+        connectionId: crypto.randomUUID(), mode: body.mode, projectName: body.projectName, projectId: project?.id, userId: user.id,
+        expiresAt: new Date(Date.now() + state.ticketTtlMs).toISOString(), connection: null,
+      };
+      state.projectTickets.push(ticket);
+      return {
+        status: 201,
+        body: { ticket: ticket.ticket, connectionId: ticket.connectionId, expiresAt: ticket.expiresAt,
+          mcpUrl: 'http://cloud.test/mcp', skillUrl: 'http://cloud.test/SKILL.md' },
+      };
+    }
+    const trace = path.match(/^\/mcp\/project-setup-tickets\/([^/]+)$/);
+    if (trace && method === 'GET') {
+      const ticket = state.projectTickets.find((t) => t.connectionId === trace[1] && t.userId === user.id);
+      if (!ticket) return err(404, 'NOT_FOUND', '연결을 찾을 수 없습니다.');
+      const connection = ticket.connection && !ticket.connection.revoked ? projectConnection(ticket) : null;
+      const available = ticket.mode === 'new' || state.projects.get(ticket.projectId)?.owner === user.id;
+      const stateName = ticket.connection?.revoked ? 'revoked' : !available ? 'unavailable' :
+        connection ? connection.connectedAt ? 'connected' : 'awaiting_client' :
+          Date.now() >= Date.parse(ticket.expiresAt) ? 'expired' : 'pending';
+      return { status: 200, body: {
+        connectionId: ticket.connectionId, state: stateName, expiresAt: ticket.expiresAt, connection,
+      } };
+    }
+    if (path === '/mcp/project-connections' && method === 'GET') {
+      const connections = state.projectTickets.filter((t) => t.userId === user.id && t.connection && !t.connection.revoked)
+        .map(projectConnection).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.connectionId.localeCompare(b.connectionId));
+      return { status: 200, body: { connections } };
     }
     const m = path.match(/^\/projects\/([^/]+)(\/.*)?$/);
     const p = m && state.projects.get(m[1]);

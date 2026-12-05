@@ -7,6 +7,14 @@ import kotlinx.serialization.json.*
 import java.util.UUID
 
 /** 프로젝트 역할. DB·JSON 값은 소문자 */
+data class ProjectConnectionContext(
+    val connectionId: UUID,
+    val state: String,
+    val projectId: UUID?,
+    val projectName: String?,
+    val role: Role?
+)
+
 enum class Role(val db: String) {
     OWNER("owner"),
     EDITOR("editor"),
@@ -352,8 +360,8 @@ data class DesignFileCreateRequest(
 data class DesignFileRenameRequest(val operationId: UUID, val baseDocumentRevision: Long, val title: String)
 
 object FileRequests {
-    private val keyPattern = Regex("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
-    private fun title(body: JsonObject): String {
+    internal val keyPattern = Regex("^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$")
+    internal fun title(body: JsonObject): String {
         val raw = Fields.str(body, "title")
         if (raw.any(Char::isISOControl)) rule("title", "제어문자를 포함할 수 없습니다")
         return Requests.name(raw.trim(), "title")
@@ -402,4 +410,53 @@ object FileRequests {
         if (base < 1) rule("baseDocumentRevision", "1 이상이어야 합니다")
         return DesignFileRenameRequest(Fields.uuid(body, "operationId"), base, title(body))
     }
+}
+
+/** 재게시와 이력 복원에서 선택한 프레임을 합쳐 최종 상태 집합을 검사한다. */
+internal val emptyFrameContent =
+    Json.parseToJsonElement("""{"board":null,"nodes":[],"groups":[]}""").jsonObject
+
+internal fun mergedVariants(
+    current: DesignFileDto,
+    replacements: List<FrameInput>,
+): List<VariantDto> {
+    val frames =
+        current.frames
+            .associate {
+                FrameKey(it.variantId, it.stateId) to
+                    FrameInput(
+                        it.variantId,
+                        it.stateId,
+                        it.label,
+                        it.kind,
+                        it.baseStateId,
+                        it.actions,
+                        emptyFrameContent,
+                    )
+            }
+            .toMutableMap()
+    for (f in replacements) frames[FrameKey(f.variantId, f.stateId)] =
+        f.copy(content = emptyFrameContent)
+    val variants =
+        current.variants.map { v ->
+            val labels = v.stateIds.zip(v.stateLabels).toMap(LinkedHashMap())
+            replacements.filter { it.variantId == v.id }.forEach { labels[it.stateId] = it.label }
+            v.copy(stateIds = labels.keys.toList(), stateLabels = labels.values.toList())
+        }
+    for ((key, f) in frames) if (
+        f.actions.any { it.goto != null && FrameKey(key.variantId, it.goto) !in frames }
+    ) {
+        rule("actions", "같은 후보에 없는 이동 대상입니다")
+    }
+    FrameContent.validateDocument(
+        DocumentPutRequest(
+            UUID.fromString(current.file.documentId),
+            null,
+            current.file.kind,
+            current.specVersion,
+            variants,
+            frames.values.toList(),
+        )
+    )
+    return variants
 }

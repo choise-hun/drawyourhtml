@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CloudError, type CloudApi, type McpTicket, type McpToken } from './cloud/api';
 import { absoluteTime, relativeTime } from './HistoryPanel';
+import { ProjectMcpSettings } from './ProjectMcpSettings';
 
 const POLL_MS = 10_000;
 type Client = 'Claude Code' | 'Codex' | 'Cursor';
@@ -28,20 +29,25 @@ function failText(err: unknown) {
   return '처리하지 못했어요. 다시 시도해 주세요.';
 }
 
-export function McpSettings({
-  api,
-  intro,
-  skillUrl,
-  onClose,
-}: {
-  api: CloudApi;
-  /** 첫 실행 안내(예외 7)로 열기. 복사하면 설정 화면으로 넘어간다 */
+type SettingsProps = {
+  api: CloudApi | null;
   intro: boolean;
-  /** View SKILL.md 주소(티켓 없이도 열 수 있게 API 주소에서 만든 값) */
   skillUrl: string;
-  /** `skipped` = 첫 실행 안내의 건너뛰기 */
   onClose: (how: 'close' | 'skipped') => void;
-}) {
+};
+
+export function McpSettings({ api, intro, skillUrl, onClose }: SettingsProps) {
+  const [account, setAccount] = useState(intro);
+  if (account && api) {
+    return <AccountMcpSettings api={api} intro={intro} skillUrl={skillUrl} onClose={onClose}
+      onProjects={() => setAccount(false)} />;
+  }
+  return <ProjectMcpSettings api={api} onClose={() => onClose('close')} onAccount={() => setAccount(true)} />;
+}
+
+function AccountMcpSettings({
+  api, intro, skillUrl, onClose, onProjects
+}: Omit<SettingsProps, 'api'> & { api: CloudApi; onProjects: () => void }) {
   const [mode, setMode] = useState<'intro' | 'settings'>(intro ? 'intro' : 'settings');
   const [tokens, setTokens] = useState<McpToken[] | null>(null);
   const [listError, setListError] = useState('');
@@ -321,6 +327,9 @@ export function McpSettings({
                 ✕
               </button>
             </div>
+            <button className="mcp-link" data-align-group="mcpBody:left" onClick={onProjects}>
+              프로젝트 AI 연결
+            </button>
             <p className="mcp-state" data-align-group="mcpBody:left">
               {latest
                 ? `${latest.name} 연결됨 · ${relativeTime(latest.lastUsedAt!, now)}`

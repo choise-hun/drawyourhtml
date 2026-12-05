@@ -18,27 +18,33 @@ data class AuthContext(
     val userId: UUID,
     val email: String,
     val displayName: String,
-    val kind: AuthKind
-)
+    val kind: AuthKind,
+    val tokenId: UUID? = null,
+    val isProjectPat: Boolean = false
+) {
+    val projectTokenId: UUID? get() = tokenId.takeIf { isProjectPat }
+}
 
 val AuthContextKey = AttributeKey<AuthContext>("AuthContext")
 
 class AuthPluginConfig {
     var jwtVerifier: SupabaseJwtVerifier? = null
     var userService: UserService? = null
+    var unavailableCode: String = "SERVER_MISCONFIGURED"
 
     /** PAT(`dyh_pat_…`)를 받을지. 기본은 JWT 전용(D6). F5-1에서 `true`는 `/api/v1/me`뿐 */
     var acceptPat: Boolean = false
 
     /** PAT만 받는다(JWT는 401). F6-3 `/mcp` 전용 — AI 쓰기(`source=ai`) 판정을 인증 종류에서 얻는다(F6-2 명세 §3.3) */
     var patOnly: Boolean = false
+    var acceptProjectPat: Boolean = false
 }
 
 private const val PAT_NOT_ACCEPTED = "이 경로는 개인 액세스 토큰을 받지 않습니다."
 private const val PAT_REQUIRED = "이 경로는 개인 액세스 토큰(dyh_pat_)만 받습니다."
 
 /**
- * 라우트 그룹 안에 장착하는 인증 플러그인. `Bearer` 토큰이 `dyh_pat_`로 시작하면 PAT, 아니면 Supabase JWT로 검증한다.
+ * 라우트 그룹이 허용한 개인·프로젝트 PAT 접두어를 분류한다. 나머지 Bearer는 JWT 허용 경로에서 검증한다.
  */
 val AuthPlugin = createRouteScopedPlugin(
     name = "AuthPlugin",
@@ -48,6 +54,8 @@ val AuthPlugin = createRouteScopedPlugin(
     val userService = pluginConfig.userService
     val patOnly = pluginConfig.patOnly
     val acceptPat = pluginConfig.acceptPat || patOnly
+    val acceptProjectPat = pluginConfig.acceptProjectPat
+    val unavailableCode = pluginConfig.unavailableCode
 
     onCall { call ->
         if (call.request.httpMethod == HttpMethod.Options) {
@@ -55,15 +63,16 @@ val AuthPlugin = createRouteScopedPlugin(
         }
 
         if (verifier == null || userService == null) {
-            throw ServiceUnavailableException()
+            throw ServiceUnavailableException(code = unavailableCode)
         }
 
         val authHeader = call.request.headers[HttpHeaders.Authorization]
         val raw = parseBearer(authHeader)
 
-        val context = if (raw.startsWith(PatTokens.PREFIX)) {
-            if (!acceptPat) throw UnauthorizedException(PAT_NOT_ACCEPTED)
-            userService.verifyPat(raw)
+        val projectPat = raw.startsWith(PatTokens.PROJECT_PREFIX)
+        val context = if (projectPat || raw.startsWith(PatTokens.PREFIX)) {
+            if (!acceptPat || (projectPat && !acceptProjectPat)) throw UnauthorizedException(PAT_NOT_ACCEPTED)
+            userService.verifyPat(raw, projectPat)
         } else {
             if (patOnly) throw UnauthorizedException(PAT_REQUIRED)
             // JWKS HTTP 조회는 검증기 안에서 트랜잭션 밖에 일어난다(불변식 6). DB는 그 뒤 ensureUser 한 번

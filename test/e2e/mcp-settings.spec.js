@@ -34,11 +34,12 @@ async function loginAndUpload(page) {
   return idle(page);
 }
 
-async function openSettings(page) {
+async function openSettings(page, account = true) {
   await page.getByRole('button', { name: /^계정:/ }).click();
   await page.getByRole('menuitem', { name: 'MCP AI 설정' }).click();
   const dialog = page.getByRole('dialog', { name: 'MCP AI 설정' });
   await expect(dialog).toBeVisible();
+  if (account) await dialog.getByRole('button', { name: '개인 토큰 관리' }).click();
   return dialog;
 }
 
@@ -258,4 +259,153 @@ test('PR32 리뷰: 초기 토큰 목록 로딩 중 복사해도 기존 사용 �
 
   await expect(dlg.getByText('연결 확인 — 대기 중…')).toBeVisible();
   await expect(dlg.getByText('연결됨 ✓')).toHaveCount(0);
+});
+
+test('F9-1 A안은 정확한 연결 ID만 확인하고 선택한 연결만 폐기한다', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator.clipboard, 'writeText', {
+    value: () => Promise.reject(new DOMException('Denied', 'NotAllowedError')),
+  }));
+  const cloud = await installFakeCloud(page);
+  await loginAndUpload(page);
+  const project = cloud.projects.values().next().value;
+  const choose = await openSettings(page, false);
+  await choose.getByRole('button', { name: project.name, exact: true }).click();
+  const setup = page.getByRole('dialog', { name: '프로젝트에 AI 연결' });
+  const select = setup.getByLabel('AI 클라이언트');
+  await expect(select).toHaveValue('Codex');
+  await select.selectOption('Claude Code');
+  await select.selectOption('Cursor');
+
+  const issuePath = '/mcp/project-setup-tickets';
+  const statusPath = (id) => issuePath + '/' + id;
+  const issued = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(issuePath));
+  await setup.getByRole('button', { name: '셋업 프롬프트 복사' }).click({ clickCount: 3 });
+  const ticket = await (await issued).json();
+  const waiting = page.getByRole('dialog', { name: '클라이언트에서 연결하기' });
+  const fallback = waiting.getByRole('textbox');
+  await expect(fallback).toHaveValue(/Cursor/);
+  expect(await fallback.inputValue()).toContain(ticket.connectionId);
+  expect(cloud.projectTickets).toHaveLength(1);
+
+  // 다른 탭에서 같은 프로젝트에 발급한 별개의 연결을 먼저 확인한다.
+  const other = cloud.handle('POST', issuePath, cloud.users.u1, { mode: 'existing', projectId: project.id }).body;
+  const otherRow = cloud.bindProject(other.connectionId, '다른 연결', true);
+  const wrongAccount = cloud.handle('GET', statusPath(ticket.connectionId), cloud.users.u2);
+  expect(wrongAccount.status).toBe(404);
+  async function check() {
+    const response = page.waitForResponse((r) => r.url().endsWith(statusPath(ticket.connectionId)));
+    await waiting.getByRole('button', { name: '연결 확인' }).click();
+    await response;
+  }
+  await check();
+  await expect(waiting.getByText('클라이언트 연결 대기')).toBeVisible();
+  await expect(fallback).toBeVisible();
+
+  const row = cloud.bindProject(ticket.connectionId, 'Cursor');
+  await check();
+  await expect(waiting.getByText('클라이언트 연결을 확인하고 있어요.')).toBeVisible();
+  await expect(fallback).toHaveCount(0);
+  row.connectedAt = new Date().toISOString();
+  await check();
+  const connected = page.getByRole('dialog', { name: '프로젝트 AI 연결' });
+  await expect(connected.getByText('연결됨', { exact: true })).toBeVisible();
+  const revoke = connected.getByRole('button', { name: 'Cursor 연결 폐기' });
+  await revoke.click();
+  const confirm = page.getByRole('dialog', { name: '연결을 폐기할까요?' });
+  await expect(confirm.getByRole('heading')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(revoke).toBeFocused();
+  await revoke.click();
+
+  const block = (entry) => entry.method === 'DELETE' ? 'drop-before' : undefined;
+  cloud.hooks.push(block);
+  await confirm.getByRole('button', { name: '폐기 확인' }).click();
+  await expect(confirm.getByRole('alert')).toHaveText('연결을 폐기하지 못했어요. 다시 시도하세요.');
+  expect(row.revoked).toBe(false);
+  cloud.hooks.pop();
+  await confirm.getByRole('button', { name: '폐기 확인' }).click();
+  const revoked = page.getByRole('dialog', { name: '연결을 폐기했어요' });
+  await expect(revoked.getByRole('button', { name: '새 연결 준비' })).toBeVisible();
+  expect(row.revoked).toBe(true);
+  expect(otherRow.revoked).toBe(false);
+  await revoked.getByRole('button', { name: '닫기' }).click();
+  await expect(page.getByRole('button', { name: /^계정:/ })).toBeFocused();
+
+  const reopened = await openSettings(page, false);
+  await reopened.getByRole('button', { name: project.name, exact: true }).click();
+  await expect(connected.getByRole('button', { name: '다른 연결 연결 폐기' })).toBeVisible();
+  await expect(connected.getByRole('button', { name: 'Cursor 연결 폐기' })).toHaveCount(0);
+});
+
+for (const mode of ['existing', 'new']) test('F9 계정 전환 후 늦은 티켓 응답 폐기 · ' + mode, async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const cloud = await installFakeCloud(page);
+  await loginAndUpload(page);
+  const project = cloud.projects.values().next().value;
+  await page.evaluate(() => navigator.clipboard.writeText('계정 전환 확인'));
+  const choose = await openSettings(page, false);
+  await choose.getByRole('button', { name: mode === 'new' ? '+ 새 프로젝트 연결' : project.name, exact: true }).click();
+  if (mode === 'new') await page.getByLabel('프로젝트 이름').fill('전환 전 이름');
+
+  let entered;
+  let release;
+  const received = new Promise((resolve) => { entered = resolve; });
+  const held = new Promise((resolve) => { release = resolve; });
+  cloud.beforeResponse = async ({ method, path }) => {
+    if (method === 'POST' && path === '/mcp/project-setup-tickets') {
+      entered();
+      await held;
+    }
+  };
+  await page.getByRole('button', { name: '셋업 프롬프트 복사' }).click();
+  await received;
+  try {
+    await page.evaluate(() => {
+      localStorage.setItem('dyh-auth', JSON.stringify({
+        access_token: 'fake:u2:1', refresh_token: 'refresh:u2:1', n: 1, user: { id: 'u2' },
+      }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'dyh-auth' }));
+    });
+    const login = page.getByRole('dialog', { name: '로그인이 필요해요' });
+    await expect(login).toBeVisible();
+    await expect(login.getByText(project.name, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '계정: Lee' })).toBeVisible();
+    await login.getByRole('button', { name: '닫기' }).click();
+  } finally {
+    release();
+  }
+  const again = await openSettings(page, false);
+  await expect(again.getByText('아직 클라우드 프로젝트가 없어요.')).toBeVisible();
+  await expect(again.getByRole('textbox')).toHaveCount(0);
+  expect(await clip(page)).toBe('계정 전환 확인');
+});
+
+test('F9-2 빈 목록에서 발급 실패 뒤 같은 이름으로 재시도하고 재진입해 폐기한다', async ({page, context}) => {
+  await context.grantPermissions(['clipboard-read','clipboard-write']);
+  const cloud = await installFakeCloud(page);
+  await loginAndUpload(page);
+  cloud.projects.clear();
+  const dialog = page.getByRole('dialog');
+  await openSettings(page,false);
+  await expect(dialog.getByText('아직 클라우드 프로젝트가 없어요.')).toBeVisible();
+  await dialog.getByRole('button',{name:'+ 새 프로젝트 연결'}).click();
+  await dialog.getByLabel('프로젝트 이름').fill('새 프로젝트');
+  cloud.hooks.push(entry => entry.path === '/mcp/project-setup-tickets' && entry.method === 'POST' ? 'drop-before' : undefined);
+  await dialog.getByRole('button',{name:'셋업 프롬프트 복사'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('프롬프트를 준비하지 못했어요');
+  expect(cloud.projectTickets).toHaveLength(0);
+  cloud.hooks.pop();
+  const checked = page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('/mcp/project-setup-tickets/'));
+  await dialog.getByRole('button',{name:'다시 시도'}).click();
+  await checked;
+  const id = cloud.projectTickets[0].connectionId;
+  await expect.poll(() => clip(page)).toContain(id);
+  const row = cloud.bindProject(id,'Codex',true);
+  await page.keyboard.press('Escape');
+  await openSettings(page,false);
+  await expect(dialog.getByText('새 프로젝트 · 첫 시안 게시 대기')).toBeVisible();
+  await dialog.getByRole('button',{name:'Codex 연결 폐기'}).click();
+  await dialog.getByRole('button',{name:'폐기 확인'}).click();
+  await expect(dialog.getByRole('heading')).toHaveText('연결을 폐기했어요');
+  expect(row.revoked).toBe(true);
 });

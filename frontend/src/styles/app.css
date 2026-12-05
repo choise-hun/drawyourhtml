@@ -1749,3 +1749,107 @@ aside.history {
 .has-design-files.has-frames .notice {
   top: 132px;
 }
+
+/* F9-1 A안 프로젝트 MCP 설정 */
+.cloud-dialog.project-mcp-dialog {
+  display: grid;
+  gap: 12px;
+  width: min(480px, calc(100% - 32px));
+  overflow-wrap: anywhere;
+}
+.project-mcp-dialog h2 {
+  font-size: 18px;
+}
+.cloud-dialog.project-mcp-dialog p {
+  margin: 0;
+}
+.project-mcp-target,
+.project-mcp-info {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--seam);
+  font-size: 13px;
+}
+.project-mcp-target {
+  background: var(--panel);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-card);
+}
+.project-mcp-info {
+  background: var(--panel);
+  border-radius: var(--radius-info);
+}
+.project-mcp-target span,
+.project-mcp-row span,
+.project-mcp-row time {
+  color: var(--muted);
+  font-size: 13px;
+}
+.project-mcp-dialog .project-mcp-choice,
+.project-mcp-row {
+  padding: 8px 12px;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.project-mcp-dialog .project-mcp-choice {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+}
+.project-mcp-list,
+.project-mcp-select,
+.project-mcp-row > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.project-mcp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.project-mcp-select {
+  font-size: 13px;
+}
+.project-mcp-select input,
+.project-mcp-select select {
+  padding: 6px 8px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+  font: inherit;
+}
+.project-mcp-select input:focus-visible,
+.project-mcp-select select:focus-visible,
+.project-mcp-dialog button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.project-mcp-row,
+.project-mcp-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.project-mcp-row {
+  justify-content: space-between;
+}
+.project-mcp-dialog button {
+  border-radius: var(--radius-card);
+}
+.project-mcp-dialog .primary:not(:disabled) {
+  background: var(--strong);
+  border-color: var(--strong);
+  color: var(--cream);
+  font-weight: 500;
+}
+@media (max-width: 1149px) {
+  .project-mcp-dialog button,
+  .project-mcp-dialog input,
+  .project-mcp-dialog select {
+    min-height: 44px;
+  }
+}

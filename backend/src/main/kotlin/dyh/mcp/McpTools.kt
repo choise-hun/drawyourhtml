@@ -6,6 +6,11 @@ import dyh.api.ErrorBody
 import dyh.api.ErrorEnvelope
 import dyh.api.NotFoundException
 import dyh.api.ServiceUnavailableException
+import dyh.auth.AuthContext
+import dyh.workspace.DesignFileDto
+import dyh.workspace.DesignFilesPageDto
+import dyh.workspace.FileRequests
+import dyh.workspace.projectNotFound
 import dyh.workspace.AssetService
 import dyh.workspace.DocumentDto
 import dyh.workspace.FrameContent
@@ -38,7 +43,8 @@ class PromptArgumentError(message: String) : RuntimeException(message)
 class McpTools(
     private val workspace: WorkspaceService?,
     private val assets: AssetService?,
-    private val clock: Clock = Clock.systemUTC()
+    private val clock: Clock = Clock.systemUTC(),
+    private val publish: dyh.mcp.publish.PublishQueue? = null
 ) {
     private val json = Json { encodeDefaults = true; explicitNulls = true }
 
@@ -106,23 +112,142 @@ class McpTools(
         )
     )
 
+    private val projectTools = listOf(
+        ToolDef(
+            "get_project_context", "프로젝트 연결 확인",
+            "연결 ID와 현재 프로젝트 및 역할을 확인한다. 유효한 프로젝트이면 앱에 연결을 표시한다.",
+            schema(emptyList()) {}
+        ),
+        ToolDef(
+            "list_design_files", "시안 파일 목록",
+            "연결 프로젝트의 시안 파일을 조회한다.",
+            schema(emptyList()) {
+                prop("limit", "integer", "페이지 크기") { put("minimum", 1); put("maximum", 100); put("default", 50) }
+                prop("cursor", "string", "이 프로젝트의 이전 응답 nextCursor") { put("maxLength", 256) }
+            }
+        ),
+        ToolDef(
+            "get_design_file", "시안 파일 상세",
+            "documentId 또는 fileKey 중 하나로 정확한 파일과 프레임 목록을 조회한다.",
+            JsonObject(schema(emptyList()) {
+                prop("documentId", "string", "문서 ID") { put("format", "uuid") }
+                prop("fileKey", "string", "파일 키") { put("pattern", FileRequests.keyPattern.pattern) }
+            } + ("oneOf" to buildJsonArray {
+                for (key in listOf("documentId", "fileKey")) addJsonObject {
+                    putJsonArray("required") { add(key) }
+                }
+            }))
+        ),
+        ToolDef("publish_design", "HTML 시안 게시", "HTML을 새 파일로 게시하거나 지정 프레임을 다시 게시한다.",
+            JsonObject(schema(listOf("operationId","html","intent")) {
+                prop("operationId","string","멱등 작업 UUID")
+                prop("intent","string","create 또는 revise")
+                prop("html","string","시안 HTML")
+                prop("viewportWidth","integer","일반 HTML 폭") { put("minimum",320); put("maximum",1920) }
+                prop("fileKey","string","새 파일 키")
+                prop("title","string","새 파일 이름")
+                prop("documentId","string","재게시 문서 UUID")
+                prop("baseDocumentRevision","integer","기대 리비전") { put("minimum",1) }
+                prop("frames","array","재게시 프레임") {
+                    put("items",schema(listOf("variantId","stateId")) {
+                        prop("variantId","string","후보 ID"); prop("stateId","string","상태 ID")
+                    })
+                }
+            } + ("oneOf" to buildJsonArray {
+                for ((intent,fields) in mapOf("create" to listOf("fileKey","title"), "revise" to listOf("documentId","baseDocumentRevision","frames"))) {
+                    add(schema(listOf("operationId","html","intent") + fields) {
+                        for (field in fields + listOf("operationId","html","viewportWidth")) putJsonObject(field) {}
+                        putJsonObject("intent") { put("const",intent) }
+                    })
+                }
+            })))
+    ) + listOf("get_publish_status","cancel_publish").map { name ->
+        ToolDef(name, if (name == "cancel_publish") "게시 취소" else "게시 상태", "현재 연결의 게시 작업", schema(listOf("operationId")) {
+            prop("operationId","string","작업 UUID")
+        })
+    } + tools.filter { it.name == "read_frame" || it.name == "update_frame" }.map { tool ->
+        val props = tool.inputSchema.getValue("properties").jsonObject
+        val scopedProps = JsonObject(props + mapOf(
+            "projectId" to buildJsonObject {
+                put("type", "string"); put("format", "uuid"); put("description", "연결 프로젝트 ID(get_project_context)")
+            },
+            "documentId" to buildJsonObject {
+                put("type", "string"); put("format", "uuid"); put("description", "지정 파일 ID(get_design_file)")
+            }
+        ))
+        tool.copy(inputSchema = JsonObject(tool.inputSchema + ("properties" to scopedProps)))
+    }
+
+    fun toolList(auth: AuthContext) = if (auth.isProjectPat) projectTools else tools
+
     private fun envelope(e: ApiException): JsonElement =
         json.encodeToJsonElement(ErrorEnvelope.serializer(), ErrorEnvelope(ErrorBody(e.code, e.message, e.detail)))
 
     /** 알 수 없는 도구면 null(프로토콜 오류 -32602는 호출자가) */
-    suspend fun callTool(userId: UUID, name: String, args: JsonObject): ToolOutcome? {
-        val run: suspend () -> JsonElement = when (name) {
-            "list_projects" -> { -> json.encodeToJsonElement(ProjectsResponse.serializer(), ProjectsResponse(ws().listProjects(userId))) }
-            "get_document" -> { -> json.encodeToJsonElement(DocumentDto.serializer(), ws().getDocument(userId, uuidArg(args, "projectId"))) }
-            "read_frame" -> { -> readFrame(userId, args) }
-            "update_frame" -> { -> updateFrame(userId, args) }
-            else -> return null
-        }
+    suspend fun callTool(auth: AuthContext, name: String, args: JsonObject): ToolOutcome? {
+        val def = toolList(auth).firstOrNull { it.name == name } ?: return null
+        val userId = auth.userId
+        val tokenId = auth.projectTokenId
         return try {
-            ToolOutcome(run(), isError = false)
+            if (tokenId != null) {
+                val required = def.inputSchema.getValue("required").jsonArray.map { it.jsonPrimitive.content }
+                val allowed = def.inputSchema.getValue("properties").jsonObject.keys
+                if (args.keys.any { it !in allowed }) argError("arguments", "허용되지 않은 필드예요")
+                (required - args.keys).firstOrNull()?.let { argError(it, "필수 필드예요") }
+            }
+            val result = when (name) {
+                "list_projects" -> json.encodeToJsonElement(ProjectsResponse.serializer(), ProjectsResponse(ws().listProjects(userId)))
+                "get_document" -> json.encodeToJsonElement(DocumentDto.serializer(), ws().getDocument(userId, uuidArg(args, "projectId")))
+                "publish_design", "get_publish_status", "cancel_publish" ->
+                    (publish ?: throw ServiceUnavailableException(code="RENDER_UNAVAILABLE")).call(userId,checkNotNull(tokenId),name,args)
+                "get_project_context" -> {
+                    val context = ws().projectConnectionContext(userId, checkNotNull(tokenId), confirm = true)
+                    buildJsonObject {
+                        put("connectionId", context.connectionId.toString())
+                        put("state", context.state)
+                        put("projectId", context.projectId?.toString())
+                        put("projectName", context.projectName)
+                        put("role", context.role?.db)
+                    }
+                }
+                "list_design_files" -> {
+                    val limit = if ("limit" !in args) 50 else {
+                        val value = (args["limit"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
+                        value?.takeIf { it in 1..100 } ?: argError("limit", "1~100의 정수여야 해요")
+                    }
+                    val cursor = if ("cursor" in args) stringArg(args, "cursor") else null
+                    val context = ws().projectConnectionContext(userId, checkNotNull(tokenId))
+                    val page = if (context.state == "unprovisioned") DesignFilesPageDto(emptyList(), null)
+                    else ws().listDesignFiles(userId, context.projectId ?: throw projectNotFound(), limit, cursor)
+                    json.encodeToJsonElement(DesignFilesPageDto.serializer(), page)
+                }
+                "get_design_file" -> {
+                    if (args.size != 1) argError("documentId", "documentId 또는 fileKey 중 하나가 필요해요")
+                    val pid = scopedProject(auth)
+                    val file = if ("fileKey" in args) {
+                        val key = stringArg(args, "fileKey")
+                        if (!FileRequests.keyPattern.matches(key)) argError("fileKey", "파일 키 형식이 아닙니다")
+                        ws().getDesignFileByKey(userId, pid, key)
+                    } else {
+                        ws().getDesignFile(userId, pid, uuidArg(args, "documentId"))
+                    }
+                    json.encodeToJsonElement(DesignFileDto.serializer(), file)
+                }
+                "read_frame" -> readFrame(auth, args)
+                "update_frame" -> updateFrame(auth, args)
+                else -> error("도구 처리기가 없습니다: ${def.name}")
+            }
+            ToolOutcome(result, isError = false)
         } catch (e: ApiException) {
             ToolOutcome(envelope(e), isError = true)
         }
+    }
+
+    private suspend fun scopedProject(auth: AuthContext): UUID =
+        ws().projectConnectionContext(auth.userId, checkNotNull(auth.projectTokenId)).projectId ?: throw projectNotFound()
+
+    private suspend fun requireScope(auth: AuthContext, pid: UUID) {
+        if (auth.isProjectPat && scopedProject(auth) != pid) throw projectNotFound()
     }
 
     private fun argError(path: String, reason: String): Nothing = rule(path, reason)
@@ -147,24 +272,28 @@ class McpTools(
         return FrameKey(v, s)
     }
 
-    private suspend fun readFrame(userId: UUID, args: JsonObject): JsonElement {
+    private suspend fun readFrame(auth: AuthContext, args: JsonObject): JsonElement {
+        val userId = auth.userId
         val pid = uuidArg(args, "projectId")
         val did = uuidArg(args, "documentId")
         val key = frameKeyArg(args)
-        val doc = ws().getDocument(userId, pid)
-        val row = ws().getFrame(userId, pid, did, key)
+        requireScope(auth, pid)
+        val frames = if (auth.isProjectPat) {
+            ws().getDesignFile(userId, pid, did).takeIf { it.file.kind == "spec" }?.frames
+        } else {
+            ws().getDocument(userId, pid).takeIf { it.kind == "spec" && it.documentId == did.toString() }?.frames
+        }
+        val row = ws().getFrame(userId, pid, did, key, documentAccess = auth.isProjectPat)
         // 해제·파싱·scene 생성은 트랜잭션 밖(불변식 6)
         val content = Json.parseToJsonElement(FrameContent.gunzip(row.contentGz)).jsonObject
-        val frame = if (doc.kind == "spec" && doc.documentId == did.toString()) {
-            doc.frames.firstOrNull { it.variantId == key.variantId && it.stateId == key.stateId }?.let {
-                buildJsonObject {
-                    put("variantId", it.variantId)
-                    put("stateId", it.stateId)
-                    put("kind", it.kind)
-                    put("baseStateId", it.baseStateId)
-                }
+        val frame = frames?.firstOrNull { it.variantId == key.variantId && it.stateId == key.stateId }?.let {
+            buildJsonObject {
+                put("variantId", it.variantId)
+                put("stateId", it.stateId)
+                put("kind", it.kind)
+                put("baseStateId", it.baseStateId)
             }
-        } else null
+        }
         return buildJsonObject {
             put("revision", row.revision)
             put("updatedAt", row.updatedAt)
@@ -174,7 +303,8 @@ class McpTools(
         }
     }
 
-    private suspend fun updateFrame(userId: UUID, args: JsonObject): JsonElement {
+    private suspend fun updateFrame(auth: AuthContext, args: JsonObject): JsonElement {
+        val userId = auth.userId
         val pid = uuidArg(args, "projectId")
         val did = uuidArg(args, "documentId")
         val key = frameKeyArg(args)
@@ -185,7 +315,8 @@ class McpTools(
         val content = args["content"] as? JsonObject ?: argError("content", "객체여야 해요")
 
         // 권한(viewer 403)·문서(409)·프레임(404)을 검증보다 먼저. 같은 revision이면 저장값 기준으로 §4 세부 검증
-        val row = ws().getFrame(userId, pid, did, key, writer = true)
+        requireScope(auth, pid)
+        val row = ws().getFrame(userId, pid, did, key, writer = true, documentAccess = auth.isProjectPat)
         if (base > row.revision) {
             throw Conflict(
                 "REVISION_CONFLICT",
@@ -212,7 +343,10 @@ class McpTools(
         // revision이 다르면 saveFrame이 같은 saveId 재생(200) 또는 409를 준다
         val refs = FrameContent.validateFrame(content, "content")
         val gz = FrameContent.gzip(FrameContent.encode(content))
-        val saved = ws().saveFrame(userId, pid, did, key, FramePutRequest(base, saveId, content), gz, refs, source = SOURCE_AI)
+        val saved = ws().saveFrame(
+            userId, pid, did, key, FramePutRequest(base, saveId, content), gz, refs,
+            source = SOURCE_AI, projectTokenId = auth.projectTokenId
+        )
         return json.encodeToJsonElement(FrameSaveDto.serializer(), saved)
     }
 
@@ -228,12 +362,22 @@ class McpTools(
 
     val assetTemplate = "dyh://projects/{projectId}/assets/{sha256}"
 
-    suspend fun readResource(userId: UUID, uri: String): ResourceContent {
-        resources.firstOrNull { it.uri == uri }?.let { return ResourceContent(uri, it.mimeType, text = McpText.file(it.file)) }
+    fun resourceList(auth: AuthContext) =
+        if (auth.isProjectPat) resources.filter { it.uri.startsWith("dyh://schema/") } else resources
+
+    suspend fun assetTemplate(auth: AuthContext): String? {
+        val tokenId = auth.projectTokenId ?: return assetTemplate
+        val pid = ws().projectConnectionContext(auth.userId, tokenId).projectId ?: return null
+        return assetTemplate.replace("{projectId}", pid.toString())
+    }
+
+    suspend fun readResource(auth: AuthContext, uri: String): ResourceContent {
+        resourceList(auth).firstOrNull { it.uri == uri }?.let { return ResourceContent(uri, it.mimeType, text = McpText.file(it.file)) }
         val m = ASSET_URI.matchEntire(uri) ?: throw ResourceNotFound(uri)
         val pid = UUID.fromString(m.groupValues[1])
         val (mime, bytes) = try {
-            assetSvc().get(userId, pid, m.groupValues[2])
+            requireScope(auth, pid)
+            assetSvc().get(auth.userId, pid, m.groupValues[2])
         } catch (_: NotFoundException) {
             throw ResourceNotFound(uri)
         }
