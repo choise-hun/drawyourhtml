@@ -6,7 +6,7 @@ import type { FrameAction } from '../import/spec';
 import type { PartSummary } from '../cloud/api';
 
 export const DB_NAME = 'drawyourhtml_v1';
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 /** 로그아웃 뒤 이 기기의 클라우드 사본 보관 기간(F5-3 B2·E2) */
 export const HIDDEN_KEEP_MS = 7 * 24 * 3600 * 1000;
 /** v1 작업 공간을 옮긴 문서의 고정 식별자(R9) */
@@ -17,6 +17,7 @@ export type Project = {
   name: string;
   createdAt: number;
   updatedAt: number;
+  activeDocumentId?: string;
   /**
    * 충돌 사본·사라진 클라우드 작업을 원래 계정에 귀속한다(F5-4 §4). 연결 없이 로컬에 두되 이 계정으로 로그인했을 때만
    * 목록·직접 선택·파츠·올리기 후보에 보인다. 일반 로컬 프로젝트는 키 없음.
@@ -68,6 +69,14 @@ export type Workspace = {
   activeFrame: FrameKey;
   updatedAt: number;
 };
+export type DocumentRecord = Workspace & {
+  fileKey: string;
+  title: string;
+  createdAt: number;
+  documentRevision: number;
+};
+export type DocumentSummary = Pick<DocumentRecord, 'documentId' | 'title' | 'updatedAt'>;
+
 export type FrameRecord = FrameKey & {
   projectId: string;
   documentId: string;
@@ -227,7 +236,9 @@ export class Store {
             keyPath: ['projectId', 'documentId', 'variantId', 'stateId'],
           })
           .createIndex('projectId', 'projectId', { unique: false });
-      if (event.oldVersion >= 1 && event.oldVersion < 2) migrateV1(req.transaction!);
+      db.createObjectStore('documents', { keyPath: ['projectId', 'documentId'] })
+        .createIndex('projectId', 'projectId');
+      if (event.oldVersion) migrateDocuments(req.transaction!);
     };
     return new Store(await request(req));
   }
@@ -316,6 +327,114 @@ export class Store {
       )) ?? null
     );
   }
+  async listDocuments(projectId: string): Promise<DocumentSummary[]> {
+    const tx = this.db.transaction('documents');
+    const rows = await request<DocumentRecord[]>(tx.objectStore('documents').index('projectId').getAll(projectId));
+    rows.sort((a, b) => b.updatedAt - a.updatedAt || (a.documentId < b.documentId ? -1 : 1));
+    return rows.map(({ documentId, title, updatedAt }) => ({ documentId, title, updatedAt }));
+  }
+
+  async getDocument(projectId: string, documentId: string) {
+    const tx = this.db.transaction('documents');
+    return (await request<DocumentRecord | undefined>(
+      tx.objectStore('documents').get([projectId, documentId])
+    )) ?? null;
+  }
+
+  async getActiveDocument(projectId: string) {
+    const tx = this.db.transaction(['projects', 'workspaces', 'documents']);
+    const project = await request<Project | undefined>(tx.objectStore('projects').get(projectId));
+    if (!project?.activeDocumentId)
+      return (await request<Workspace | undefined>(tx.objectStore('workspaces').get(projectId))) ?? null;
+    const doc = await request<DocumentRecord | undefined>(
+      tx.objectStore('documents').get([projectId, project.activeDocumentId])
+    );
+    if (!doc) throw new StorageError('마지막으로 열었던 시안 파일을 찾을 수 없어요.');
+    return doc;
+  }
+
+  insertDocument(meta: DocumentRecord, frames: FrameRecord[], signal: AbortSignal) {
+    return this.withDocumentWrite(meta.projectId, signal, () =>
+      this.selectDocument(meta, signal, (tx) => {
+        tx.objectStore('documents').add(meta);
+        for (const frame of frames) tx.objectStore('frames').add(frame);
+      })
+    );
+  }
+
+  /** R2 요청 중 다른 탭에서 파일을 추가하지 못하게 한다. IDB 트랜잭션은 각각의 로컬 쓰기에서만 연다. */
+  withDocumentWrite<T>(projectId: string, signal: AbortSignal, write: () => Promise<T>): Promise<T> {
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request('dyh-documents:' + projectId, { signal }, write) : write();
+  }
+
+  putActiveDocument(meta: DocumentRecord, signal: AbortSignal) {
+    return this.selectDocument(meta, signal);
+  }
+
+  /** 선택 포인터와 레거시 활성 메타를 함께 기록한다. 클라우드 연결과 같은 쓰기 잠금을 쓴다. */
+  private async selectDocument(
+    meta: DocumentRecord,
+    signal: AbortSignal,
+    insert?: (tx: IDBTransaction) => void
+  ) {
+    signal.throwIfAborted();
+    const tx = this.db.transaction(['projects', 'workspaces', 'documents', 'frames', 'links'], 'readwrite');
+    const projects = tx.objectStore('projects');
+    const fail = this.abortable(tx, signal);
+    const projectReq = projects.get(meta.projectId);
+    projectReq.onsuccess = () => {
+      const project = projectReq.result as Project | undefined;
+      if (!project) return fail.stop(new StorageError(MISSING_PROJECT));
+      const link = tx.objectStore('links').get(meta.projectId);
+      link.onsuccess = () => {
+        if (link.result) return fail.stop(new StorageError(CONFLICT_MESSAGE, false, true));
+        const commit = () => {
+          tx.objectStore('workspaces').put(meta);
+          const { thumbnailDataUrl: _old, ...rest } = project;
+          projects.put({
+            ...rest,
+            activeDocumentId: meta.documentId,
+            updatedAt: insert ? meta.updatedAt : project.updatedAt,
+          });
+        };
+        if (insert) {
+          insert(tx);
+          commit();
+          return;
+        }
+        const current = tx.objectStore('documents').get([meta.projectId, meta.documentId]);
+        current.onsuccess = () => {
+          const row = current.result as DocumentRecord | undefined;
+          if (row?.documentRevision !== meta.documentRevision ||
+              frameKeyString(row.activeFrame) !== frameKeyString(meta.activeFrame))
+            return fail.stop(new StorageError(CONFLICT_MESSAGE, false, true));
+          commit();
+        };
+      };
+    };
+    await fail.done;
+  }
+
+  private abortable(tx: IDBTransaction, signal: AbortSignal) {
+    let failure: unknown;
+    const stop = (err: unknown) => {
+      try {
+        tx.abort();
+        failure = err;
+      } catch {
+        // 커밋 또는 중단이 끝난 트랜잭션은 그대로 둔다.
+      }
+    };
+    const abort = () => stop(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    return {
+      stop,
+      done: done(tx).catch((err) => { throw failure ?? err; })
+        .finally(() => signal.removeEventListener('abort', abort)),
+    };
+  }
+
   /** 한 프레임을 읽는다. 문서 메타와 함께 읽어야 할 때는 `getWorkspace`를 먼저 부른다. */
   async getFrame(projectId: string, documentId: string, key: FrameKey) {
     const tx = this.db.transaction('frames');
@@ -339,13 +458,13 @@ export class Store {
     return found.filter((r): r is FrameRecord => !!r);
   }
   /**
-   * 프레임을 쓴다(F4-2 §2 저장소). 프로젝트가 있고, 작업 공간의 지금 문서가 이 프레임의 문서이고,
+   * 프레임을 쓴다(F4-2 §2 저장소). 프로젝트에 해당 문서가 남아 있고,
    * 저장된 같은 프레임의 리비전이 `expectedRevision`일 때만 `revision + 1`로 쓰고 그 값을 돌려준다.
    * 다른 탭이 먼저 쓴 프레임·교체된 문서는 `conflict` 실패다. 프로젝트 `updatedAt`도 함께 올린다.
    */
   async putFrame(frame: FrameRecord, expectedRevision: number) {
     await saveGate.wait?.();
-    const tx = this.db.transaction(['projects', 'workspaces', 'frames'], 'readwrite');
+    const tx = this.db.transaction(['projects', 'workspaces', 'documents', 'frames'], 'readwrite');
     const projects = tx.objectStore('projects'),
       frames = tx.objectStore('frames');
     let failure: StorageError | null = null;
@@ -358,18 +477,34 @@ export class Store {
     projectReq.onsuccess = () => {
       const project = projectReq.result as Project | undefined;
       if (!project) return fail(new StorageError(MISSING_PROJECT));
-      const metaReq = tx.objectStore('workspaces').get(frame.projectId);
-      metaReq.onsuccess = () => {
-        const meta = metaReq.result as Workspace | undefined;
-        if (meta?.documentId !== frame.documentId)
-          return fail(new StorageError(CONFLICT_MESSAGE, false, true));
+      const docs = tx.objectStore('documents');
+      const save = (doc?: DocumentRecord) => {
         const frameReq = frames.get(frameKeyPath(frame));
         frameReq.onsuccess = () => {
           const current = frameReq.result as FrameRecord | undefined;
           if (!current || current.revision !== expectedRevision)
             return fail(new StorageError(CONFLICT_MESSAGE, false, true));
           frames.put(next);
-          projects.put({ ...project, updatedAt: frame.updatedAt });
+          if (doc) docs.put({
+            ...doc,
+            updatedAt: Math.max(doc.updatedAt, frame.updatedAt),
+            documentRevision: doc.documentRevision + 1,
+          });
+          projects.put({ ...project, updatedAt: Math.max(project.updatedAt, frame.updatedAt) });
+        };
+      };
+      const file = docs.get([frame.projectId, frame.documentId]);
+      file.onsuccess = () => {
+        const doc = file.result as DocumentRecord | undefined;
+        if (doc) {
+          save(doc);
+          return;
+        }
+        const metaReq = tx.objectStore('workspaces').get(frame.projectId);
+        metaReq.onsuccess = () => {
+          if ((metaReq.result as Workspace | undefined)?.documentId !== frame.documentId)
+            fail(new StorageError(CONFLICT_MESSAGE, false, true));
+          else save();
         };
       };
     };
@@ -392,50 +527,37 @@ export class Store {
     signal: AbortSignal
   ) {
     signal.throwIfAborted();
-    const tx = this.db.transaction(['projects', 'workspaces', 'frames'], 'readwrite');
+    const tx = this.db.transaction(['projects', 'workspaces', 'documents', 'frames'], 'readwrite');
     const projects = tx.objectStore('projects'),
       store = tx.objectStore('frames');
-    let failure: unknown = null;
-    const fail = (err: unknown) => {
-      try {
-        tx.abort();
-        failure = err;
-      } catch {
-        // 이미 커밋(또는 중단)된 트랜잭션: 커밋된 교체는 완료된 저장으로 둔다(§1.4).
-      }
-    };
-    const stop = () => fail(signal.reason);
-    signal.addEventListener('abort', stop, { once: true });
+    const fail = this.abortable(tx, signal);
     const projectReq = projects.get(meta.projectId);
     projectReq.onsuccess = () => {
       const project = projectReq.result as Project | undefined;
-      if (!project) return fail(new StorageError(MISSING_PROJECT));
+      if (!project) return fail.stop(new StorageError(MISSING_PROJECT));
       const metaReq = tx.objectStore('workspaces').get(meta.projectId);
       metaReq.onsuccess = () => {
         const current = metaReq.result as Workspace | undefined;
         if ((current?.documentId ?? null) !== expectedDocumentId)
-          return fail(new StorageError(CONFLICT_MESSAGE, false, true));
+          return fail.stop(new StorageError(CONFLICT_MESSAGE, false, true));
         const cursor = store.index('projectId').openCursor(IDBKeyRange.only(meta.projectId));
         cursor.onsuccess = () => {
           const c = cursor.result;
           if (!c) return;
-          if ((c.value as FrameRecord).documentId !== meta.documentId) c.delete();
+          if ((c.value as FrameRecord).documentId === expectedDocumentId) c.delete();
           c.continue();
         };
         for (const f of frames) store.put(f);
+        const docs = tx.objectStore('documents');
+        if (expectedDocumentId) docs.delete([meta.projectId, expectedDocumentId]);
+        docs.add(documentRecord(meta, frames[0]?.board?.source.fileName ?? project.name, false));
         tx.objectStore('workspaces').put(meta);
         // 이전 문서의 썸네일은 새 문서에 맞지 않는다(F6-1 §4.2): 새 그림이 생길 때까지 자리 표시를 쓴다.
         const { thumbnailDataUrl: _old, ...rest } = project;
-        projects.put({ ...rest, updatedAt: meta.updatedAt });
+        projects.put({ ...rest, activeDocumentId: meta.documentId, updatedAt: meta.updatedAt });
       };
     };
-    try {
-      await done(tx);
-    } catch (err) {
-      throw failure ?? err;
-    } finally {
-      signal.removeEventListener('abort', stop);
-    }
+    await fail.done;
   }
   /**
    * Home 썸네일만 기록한다(F6-1 §4.2). 프로젝트가 있고, 지금 문서가 `documentId`이고, 그 프레임 리비전이 `revision`일 때만
@@ -465,12 +587,21 @@ export class Store {
   }
   /**
    * 마지막으로 연 프레임만 기록한다(F4-2 §2.3, R10): 리비전·프로젝트 `updatedAt`은 바꾸지 않고,
-   * 탭 사이에서는 마지막 쓰기가 이긴다. 문서가 바뀌었으면 쓰지 않는다.
+   * 탭 사이에서는 마지막 쓰기가 이긴다. 해당 파일이 사라졌으면 쓰지 않는다.
    */
   async putActiveFrame(projectId: string, documentId: string, activeFrame: FrameKey) {
-    const tx = this.db.transaction('workspaces', 'readwrite');
+    const tx = this.db.transaction(['workspaces', 'documents'], 'readwrite');
     const store = tx.objectStore('workspaces');
+    const docs = tx.objectStore('documents');
     let matched = false;
+    const file = docs.get([projectId, documentId]);
+    file.onsuccess = () => {
+      const row = file.result as DocumentRecord | undefined;
+      if (row) {
+        docs.put({ ...row, activeFrame });
+        matched = true;
+      }
+    };
     const req = store.get(projectId);
     req.onsuccess = () => {
       const meta = req.result as Workspace | undefined;
@@ -525,7 +656,7 @@ export class Store {
    * 그 프로젝트의 지금 문서 프레임을 새 id로 옮기고 메타를 바꾼다. 프레임 revision·내용 불변.
    */
   async rekeyDocument(projectId: string, toId: string) {
-    const tx = this.db.transaction(['workspaces', 'frames'], 'readwrite');
+    const tx = this.db.transaction(['workspaces', 'documents', 'projects', 'frames', 'sync'], 'readwrite');
     const metas = tx.objectStore('workspaces'),
       frames = tx.objectStore('frames');
     const req = metas.get(projectId);
@@ -540,6 +671,31 @@ export class Store {
         const f = c.value as FrameRecord;
         if (f.documentId === from) {
           frames.put({ ...f, documentId: toId });
+          c.delete();
+        }
+        c.continue();
+      };
+      const docs = tx.objectStore('documents');
+      const row = docs.get([projectId, from]);
+      row.onsuccess = () => {
+        if (!row.result) return;
+        docs.add({ ...row.result, documentId: toId });
+        docs.delete([projectId, from]);
+      };
+      const projects = tx.objectStore('projects');
+      const current = projects.get(projectId);
+      current.onsuccess = () => {
+        const p = current.result as Project | undefined;
+        if (p?.activeDocumentId === from) projects.put({ ...p, activeDocumentId: toId });
+      };
+      const sync = tx.objectStore('sync');
+      const pending = sync.index('projectId').openCursor(IDBKeyRange.only(projectId));
+      pending.onsuccess = () => {
+        const c = pending.result;
+        if (!c) return;
+        const record = c.value as SyncRecord;
+        if (record.documentId === from) {
+          sync.add({ ...record, documentId: toId });
           c.delete();
         }
         c.continue();
@@ -720,8 +876,8 @@ export class Store {
     };
     const stop = () => fail(signal!.reason);
     signal?.addEventListener('abort', stop, { once: true });
-    const snap: Snap = { frames: [], sync: [], parts: [] };
-    let left = 6;
+    const snap: Snap = { frames: [], sync: [], parts: [], documentCount: 0 };
+    let left = 7;
     const got = () => {
       if (--left) return;
       try {
@@ -750,6 +906,11 @@ export class Store {
     all('frames', 'frames');
     all('sync', 'sync');
     all('parts', 'parts');
+    const count = tx.objectStore('documents').index('projectId').count(projectId);
+    count.onsuccess = () => {
+      snap.documentCount = count.result;
+      got();
+    };
     try {
       await done(tx);
     } catch (err) {
@@ -770,6 +931,7 @@ export type Snap = {
   frames: FrameRecord[];
   sync: SyncRecord[];
   parts: Part[];
+  documentCount: number;
 };
 export type StoreName = 'projects' | 'parts' | 'workspaces' | 'frames' | 'links' | 'sync';
 /** `atomic` 안에서 쓰는 도구. `removeProject`는 그 프로젝트의 모든 행을 지운다 */
@@ -781,10 +943,39 @@ export type Writer = {
 };
 function writer(tx: IDBTransaction): Writer {
   return {
-    put: (name, value) => void tx.objectStore(name).put(value),
+    put: (name, value) => {
+      if (name === 'workspaces') mirrorLegacyWorkspace(tx, (value as Workspace).projectId, value as Workspace);
+      tx.objectStore(name).put(value);
+    },
     add: (name, value) => void tx.objectStore(name).add(value),
-    delete: (name, key) => void tx.objectStore(name).delete(key),
+    delete: (name, key) => {
+      if (name === 'workspaces') mirrorLegacyWorkspace(tx, String(key));
+      tx.objectStore(name).delete(key);
+    },
     removeProject: (id) => removeProject(tx, id),
+  };
+}
+
+/** 기존 클라우드 스냅샷/복구 사본은 단일 파일이며 같은 트랜잭션에서 메타를 동기화한다. */
+function mirrorLegacyWorkspace(tx: IDBTransaction, projectId: string, meta?: Workspace) {
+  const prev = tx.objectStore('workspaces').get(projectId);
+  const docs = tx.objectStore('documents');
+  prev.onsuccess = () => {
+    const old = prev.result as Workspace | undefined;
+    if (old && old.documentId !== meta?.documentId) docs.delete([projectId, old.documentId]);
+    const projects = tx.objectStore('projects');
+    const req = projects.get(projectId);
+    req.onsuccess = () => {
+      const p = req.result as Project | undefined;
+      if (!p) return;
+      if (p.activeDocumentId !== meta?.documentId) projects.put({ ...p, activeDocumentId: meta?.documentId });
+      if (!meta) return;
+      const row = docs.get([projectId, meta.documentId]);
+      row.onsuccess = () => {
+        const record = row.result as DocumentRecord | undefined;
+        docs.put(record ? { ...record, ...meta } : documentRecord(meta, p.name, true));
+      };
+    };
   };
 }
 
@@ -811,11 +1002,11 @@ export function snapDirty(s: Snap) {
 }
 
 export type SyncKey = { projectId: string; documentId: string } & FrameKey;
-const PROJECT_STORES = ['projects', 'parts', 'workspaces', 'frames', 'links', 'sync'];
+const PROJECT_STORES = ['projects', 'parts', 'workspaces', 'documents', 'frames', 'links', 'sync'];
 /** 한 프로젝트의 모든 행을 지우는 요청을 주어진 트랜잭션에 넣는다. */
 function removeProject(tx: IDBTransaction, id: string) {
   for (const name of ['projects', 'workspaces', 'links']) tx.objectStore(name).delete(id);
-  for (const name of ['parts', 'frames', 'sync']) {
+  for (const name of ['parts', 'documents', 'frames', 'sync']) {
     const cursor = tx.objectStore(name).index('projectId').openKeyCursor(IDBKeyRange.only(id));
     cursor.onsuccess = () => {
       const c = cursor.result;
@@ -827,23 +1018,43 @@ function removeProject(tx: IDBTransaction, id: string) {
   }
 }
 
-/**
- * v1 → v2 이관(F4-2 §1.1·§1.2). `versionchange` 트랜잭션 안에서 커서로 돌며 레거시 레코드를
- * v2 메타 + `single/default` 프레임 한 장으로 바꾼다. 디코딩·외부 I/O 없음. 실패하면 업그레이드 전체가
- * 롤백되고 다음 열기에서 다시 시도한다.
- */
-function migrateV1(tx: IDBTransaction) {
+export function documentRecord(meta: Workspace, title: string, migrated: boolean): DocumentRecord {
+  return {
+    ...meta,
+    fileKey: meta.documentId === LEGACY_DOCUMENT ? LEGACY_DOCUMENT :
+      (migrated ? 'legacy-' : 'file-') + meta.documentId,
+    title: [...title.replace(/\p{Cc}/gu, '').trim()].slice(0, 100).join('') || '시안 파일',
+    createdAt: meta.updatedAt,
+    documentRevision: 1,
+  };
+}
+
+/** v1~v3의 현재 문서를 하나의 versionchange 트랜잭션 안에서 v4 목록에 등록한다. */
+function migrateDocuments(tx: IDBTransaction) {
   const frames = tx.objectStore('frames');
+  const projects = tx.objectStore('projects');
+  const docs = tx.objectStore('documents');
   const cursor = tx.objectStore('workspaces').openCursor();
   cursor.onsuccess = () => {
     const c = cursor.result;
     if (!c) return;
     const old = c.value as LegacyWorkspace | Workspace;
-    if (!('documentId' in old)) {
-      const { meta, frame } = legacyToV2(old);
-      frames.put(frame);
+    let meta: Workspace;
+    if ('documentId' in old) {
+      meta = old;
+    } else {
+      const converted = legacyToV2(old);
+      meta = converted.meta;
+      frames.put(converted.frame);
       c.update(meta);
     }
+    const req = projects.get(meta.projectId);
+    req.onsuccess = () => {
+      const p = req.result as Project | undefined;
+      if (!p) return;
+      docs.add(documentRecord(meta, p.name, true));
+      projects.put({ ...p, activeDocumentId: meta.documentId });
+    };
     c.continue();
   };
 }

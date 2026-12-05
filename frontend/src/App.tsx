@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useReducer } from 'react';
+import { Textbox } from 'fabric';
 import { Editor } from './canvas/editor';
 import { download, sceneFor, type ExportFrame } from './export/download';
 import { Inspector } from './Inspector';
@@ -26,10 +27,13 @@ import {
   type CompareCard,
 } from './FrameViews';
 import { PANEL_ID, Icon, Svg, TopTabBar, tabId } from './TopTabBar';
-import { MenuButton, NAME_MAX, NameDialog, type MenuEntry } from './ProjectMenu';
+import { MenuButton, NAME_MAX, NameDialog, useOutside, type MenuEntry } from './ProjectMenu';
 import { HomeView, type HomeItem } from './HomeView';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
+
+// F8-3의 클라우드 호환 전에는 명세 경로를 테스트 앱에서만 연다.
+const DEVICE_FILES = import.meta.env.MODE === 'test' && new URLSearchParams(location.search).get('deviceFiles') === '1';
 
 const SAVE_LABEL: Record<Exclude<SaveStatus, 'off'>, string> = {
   saved: '저장됨',
@@ -233,6 +237,10 @@ export function App() {
     tabsRef = useRef<string[]>([]),
     shortcut = useRef<(ev: KeyboardEvent) => void>(() => undefined);
   const sideHead = useRef<HTMLDivElement>(null);
+  const [filePicker, setFilePicker] = useState<{ key: string; status: 'loading' | 'ready' | 'opening' | 'error' } | null>(null);
+  const filePickerJob = useRef(0);
+  const fileTrigger = useRef<HTMLButtonElement>(null),
+    filePanel = useRef<HTMLDivElement>(null);
   viewRef.current = view;
   tabsRef.current = tabs;
   function touch(id: string) {
@@ -289,7 +297,7 @@ export function App() {
       setPreview(null);
       setCompare(null);
       e.setReadonly(false);
-    });
+    }, DEVICE_FILES);
     session.current = s;
     e.onChange = () => s.changed();
     e.onGlassError = setError;
@@ -792,9 +800,14 @@ export function App() {
   async function open(input?: File) {
     // 이력 미리보기 중에는 문서를 바꾸지 않는다(편집·저장 0, F6-2 §5.1).
     if (!input || !e || !s || s.historyView) return;
+    const multi = s.deviceFiles;
+    const context = multi ? s.fileContext() : null;
+    if (multi && (pending.current || s.busy || s.switching)) return;
     // 부팅 복구·프로젝트 전환이 끝난 뒤에 가져온다(복구 결과가 가져온 내용을 덮지 않게).
     await s.idle();
-    if (e.board && !confirm('현재 편집 내용이 사라집니다. 계속할까요?')) return;
+    if (multi && (s.fileContext() !== context || pending.current || s.busy || s.switching)) return;
+    if (multi) finishFileEdit();
+    if (!multi && e.board && !confirm('현재 편집 내용이 사라집니다. 계속할까요?')) return;
     // 문서 교체는 편집 모드로 연다(F4-3 §1).
     resetView();
     pending.current?.abort();
@@ -810,11 +823,15 @@ export function App() {
       const doc = await importDocument(input, width, request.signal);
       request.signal.throwIfAborted();
       // 교체 실패(저장소 오류·충돌)는 세션이 알린다. 실패하면 기존 프레임 전체가 그대로 남는다.
-      await s.replaceDocument(doc, request.signal);
+      if (multi) {
+        if (s.fileContext() === context && await s.addImportedDocument(doc, request.signal)) {
+          if (pending.current === request) closeFilePicker(true);
+        }
+      } else await s.replaceDocument(doc, request.signal);
     } catch (err) {
-      if (!request.signal.aborted)
+      if (!request.signal.aborted && (!multi || s.fileContext() === context))
         setError(
-          '가져오기에 실패했어요: ' +
+          (multi ? '시안 파일을 가져오지 못했어요: ' : '가져오기에 실패했어요: ') +
             (err instanceof Error ? err.message : String(err))
         );
     } finally {
@@ -1283,13 +1300,16 @@ export function App() {
             baseStateId: meta.baseStateId,
           }
         : undefined;
+    const context = s?.deviceFiles ? s.fileContext() : null;
+    const epoch = e.epoch;
     exportLock.current = true;
     setSaving(true);
     setError('');
     try {
       await download(board, nodes, groups, frameMeta);
     } catch (err) {
-      setError('내보내기에 실패했어요: ' + String(err));
+      if (!context || (s?.fileContext() === context && e.epoch === epoch))
+        setError('내보내기에 실패했어요: ' + String(err));
     } finally {
       exportLock.current = false;
       setSaving(false);
@@ -1300,6 +1320,53 @@ export function App() {
   const shownTabs = s ? tabs.filter((id) => s.projects.some((p) => p.id === id)) : [];
   const home = view === 'home';
   const active = s?.active ?? null;
+  const fileKey = !home && active && s?.deviceFiles ? JSON.stringify([account, active.id]) : '';
+  const picker = fileKey && filePicker?.key === fileKey ? filePicker : null;
+  const activeFile = s?.documents.find((row) => row.documentId === s.doc?.documentId);
+  function closeFilePicker(focus = false) {
+    filePickerJob.current++;
+    setFilePicker(null);
+    if (focus) fileTrigger.current?.focus();
+  }
+  useOutside(!!picker, [fileTrigger, filePanel], () => closeFilePicker());
+  async function showFilePicker() {
+    if (!s || !active || !fileKey || viewLocked || s.historyView) return;
+    if (picker) {
+      closeFilePicker();
+      return;
+    }
+    const job = ++filePickerJob.current;
+    setFilePicker({ key: fileKey, status: 'loading' });
+    try {
+      const rows = await s.readDocuments(active.id);
+      if (job !== filePickerJob.current) return;
+      if (!rows) closeFilePicker();
+      else setFilePicker({ key: fileKey, status: 'ready' });
+    } catch {
+      if (job === filePickerJob.current) setFilePicker({ key: fileKey, status: 'error' });
+    }
+  }
+  function finishFileEdit() {
+    const input = document.activeElement;
+    if (input instanceof HTMLInputElement && input.classList.contains('inline-edit')) input.blur();
+    const object = e?.canvas.getActiveObject();
+    if (object instanceof Textbox && object.isEditing) object.exitEditing();
+  }
+  useEffect(() => {
+    filePickerJob.current++;
+    setFilePicker(null);
+  }, [fileKey]);
+  async function pickFile(documentId: string) {
+    if (!s || !active || !picker || viewLocked) return;
+    finishFileEdit();
+    const job = ++filePickerJob.current;
+    setFilePicker({ key: fileKey, status: 'opening' });
+    setError('');
+    const ok = await s.openDocument(active.id, documentId);
+    if (job !== filePickerJob.current) return;
+    if (ok) closeFilePicker(true);
+    else setFilePicker({ key: fileKey, status: 'error' });
+  }
   const selectedTab = !home && active && shownTabs.includes(active.id) ? active.id : null;
   const navLocked = !!s?.busy || !!switching;
   // F6-2: 이력 패널은 클라우드 프로젝트·편집 모드에서만. 미리보기 중에는 내보내기·가져오기·놓기를 막는다.
@@ -1371,7 +1438,7 @@ export function App() {
                 {
                   type: 'item' as const,
                   label: uploading ? '올리는 중…' : '클라우드에 올리기',
-                  disabled: s.busy || !!switching || uploading,
+                  disabled: s.busy || !!switching || uploading || s.documents.length > 1,
                   onSelect: () => uploadOne(active.id),
                 },
                 { type: 'separator' as const },
@@ -1444,7 +1511,7 @@ export function App() {
     <main>
       <div className="mobile">데스크톱(폭 1150px 이상)에서 열어 주세요</div>
       <div
-        className={'desktop' + (doc && !home ? ' has-frames' : '') + (home ? ' at-home' : '')}
+        className={'desktop' + (doc && !home ? ' has-frames' : '') + (home ? ' at-home' : '') + (fileKey ? ' has-design-files' : '')}
         onDragOver={(ev) => {
           ev.preventDefault();
           // Home에서는 파일·파츠를 받지 않는다(§4.1). 파츠는 캔버스 위에서만 놓을 수 있다.
@@ -1543,6 +1610,74 @@ export function App() {
           aria-labelledby={selectedTab ? tabId(selectedTab) : undefined}
           inert={home}
         >
+        {fileKey && s && (
+          <div
+            className="design-bar"
+            data-canvas-keys="off"
+            onKeyDown={(ev) => {
+              if (ev.key !== 'Escape' || !picker) return;
+              ev.stopPropagation();
+              closeFilePicker(true);
+            }}
+          >
+            <button
+              ref={fileTrigger}
+              className="design-trigger"
+              type="button"
+              aria-label={'시안 파일 목록' + (activeFile ? ' · ' + activeFile.title : '')}
+              title={activeFile?.title}
+              aria-expanded={!!picker}
+              aria-controls={picker ? 'design-files' : undefined}
+              aria-disabled={viewLocked || undefined}
+              data-align-group="design-picker:right"
+              onClick={() => void showFilePicker()}
+            >
+              <span data-layout-ignore="G3: 파일명 한 줄 말줄임(전체 이름은 버튼 이름)">{activeFile?.title ?? '시안 파일'}</span>
+              <Svg small>{Icon.down}</Svg>
+            </button>
+            {picker && (
+              <div ref={filePanel} id="design-files"
+                role="navigation"
+                aria-label="시안 파일"
+                data-align-group="design-picker:right"
+                data-layout-ignore="G1: 상단 버튼 아래로 열리는 파일 목록 팝오버"
+              >
+                <strong data-align-group="design-files:left">시안 파일</strong>
+                {picker.status === 'loading' || picker.status === 'opening' ? (
+                  <p role="status" data-align-group="design-files:left">시안 파일을 불러오는 중…</p>
+                ) : picker.status === 'error' && (
+                  <p role="alert" data-align-group="design-files:left">시안 파일을 열지 못했어요. 다시 선택해 주세요.</p>
+                )}
+                {s.documents.length === 0 && picker.status === 'ready' && (
+                  <p data-align-group="design-files:left">아직 시안 파일이 없어요</p>
+                )}
+                {s.documents.map((row) => (
+                  <button
+                    key={row.documentId}
+                    className="design-file"
+                    type="button"
+                    aria-current={row.documentId === s.doc?.documentId ? 'true' : undefined}
+                    aria-disabled={viewLocked || picker.status === 'opening' || undefined}
+                    data-align-group="design-files:left"
+                    onClick={() => void pickFile(row.documentId)}
+                  >
+                    <span>{row.title}</span>
+                    <time dateTime={new Date(row.updatedAt).toISOString()}>
+                      {new Date(row.updatedAt).toLocaleString('ko-KR')}
+                    </time>
+                  </button>
+                ))}
+                <button
+                  className="primary design-import"
+                  type="button"
+                  disabled={viewLocked}
+                  data-align-group="design-files:left"
+                  onClick={() => file.current?.click()}
+                >HTML 가져오기</button>
+              </div>
+            )}
+          </div>
+        )}
         {doc && frame && s && (
           <div className="frames" data-canvas-keys="off">
             <div
