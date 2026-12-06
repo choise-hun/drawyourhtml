@@ -241,6 +241,7 @@ test('두 기기의 충돌과 이력은 파일별로 격리되고 다른 계정�
     await nudge(other);
     await expect.poll(() => hook(other, 'saveStatus')).toBe('saved');
     await pick(page, 'Alpha');
+    await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
     await nudge(page);
     await expect.poll(async () => (await frame(page, pid, a)).revision).toBe(firstAlpha.revision + 2);
     await device.setOffline(false);
