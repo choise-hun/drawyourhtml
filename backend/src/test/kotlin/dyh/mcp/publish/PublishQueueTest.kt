@@ -1,5 +1,7 @@
 package dyh.mcp.publish
 
+import dyh.db.first
+
 import dyh.api.ApiException
 import dyh.api.Conflict
 import dyh.api.ServiceUnavailableException
@@ -340,7 +342,7 @@ class PublishQueueTest {
                                             when (action) {
                                                 "cancel" -> "agent_publish_jobs%FOR UPDATE"
                                                 "revoke" -> "agent_connections%FOR NO KEY UPDATE"
-                                                "delete" -> "delete from%projects"
+                                                "delete" -> "projects%FOR NO KEY UPDATE"
                                                 else -> "update project_members"
                                             }
                                         waitForDatabaseLock(fragment)

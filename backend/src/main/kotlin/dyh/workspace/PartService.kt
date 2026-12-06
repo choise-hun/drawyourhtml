@@ -74,9 +74,9 @@ class PartService(
 
     /** R15. `true` = 새로 만듦(201). 재생은 개수 상한보다 먼저 판정한다 */
     suspend fun put(userId: UUID, projectId: UUID, partId: UUID, part: PreparedPart): Pair<PartSummary, Boolean> = dbQuery(database()) {
-        requireWriter(projectId, userId)
-        // 프로젝트별로 재생 판정·개수 검사·삽입을 직렬화한다
+        // 권한 변경·재생 판정·개수 검사·삽입을 같은 프로젝트 잠금으로 직렬화한다
         lockProject(projectId)
+        requireWriter(projectId, userId)
         val now = ts(clock.nowMicros())
         repeat(2) {
             val owner = ProjectPartsTable.select(ProjectPartsTable.projectId)
@@ -118,6 +118,7 @@ class PartService(
 
     /** R16: 없는 파츠·다른 프로젝트 파츠 id도 204(멱등) */
     suspend fun delete(userId: UUID, projectId: UUID, partId: UUID) = dbQuery(database()) {
+        lockProject(projectId)
         requireWriter(projectId, userId)
         ProjectPartsTable.deleteWhere { (id eq partId) and (ProjectPartsTable.projectId eq projectId) }
         Unit

@@ -20,7 +20,8 @@ data class AuthContext(
     val displayName: String,
     val kind: AuthKind,
     val tokenId: UUID? = null,
-    val isProjectPat: Boolean = false
+    val isProjectPat: Boolean = false,
+    val jwtExpiresAtEpochSecond: Long? = null
 ) {
     val projectTokenId: UUID? get() = tokenId.takeIf { isProjectPat }
 }
@@ -30,6 +31,8 @@ val AuthContextKey = AttributeKey<AuthContext>("AuthContext")
 class AuthPluginConfig {
     var jwtVerifier: SupabaseJwtVerifier? = null
     var userService: UserService? = null
+    /** 협업 API는 초대가 실제 수락될 때 사용자 행을 같은 트랜잭션에서 만든다. */
+    var persistJwtUser: Boolean = true
     var unavailableCode: String = "SERVER_MISCONFIGURED"
 
     /** PAT(`dyh_pat_…`)를 받을지. 기본은 JWT 전용(D6). F5-1에서 `true`는 `/api/v1/me`뿐 */
@@ -55,6 +58,7 @@ val AuthPlugin = createRouteScopedPlugin(
     val patOnly = pluginConfig.patOnly
     val acceptPat = pluginConfig.acceptPat || patOnly
     val acceptProjectPat = pluginConfig.acceptProjectPat
+    val persistJwtUser = pluginConfig.persistJwtUser
     val unavailableCode = pluginConfig.unavailableCode
 
     onCall { call ->
@@ -75,9 +79,10 @@ val AuthPlugin = createRouteScopedPlugin(
             userService.verifyPat(raw, projectPat)
         } else {
             if (patOnly) throw UnauthorizedException(PAT_REQUIRED)
-            // JWKS HTTP 조회는 검증기 안에서 트랜잭션 밖에 일어난다(불변식 6). DB는 그 뒤 ensureUser 한 번
+            // JWKS HTTP 조회는 검증기 안에서 트랜잭션 밖에 일어난다(불변식 6).
             val user = verifier.verifyBearerHeader(authHeader)
-            userService.ensureUser(user)
+            if (persistJwtUser) userService.ensureUser(user)
+            else AuthContext(user.id, user.email, user.displayNameHint, AuthKind.JWT, jwtExpiresAtEpochSecond = user.expiresAtEpochSecond)
         }
         call.attributes.put(AuthContextKey, context)
     }

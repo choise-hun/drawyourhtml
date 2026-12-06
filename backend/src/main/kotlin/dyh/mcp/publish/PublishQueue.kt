@@ -2,28 +2,14 @@ package dyh.mcp.publish
 
 import dyh.api.*
 import dyh.db.DatabaseFactory.dbQuery
+import dyh.db.AgentConnectionsTable
+import dyh.db.change
+import dyh.db.first
 import dyh.mcp.RateLimited
 import dyh.workspace.*
-import java.sql.Connection
-import java.sql.PreparedStatement
-import java.sql.ResultSet
 import java.util.UUID
 import kotlinx.serialization.json.*
 import org.jetbrains.exposed.sql.Database
-import org.jetbrains.exposed.sql.transactions.TransactionManager
-
-internal fun <T> statement(sql: String, vararg args: Any?, execute: (PreparedStatement) -> T): T {
-    val jdbc = TransactionManager.current().connection.connection as Connection
-    return jdbc.prepareStatement(sql).use { stmt ->
-        args.forEachIndexed { i, value -> stmt.setObject(i + 1, value) }
-        execute(stmt)
-    }
-}
-
-internal fun change(sql: String, vararg args: Any?) = statement(sql, *args) { it.executeUpdate() }
-
-internal fun <T> first(sql: String, vararg args: Any?, read: (ResultSet) -> T): T? =
-    statement(sql, *args) { stmt -> stmt.executeQuery().use { if (it.next()) read(it) else null } }
 
 internal data class Lease(
     val connection: UUID,
@@ -138,12 +124,18 @@ class PublishQueue(
         val payload = if (tool == "publish_design") normalize(args) else null
         val hash = payload?.let { FileRequests.hash(it.toString()) }
         val detail = buildJsonObject { put("operationId", id.toString()) }
-        return dbQuery(db) {
-            val c = workspace.projectConnection(user, token, lock = payload != null)
-            val connection = c[dyh.db.AgentConnectionsTable.id]
-            val pid = c[dyh.db.AgentConnectionsTable.projectId]
-            if (pid != null) requireMember(pid, user)
-            else if (c[dyh.db.AgentConnectionsTable.boundAt] != null) throw projectNotFound()
+        val submitting = payload != null
+        suspend fun attempt() = dbQuery(db) {
+            val initial = workspace.projectConnection(user, token)
+            val initialProject = initial[AgentConnectionsTable.projectId]
+            if (submitting && initialProject != null) lockProject(initialProject)
+            val c = if (submitting) workspace.projectConnection(user, token, lock = true) else initial
+            val connection = c[AgentConnectionsTable.id]
+            val pid = c[AgentConnectionsTable.projectId]
+            if (submitting && pid != initialProject) return@dbQuery null
+            if (pid != null) {
+                if (submitting) requireWriter(pid, user) else requireMember(pid, user)
+            } else if (c[AgentConnectionsTable.boundAt] != null) throw projectNotFound()
             val existing =
                 first(
                     """SELECT state,request_hash,result,
@@ -179,8 +171,7 @@ class PublishQueue(
                 }
             if (existing != null) return@dbQuery existing
             if (payload == null) throw projectNotFound()
-            if (pid != null) requireWriter(pid, user)
-            else if (Fields.str(payload, "intent") == "revise") throw projectNotFound()
+            if (pid == null && Fields.str(payload, "intent") == "revise") throw projectNotFound()
             val active =
                 first(
                     "SELECT count(*) FROM agent_publish_jobs WHERE connection_id=? AND payload IS NOT NULL",
@@ -210,6 +201,8 @@ class PublishQueue(
             )
             response(id, "queued")
         }
+        // A first publish can bind the connection while we wait for its lock.
+        return attempt() ?: attempt() ?: throw projectNotFound()
     }
 
     internal suspend fun acquire(): Lease? =

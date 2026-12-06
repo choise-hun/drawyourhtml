@@ -256,6 +256,7 @@ class WorkspaceService(
 
     /** 마지막 쓰기 우선(W20) */
     suspend fun renameProject(userId: UUID, projectId: UUID, name: String): ProjectDto = dbQuery(database()) {
+        lockProject(projectId)
         val role = requireWriter(projectId, userId)
         val now = ts(clock.nowMicros())
         ProjectsTable.update({ ProjectsTable.id eq projectId }) {
@@ -267,6 +268,7 @@ class WorkspaceService(
 
     /** owner만. 프레임·이력·자산·파츠·멤버는 FK 연쇄로 함께 지운다 */
     suspend fun deleteProject(userId: UUID, projectId: UUID) = dbQuery(database()) {
+        lockProject(projectId)
         val role = requireMember(projectId, userId)
         if (role != Role.OWNER) throw Forbidden("OWNER_ONLY", "소유자만 삭제할 수 있습니다.")
         ProjectsTable.deleteWhere { id eq projectId }
@@ -906,6 +908,7 @@ class WorkspaceService(
         documentAccess: Boolean = false
     ): FrameSaveDto {
         val read = dbQuery(database()) {
+            lockProject(projectId)
             val f = frameHead(userId, projectId, documentId, key, writer = true, documentAccess = documentAccess)
             if (f[FramesTable.revision] == baseRevision + 1 && f[FramesTable.lastSaveId] == saveId) {
                 return@dbQuery RestoreRead.Replay(FrameSaveDto(f[FramesTable.revision], iso(f[FramesTable.updatedAt])))

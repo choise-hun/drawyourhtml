@@ -45,7 +45,9 @@ class UserService(
      * JWT 첫 요청이면 `users` 행을 만들고(동시 첫 요청은 `ON CONFLICT DO NOTHING` 후 다시 읽기),
      * 이메일이 바뀌었을 때만 갱신한다. `display_name`은 첫 생성 때만 정한다.
      */
-    suspend fun ensureUser(u: AuthenticatedUser): AuthContext = dbQuery(database()) {
+    suspend fun ensureUser(u: AuthenticatedUser): AuthContext = dbQuery(database()) { ensureUserInTransaction(u) }
+
+    internal fun ensureUserInTransaction(u: AuthenticatedUser): AuthContext {
         val existing = selectUser(u.id)
         val (email, displayName) = if (existing == null) {
             UsersTable.insertIgnore {
@@ -60,7 +62,7 @@ class UserService(
         } else {
             existing
         }
-        AuthContext(userId = u.id, email = email, displayName = displayName, kind = AuthKind.JWT)
+        return AuthContext(userId = u.id, email = email, displayName = displayName, kind = AuthKind.JWT)
     }
 
     /** PAT 검증. 형식 오류·미존재·폐기·만료는 모두 같은 401(C11). 사용 기록은 60초 간격으로만 쓴다(C12) */

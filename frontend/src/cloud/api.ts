@@ -248,6 +248,21 @@ export class CloudApi {
     return res;
   }
 
+  realtimeUrl(): URL {
+    const url = new URL(this.base + '/realtime');
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.username || url.password || url.search || url.hash) throw new Error('실시간 연결 주소가 올바르지 않아요.');
+    if (url.protocol === 'https:') url.protocol = 'wss:';
+    else if (import.meta.env.DEV && local && url.protocol === 'http:') url.protocol = 'ws:';
+    else throw new Error('실시간 연결에 HTTPS가 필요해요.');
+    return url;
+  }
+
+  async createRealtimeTicket(projectId: string, signal: AbortSignal): Promise<{ ticket: string; expiresAt: string }> {
+    const res = await this.call({ method: 'POST', path: '/projects/' + seg(projectId) + '/realtime-ticket', signal });
+    return await res.json();
+  }
+
   /** T2: 폐기 제외, 최신순 */
   async listTokens(signal?: AbortSignal): Promise<McpToken[]> {
     const res = await this.call({ method: 'GET', path: '/mcp/tokens', signal });
