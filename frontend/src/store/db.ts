@@ -97,6 +97,8 @@ export type Link = {
   projectId: string;
   userId: string;
   role: 'owner' | 'editor' | 'viewer';
+  collaborationAccess?: 'revoked' | 'write-held';
+  collaborationRevokedAt?: number;
   serverDocumentId: string | null;
   /** 문서 교체(R7) 본문이 담은 프레임별 로컬 revision — 첫 전송 전에 커밋하고 재시도 때 유지(E11) */
   pendingDocument: null | {
@@ -392,7 +394,7 @@ export class Store {
       const link = tx.objectStore('links').get(meta.projectId);
       link.onsuccess = () => {
         const bound = link.result as Link | undefined;
-        if (userId ? (!bound || bound.userId !== userId || bound.hiddenAt || (insert && bound.role === 'viewer')) : bound)
+        if (userId ? (!bound || bound.userId !== userId || bound.hiddenAt || bound.collaborationAccess === 'revoked' || (insert && (bound.role === 'viewer' || !!bound.collaborationAccess))) : bound)
           return fail.stop(new StorageError(CONFLICT_MESSAGE, false, true));
         const commit = () => {
           tx.objectStore('workspaces').put(meta);
@@ -462,14 +464,32 @@ export class Store {
     );
     return found.filter((r): r is FrameRecord => !!r);
   }
+  async preserveCollaborationFrame(frame: FrameRecord, userId: string) {
+    await this.atomic(frame.projectId, (s, w) => {
+      const source = s.documents.find((doc) => doc.documentId === frame.documentId);
+      if (!source || !s.link || s.link.userId !== userId)
+        throw new StorageError('보류본을 저장하지 못했어요.');
+      const id = crypto.randomUUID();
+      const { pendingCreate, serverDocumentRevision, ...doc } = source;
+      w.add('documents', { ...doc, documentId: id, fileKey: 'file-' + id, updatedAt: frame.updatedAt });
+      for (const row of s.frames.filter((item) => item.documentId === frame.documentId)) {
+        const sameFrame = frameKeyString(row) === frameKeyString(frame);
+        w.add('frames', { ...(sameFrame ? frame : row), documentId: id });
+      }
+      if (!s.frames.some((row) => row.documentId === frame.documentId && frameKeyString(row) === frameKeyString(frame)))
+        w.add('frames', { ...frame, documentId: id });
+      if (s.link.collaborationAccess !== 'revoked') w.put('links', { ...s.link, collaborationAccess: 'write-held' });
+    });
+  }
+
   /**
    * 프레임을 쓴다(F4-2 §2 저장소). 프로젝트에 해당 문서가 남아 있고,
    * 저장된 같은 프레임의 리비전이 `expectedRevision`일 때만 `revision + 1`로 쓰고 그 값을 돌려준다.
    * 다른 탭이 먼저 쓴 프레임·교체된 문서는 `conflict` 실패다. 프로젝트 `updatedAt`도 함께 올린다.
    */
-  async putFrame(frame: FrameRecord, expectedRevision: number) {
+  async putFrame(frame: FrameRecord, expectedRevision: number, access?: { userId: string; holding: boolean }) {
     await saveGate.wait?.();
-    const tx = this.db.transaction(['projects', 'workspaces', 'documents', 'frames'], 'readwrite');
+    const tx = this.db.transaction(['projects', 'workspaces', 'documents', 'frames', 'links'], 'readwrite');
     const projects = tx.objectStore('projects'),
       frames = tx.objectStore('frames');
     let failure: StorageError | null = null;
@@ -498,19 +518,29 @@ export class Store {
           projects.put({ ...project, updatedAt: Math.max(project.updatedAt, frame.updatedAt) });
         };
       };
-      const file = docs.get([frame.projectId, frame.documentId]);
-      file.onsuccess = () => {
-        const doc = file.result as DocumentRecord | undefined;
-        if (doc) {
-          save(doc);
-          return;
-        }
-        const metaReq = tx.objectStore('workspaces').get(frame.projectId);
-        metaReq.onsuccess = () => {
-          if ((metaReq.result as Workspace | undefined)?.documentId !== frame.documentId)
-            fail(new StorageError(CONFLICT_MESSAGE, false, true));
-          else save();
+      const loadDocument = () => {
+        const file = docs.get([frame.projectId, frame.documentId]);
+        file.onsuccess = () => {
+          const doc = file.result as DocumentRecord | undefined;
+          if (doc) {
+            save(doc);
+            return;
+          }
+          const metaReq = tx.objectStore('workspaces').get(frame.projectId);
+          metaReq.onsuccess = () => {
+            if ((metaReq.result as Workspace | undefined)?.documentId !== frame.documentId)
+              fail(new StorageError(CONFLICT_MESSAGE, false, true));
+            else save();
+          };
         };
+      };
+      const request = tx.objectStore('links').get(frame.projectId);
+      request.onsuccess = () => {
+        const link = request.result as Link | undefined;
+        if (access ? !link || link.userId !== access.userId || link.hiddenAt ||
+          (!access.holding && (link.role === 'viewer' || !!link.collaborationAccess)) : !!link)
+          return fail(new StorageError('프로젝트에 쓸 수 없어요.'));
+        loadDocument();
       };
     };
     try {
@@ -710,7 +740,9 @@ export class Store {
       const c = cursor.result;
       if (!c) return;
       const l = c.value as Link;
-      if (l.userId !== exceptUserId && l.hiddenAt !== null && now - l.hiddenAt > HIDDEN_KEEP_MS) {
+      const expired = l.collaborationAccess === 'revoked' && l.collaborationRevokedAt !== undefined &&
+        now - l.collaborationRevokedAt > HIDDEN_KEEP_MS;
+      if (expired || (l.userId !== exceptUserId && l.hiddenAt !== null && now - l.hiddenAt > HIDDEN_KEEP_MS)) {
         removed.push(l.projectId);
         removeProject(tx, l.projectId);
       }

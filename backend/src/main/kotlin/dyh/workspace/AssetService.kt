@@ -90,6 +90,7 @@ class AssetService(
         }
         val now = ts(clock.nowMicros())
         return dbQuery(database()) {
+            lockProject(projectId)
             requireWriter(projectId, userId)
             if (missingAssets(projectId, listOf(hash)).isEmpty()) return@dbQuery false
             quotaCheck(projectId, bytes.size.toLong(), limitsOf)

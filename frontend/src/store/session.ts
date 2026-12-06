@@ -15,8 +15,10 @@ import {
   Store,
   StorageError,
   frameDirty,
+  frameKeyString,
   documentRecord,
   type DocumentSummary,
+  type DocumentRecord,
   type FrameKey,
   type FrameRecord,
   type Part,
@@ -30,7 +32,7 @@ import { CloudError, type CloudApi, type HistoryList, type ProjectDto } from '..
 import { readAsset } from '../cloud/assets';
 import { fromServerContent, type AssetReader } from '../cloud/content';
 import type { CloudUser } from '../cloud/auth';
-import { CloudSync, describe, transient, type ConflictTarget, type PartRow } from '../cloud/sync';
+import { CloudSync, describe, transient, type CollaborationFile, type ConflictTarget, type PartRow } from '../cloud/sync';
 
 export const ACTIVE_KEY = 'dyh:activeProjectId';
 export const DEFAULT_PROJECT = '기본 프로젝트';
@@ -154,6 +156,316 @@ export class ProjectSession {
   private disposed = false;
   /** 로그인 중이면 연결(F5-3). 로그아웃·비로그인이면 null */
   cloud: CloudBinding | null = null;
+  // 권한 확인 중의 UI 잠금은 메모리에 두고, 철회·쓰기 보류는 계정의 Link에도 남긴다.
+  private accessSuspended = new Set<string>();
+  private revoked = new Set<string>();
+  private accessBus: BroadcastChannel | null = null;
+  private accessCheck = new Map<string, AbortController>();
+  private projectLoad: AbortController | null = null;
+  private remoteFile: CollaborationFile | null = null;
+  private update: { pid: string; did: string; token: number; revision: number } | null = null;
+  private updateJob: AbortController | null = null;
+  collaborationError = '';
+  collaborationLoading = false;
+  revokedActive: string | null = null;
+
+  get collaborationBlocked() {
+    const id = this.active?.id;
+    return !!id && (this.accessSuspended.has(id) || this.revoked.has(id) || this.linkOf(id)?.collaborationAccess === 'revoked');
+  }
+
+  get collaborationUpdate() {
+    const next = this.update;
+    return next && next.pid === this.active?.id && next.did === this.doc?.documentId && next.token === this.token ? next : null;
+  }
+
+  get heldDraft() {
+    return this.linkOf(this.active?.id)?.collaborationAccess === 'write-held';
+  }
+
+  canWriteProject(pid: string) {
+    const link = this.links.get(pid);
+    return !link || (!!this.linkOf(pid) && link.role !== 'viewer' && !link.collaborationAccess && !this.accessSuspended.has(pid));
+  }
+
+  canDeleteProject(pid: string) {
+    return this.canWriteProject(pid) && (!this.linkOf(pid) || this.linkOf(pid)?.role === 'owner');
+  }
+
+  showProjectThumbnail(pid: string) {
+    return !this.links.has(pid) || (this.linkOf(pid)?.role === 'owner' && this.canShowSharingSummary(pid));
+  }
+
+  canShowSharingSummary(pid: string) {
+    return !this.revoked.has(pid) && !this.accessSuspended.has(pid) && !this.linkOf(pid)?.collaborationAccess;
+  }
+
+  private freezeAccess(pid: string, cloud: CloudBinding) {
+    if (cloud !== this.cloud) return;
+    cloud.sync.pauseWrites(pid);
+    if (this.accessSuspended.has(pid)) return;
+    this.accessSuspended.add(pid);
+    if (this.active?.id === pid) {
+      this.interrupt();
+      this.refreshCtl?.abort();
+      this.updateJob?.abort();
+      this.documentJob?.abort();
+      this.partsCtl?.abort();
+      this.thumbCtl.abort();
+      this.thumbCtl = new AbortController();
+      this.dropThumb(pid);
+      this.endHistoryPreview(false);
+      this.editor.setReadonly(true);
+      clearTimeout(this.timer);
+      this.timer = undefined;
+      if (!this.remoteFile && this.unsaved && this.links.get(pid)?.role !== 'viewer') {
+        void this.holdLiveDraft(pid).then((saved) => {
+          if (!saved && this.active?.id === pid) return this.keepDraft(pid);
+        }).catch((error) => this.onError(message(error)));
+      }
+    }
+    this.notify();
+  }
+
+  markAccessPending(pid: string) {
+    if (this.cloud && this.linkOf(pid)?.role !== 'owner' && this.linkOf(pid)) this.freezeAccess(pid, this.cloud);
+  }
+
+  /** 전송을 멈춘 뒤 캔버스와 이미 시작된 IndexedDB 커밋을 보존한다. */
+  private async holdLiveDraft(pid: string) {
+    if (this.active?.id !== pid || this.remoteFile) return true;
+    const job = this.chain.then(() => this.active?.id !== pid || this.write(true));
+    this.chain = job.catch(() => false);
+    return job;
+  }
+
+  private async confirmRevoked(pid: string, cloud: CloudBinding, signal: AbortSignal) {
+    if (signal.aborted || cloud !== this.cloud || this.revoked.has(pid)) return;
+    if (!this.links.has(pid)) {
+      cloud.sync.forget(pid);
+      this.notify();
+      return;
+    }
+    this.freezeAccess(pid, cloud);
+    this.revoked.add(pid);
+    this.projects = this.projects.filter((project) => project.id !== pid);
+    cloud.sync.forget(pid);
+    if (this.active?.id === pid && !this.parked) this.revokedActive = pid;
+    this.notice = '찾을 수 없는 프로젝트예요';
+    this.notify();
+    try {
+      const saved = await this.holdLiveDraft(pid);
+      if (!saved && this.active?.id === pid) await this.keepDraft(pid);
+      const stored = await cloud.sync.confirmAccess(pid, null, cloud.sync.signal);
+      if (stored && cloud === this.cloud) this.links.set(pid, stored);
+    } finally {
+      if (cloud === this.cloud) {
+        this.accessBus?.postMessage(pid);
+        this.notify();
+      }
+    }
+  }
+
+  async checkCollaboration(pid: string, signal: AbortSignal, lock = false, readHead = true) {
+    const cloud = this.cloud;
+    if (!cloud || signal.aborted || this.revoked.has(pid)) return false;
+    const linked = this.linkOf(pid);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+    if (lock && linked && linked.role !== 'owner') this.freezeAccess(pid, cloud);
+    try {
+      if (linked?.role !== 'owner' && linked && !navigator.onLine)
+        throw new CloudError(0, 'NETWORK', '프로젝트 연결이 끊겼어요', null);
+      const project = await cloud.api.getProject(pid, deadline).catch(async (err) => {
+        if (!signal.aborted && cloud === this.cloud) {
+          if (notFound(err)) await this.confirmRevoked(pid, cloud, signal);
+          else if (linked?.role !== 'owner' && linked) this.freezeAccess(pid, cloud);
+        }
+        throw err;
+      });
+      signal.throwIfAborted();
+      if (cloud !== this.cloud || project.id !== pid) return false;
+      if (!linked) return true;
+      const changed = await this.validateMember(project, cloud, deadline);
+      if (changed === null || signal.aborted || cloud !== this.cloud) return false;
+      if (!readHead) return true;
+      const did = this.doc?.documentId;
+      const key = this.frameKey;
+      if (this.parked || this.active?.id !== pid || !did || !key || !this.isPublishedDocument) return true;
+      const token = this.token;
+      const [head, row] = await Promise.all([
+        cloud.sync.collaborationHead(pid, did, key, deadline),
+        this.need().getSync({ projectId: pid, documentId: did, ...key }),
+      ]);
+      if (!deadline.aborted && cloud === this.cloud && this.active?.id === pid && this.doc?.documentId === did && token === this.token) {
+        const current = this.remoteFile?.frames.get(frameKeyString(key))?.serverRevision ?? row?.serverRevision;
+        if (head && current !== undefined && head.revision > current &&
+            (!this.collaborationUpdate || this.collaborationUpdate.revision < head.revision)) {
+          this.update = { pid, did, token, revision: head.revision };
+          this.collaborationError = '';
+          this.notify();
+        }
+      }
+      return true;
+    } catch (err) {
+      if (signal.aborted || cloud !== this.cloud) return false;
+      // Only the R3 check above can confirm project loss. File/asset errors stay at their own layer.
+      if (linked?.role !== 'owner' && linked && !navigator.onLine) this.freezeAccess(pid, cloud);
+      return false;
+    }
+  }
+
+  private async validateMember(project: ProjectDto, cloud: CloudBinding, signal: AbortSignal): Promise<boolean | null> {
+    const pid = project.id;
+    const old = this.links.get(pid);
+    if (!old || old.userId !== cloud.user.id || old.hiddenAt) return null;
+    const roleChanged = old.role !== project.role || old.collaborationAccess === 'revoked';
+    if (!roleChanged && !this.accessSuspended.has(pid)) return false;
+    if (roleChanged && !this.revoked.has(pid)) this.freezeAccess(pid, cloud);
+    if (roleChanged && this.active?.id === pid && old.role !== 'viewer' &&
+        !await this.holdLiveDraft(pid)) await this.keepDraft(pid);
+    signal.throwIfAborted();
+    if (cloud !== this.cloud) return null;
+    const link = await cloud.sync.confirmAccess(pid, project.role, signal);
+    if (!link || cloud !== this.cloud || signal.aborted) return null;
+    this.links.set(pid, link);
+    this.revoked.delete(pid);
+    const current = () => !signal.aborted && cloud === this.cloud && this.active?.id === pid;
+    const readOnly = link.role === 'viewer' || !!link.collaborationAccess;
+    if (current() && !this.parked && (roleChanged || old.collaborationAccess !== link.collaborationAccess ||
+        this.accessSuspended.has(pid) && (readOnly ? !this.remoteFile : !!this.remoteFile))) {
+      const previous = this.remoteFile;
+      clearTimeout(this.timer);
+      if (readOnly) {
+        const did = this.doc?.documentId;
+        const documents = await cloud.sync.fileList(pid, signal);
+        const selected = documents.find((row) => row.documentId === did) ?? documents[0];
+        const file = selected ? await cloud.sync.collaborationFile(pid, selected.documentId, signal,
+          selected.documentId === did ? this.doc ?? undefined : undefined, link.role === 'viewer') : null;
+        const parts = await cloud.sync.readOnlyParts(pid, signal);
+        if (current()) {
+          this.documents = documents;
+          this.parts = [];
+          this.partRows = parts;
+        }
+        if (!current()) return null;
+        await this.displayRemote(file, signal, current);
+        if (!current()) return null;
+      } else if (previous) {
+        await cloud.sync.adoptReadOnlyFile(pid, previous.meta.documentId, signal);
+        if (!current()) return null;
+        // open()이 IndexedDB에서 슬롯을 다시 읽을 때 원격 전용 슬롯을 재사용하지 않게 한다.
+        await this.open(this.active!, this.gen, false);
+        if (!current() || this.remoteFile) return null;
+      }
+    }
+    this.accessSuspended.delete(pid);
+    if (current()) this.editor.setReadonly(this.readOnlyProject || !!this.historyView);
+    if (roleChanged || old.collaborationAccess !== link.collaborationAccess) this.accessBus?.postMessage(pid);
+    if (link.role === 'editor' && !link.collaborationAccess) cloud.sync.saved(pid);
+    this.notify();
+    return roleChanged;
+  }
+
+  private async displayRemote(file: CollaborationFile | null, signal: AbortSignal, current: () => boolean) {
+    const slots = new Map<string, Slot>();
+    const slot = file && await this.resolve(file.meta, file.meta.activeFrame, slots,
+      async (key) => file.frames.get(frameKeyString(key)) ?? null);
+    signal.throwIfAborted();
+    if (!current()) return;
+    this.remoteFile = file;
+    this.doc = file?.meta ?? null;
+    this.slots = slots;
+    this.documentSlots.clear();
+    this.show(slot);
+  }
+
+  private async recheckMembership(pid: string, cloud: CloudBinding) {
+    if (cloud !== this.cloud || this.accessCheck.has(pid)) return;
+    const ctl = new AbortController();
+    this.accessCheck.set(pid, ctl);
+    const signal = AbortSignal.any([ctl.signal, cloud.sync.signal]);
+    try {
+      const project = await cloud.api.getProject(pid, signal).catch(async (err) => {
+        if (!signal.aborted && cloud === this.cloud) {
+          if (notFound(err)) await this.confirmRevoked(pid, cloud, signal);
+          else if (this.linkOf(pid)?.role !== 'owner') this.freezeAccess(pid, cloud);
+        }
+        return null;
+      });
+      if (project && project.id === pid) await this.validateMember(project, cloud, signal);
+    } catch (err) {
+      if (!signal.aborted) this.onError(message(err));
+    } finally {
+      if (this.accessCheck.get(pid) === ctl) this.accessCheck.delete(pid);
+    }
+  }
+
+  /** 저장 알림은 메타만 읽는다. 이 조작에서만 본문을 받아 기존의 깨끗한 프레임 반영 경계를 쓴다. */
+  async applyCollaborationUpdate() {
+    const next = this.collaborationUpdate;
+    const cloud = this.cloud;
+    const frame = this.frameKey;
+    if (!next || !cloud || !frame || this.collaborationLoading || this.collaborationBlocked || this.historyView) return;
+    const ctl = new AbortController();
+    const signal = AbortSignal.any([ctl.signal, cloud.sync.signal]);
+    this.updateJob = ctl;
+    this.collaborationLoading = true;
+    this.collaborationError = '';
+    this.notify();
+    const current = () => !signal.aborted && this.cloud === cloud && this.active?.id === next.pid &&
+      this.doc?.documentId === next.did && this.token === next.token && !this.collaborationBlocked;
+    try {
+      const file = this.remoteFile && await cloud.sync.collaborationFile(next.pid, next.did, signal, this.doc ?? this.remoteFile.meta);
+      const project = await cloud.api.getProject(next.pid, signal);
+      if (!current()) return;
+      if (project.role !== this.linkOf(next.pid)?.role) {
+        await this.validateMember(project, cloud, signal);
+        return;
+      }
+      if (file) {
+        if ((file.frames.get(frameKeyString(frame))?.serverRevision ?? 0) < next.revision)
+          throw new Error('새 내용을 불러오지 못했어요.');
+        await this.serial(async () => {
+          if (current()) await this.displayRemote(file, signal, current);
+        });
+      } else {
+        await cloud.sync.refresh(next.pid, signal, async (commit) => {
+          if (!current()) return false;
+          const latest = await cloud.api.getProject(next.pid, signal);
+          if (latest.role !== this.linkOf(next.pid)?.role) {
+            if (current()) await this.validateMember(latest, cloud, signal);
+            return false;
+          }
+          return this.serial(async () => {
+            if (!current() || this.historyView || this.switching) return false;
+            this.editor.setLocked(true);
+            try {
+              if (!await this.holdLiveDraft(next.pid)) throw new StorageError('현재 편집을 먼저 보존해야 해요.');
+            if (!current()) return false;
+              const changed = await commit();
+              if (changed && current()) await this.open(this.active!, this.gen, false);
+              return changed;
+            } finally {
+              this.editor.setLocked(false);
+            }
+          }).then((ok) => ok === true);
+        }, next.did, false, frame);
+      }
+      if (this.update === next && (current() || this.active?.id === next.pid && this.doc?.documentId === next.did)) this.update = null;
+    } catch (err) {
+      if (current()) {
+        this.collaborationError = '새 내용을 불러오지 못했어요.';
+        void this.recheckMembership(next.pid, cloud);
+      }
+    } finally {
+      if (this.updateJob === ctl) {
+        this.updateJob = null;
+        this.collaborationLoading = false;
+        this.notify();
+      }
+    }
+  }
+
   /** 저장소의 모든 클라우드 연결(보이는지와 무관) */
   private links = new Map<string, Link>();
   /** 시계(E2 7일 판정). E2E만 바꾼다. */
@@ -228,12 +540,12 @@ export class ProjectSession {
   }
 
   get readOnlyProject() {
-    return this.linkOf(this.active?.id)?.role === 'viewer';
+    return !!this.active && !this.canWriteProject(this.active.id);
   }
 
   get isPublishedDocument() {
     const doc = this.doc;
-    return !!(doc && ('serverDocumentRevision' in doc ||
+    return !!(doc && (this.remoteFile || 'serverDocumentRevision' in doc ||
       this.linkOf(doc.projectId)?.serverDocumentId === doc.documentId));
   }
 
@@ -248,7 +560,7 @@ export class ProjectSession {
     const local = await this.need().listDocuments(projectId);
     const online = cloud && this.linkOf(projectId) && navigator.onLine;
     const remote = online ? await cloud.sync.fileList(projectId, cloud.sync.signal) : [];
-    const rows = new Map(local.map((f) => [f.documentId, f]));
+    const rows = new Map((this.readOnlyProject ? [] : local).map((f) => [f.documentId, f]));
     for (const row of remote) rows.set(row.documentId, row);
     if (this.disposed || scope !== this.fileContext()) return null;
     this.documents = [...rows.values()].sort((a, b) => b.updatedAt - a.updatedAt ||
@@ -265,7 +577,7 @@ export class ProjectSession {
   }
 
   openDocument(projectId: string, documentId: string): Promise<boolean> {
-    if (!this.deviceFiles || this.active?.id !== projectId || this.busy || this.switching)
+    if (!this.deviceFiles || this.active?.id !== projectId || this.busy || this.switching || this.collaborationBlocked)
       return Promise.resolve(false);
     if (this.frame && this.doc?.documentId === documentId) return Promise.resolve(true);
     this.refreshCtl?.abort();
@@ -279,6 +591,13 @@ export class ProjectSession {
         job.signal.throwIfAborted();
         const cloud = this.linkOf(projectId) ? this.cloud : null;
         const signal = cloud ? AbortSignal.any([job.signal, cloud.sync.signal]) : job.signal;
+        if (cloud && this.readOnlyProject) {
+          const target = await cloud.sync.collaborationFile(projectId, documentId, signal);
+          const current = await cloud.api.getProject(projectId, signal);
+          if (current.role !== this.linkOf(projectId)?.role || signal.aborted || gen !== this.gen) return false;
+          await this.displayRemote(target, signal, () => gen === this.gen && cloud === this.cloud);
+          return gen === this.gen && this.doc?.documentId === documentId;
+        }
         let doc = await store.getDocument(projectId, documentId);
         if (!doc && cloud) {
           await cloud.sync.cacheFile(projectId, documentId, signal);
@@ -305,7 +624,7 @@ export class ProjectSession {
         this.editor.setLocked(false);
       }
     }).then((ok) => {
-      if (ok && this.active?.id === projectId && this.doc?.documentId === documentId)
+      if (ok && !this.readOnlyProject && this.active?.id === projectId && this.doc?.documentId === documentId)
         void this.refreshActive(projectId);
       return ok === true;
     });
@@ -326,8 +645,15 @@ export class ProjectSession {
       const local = await this.need().getLink(projectId);
       if (local && (local.userId !== cloud.user.id || local.hiddenAt)) return 'missing';
       if (!local && this.allIds.has(projectId)) return 'missing';
-      if (local) await cloud.sync.cacheFile(projectId, documentId, signal, project.role);
-      else {
+      if (local) {
+        if (local.collaborationAccess === 'revoked') {
+          const verified = await cloud.sync.confirmAccess(projectId, project.role, signal);
+          if (!verified || signal.aborted || cloud !== this.cloud || this.gen !== gen) return 'cancelled';
+          this.links.set(projectId, verified);
+          this.revoked.delete(projectId);
+        }
+        await cloud.sync.cacheFile(projectId, documentId, signal, project.role);
+      } else {
         await cloud.sync.install(project, signal, documentId);
       }
       if (signal.aborted || this.gen !== gen || this.cloud !== cloud) return 'cancelled';
@@ -358,6 +684,7 @@ export class ProjectSession {
   }
 
   private run<T>(op: (gen: number) => Promise<T>): Promise<T | undefined> {
+    this.projectLoad?.abort();
     this.documentJob?.abort();
     const gen = ++this.gen;
     this.busy = true;
@@ -401,6 +728,12 @@ export class ProjectSession {
       if (gen !== this.gen) return;
       const last = recall();
       await this.open(projects.find((p) => p.id === last) ?? this.latest(), gen);
+      if (!this.active && gen === this.gen) {
+        const local = this.projects.find((p) => !this.links.has(p.id)) ??
+          await this.need().createProject(DEFAULT_PROJECT, this.now());
+        await this.reload(gen);
+        await this.open(local, gen);
+      }
       void this.refreshList();
     });
   }
@@ -415,8 +748,13 @@ export class ProjectSession {
     const remote = this.cloud?.sync.remote;
     if (remote)
       for (const r of remote)
-        if (r.role === 'owner' && !this.projects.some((p) => p.id === r.id))
-          out.push({ id: r.id, name: r.name, kind: this.allIds.has(r.id) ? 'blocked' : 'remote' });
+        if (!this.projects.some((p) => p.id === r.id))
+          {
+            const cached = this.links.get(r.id);
+            const sameRevoked = cached?.userId === this.cloud?.user.id && cached?.collaborationAccess === 'revoked';
+            if (!this.revoked.has(r.id) || sameRevoked)
+              out.push({ id: r.id, name: r.name, kind: this.allIds.has(r.id) && !sameRevoked ? 'blocked' : 'remote' });
+          }
     return out;
   }
   get listState() {
@@ -424,11 +762,13 @@ export class ProjectSession {
   }
 
   /** R1 다시 읽기(드롭다운 열기·재연결). 실시간 폴링은 없다. */
-  async refreshList() {
+  async refreshList(signal?: AbortSignal) {
     const cloud = this.cloud;
-    if (!cloud || cloud.sync.stopped) return;
-    await cloud.sync.refreshList(cloud.sync.signal);
-    if (cloud === this.cloud) this.notify();
+    if (!cloud || cloud.sync.stopped) return false;
+    const list = await cloud.sync.refreshList(signal ?? cloud.sync.signal);
+    if (cloud !== this.cloud || signal?.aborted) return false;
+    this.notify();
+    return list !== null;
   }
 
   /**
@@ -438,7 +778,9 @@ export class ProjectSession {
   openRemote(id: string) {
     const cloud = this.cloud;
     const dto: ProjectDto | undefined = cloud?.sync.remote?.find((r) => r.id === id);
-    if (!cloud || !dto || this.allIds.has(id)) return Promise.resolve();
+    const old = this.links.get(id);
+    const rejoining = old?.userId === cloud?.user.id && old?.collaborationAccess === 'revoked';
+    if (!cloud || !dto || this.allIds.has(id) && !rejoining) return Promise.resolve();
     this.openCtl?.abort();
     const ctl = new AbortController();
     this.openCtl = ctl;
@@ -449,7 +791,18 @@ export class ProjectSession {
     return (async () => {
       try {
         if (!(await this.flush())) return; // 저장이 실패하면 전환하지 않는다
-        const project = await cloud.sync.install(dto, ctl.signal);
+        const signal = AbortSignal.any([ctl.signal, cloud.sync.signal]);
+        const verified = await cloud.api.getProject(id, signal);
+        if (verified.id !== id) return;
+        const project = rejoining ? (await this.need().listProjects()).find((row) => row.id === id) :
+          await cloud.sync.install(verified, signal);
+        if (rejoining) {
+          const link = await cloud.sync.confirmAccess(id, verified.role, signal);
+          if (!link) return;
+          this.links.set(id, link);
+          this.revoked.delete(id);
+        }
+        if (!project) return;
         if (ctl.signal.aborted || cloud !== this.cloud) return;
         await this.run(async (gen) => {
           if (ctl.signal.aborted || cloud !== this.cloud) return;
@@ -492,9 +845,9 @@ export class ProjectSession {
   }
 
   /** 열린 클라우드 프로젝트를 서버 최신으로 맞춘다(§5). 깨끗한 프레임·문서만 바꾸고 바뀌면 화면을 다시 연다. */
-  private refreshActive(pid: string): Promise<void> {
+  private refreshActive(pid: string, verifyAccess = false): Promise<void> {
     const cloud = this.cloud;
-    if (!cloud || !this.linkOf(pid)) return Promise.resolve();
+    if (!cloud || !this.linkOf(pid) || !this.canWriteProject(pid)) return Promise.resolve();
     this.refreshCtl?.abort();
     const ctl = new AbortController();
     this.refreshCtl = ctl;
@@ -520,19 +873,26 @@ export class ProjectSession {
           this.editor.setLocked(false);
         }
       }).then((ok) => ok === true);
-    const job = cloud.sync
-      .refresh(pid, ctl.signal, apply, documentId)
-      .then(() => undefined)
-      .catch((err) => {
-        if (ctl.signal.aborted || cloud !== this.cloud || (err as Error)?.name === 'AbortError') return;
-        this.onError(message(err));
-      });
-    void this.refreshParts();
-    return job;
+    const refresh = async () => {
+      // 창 복귀의 R3는 권한만 확인한다. 파일 head는 기존 갱신에서 한 번 읽는다.
+      if (verifyAccess) {
+        const allowed = await this.checkCollaboration(pid, ctl.signal, false, false);
+        if (!allowed || ctl.signal.aborted || cloud !== this.cloud || this.parked ||
+            this.active?.id !== pid || this.doc?.documentId !== documentId || !this.canWriteProject(pid)) return;
+      }
+      const job = cloud.sync.refresh(pid, ctl.signal, apply, documentId);
+      void this.refreshParts();
+      await job;
+    };
+    return refresh().catch((err) => {
+      if (ctl.signal.aborted || cloud !== this.cloud || (err as Error)?.name === 'AbortError') return;
+      this.onError(message(err));
+    });
   }
 
   /** 파츠 탭 재진입·재연결·재시도에서 활성 프로젝트의 목록(R13)만 갱신한다. */
   async refreshParts() {
+    if (this.collaborationBlocked) return;
     const cloud = this.cloud;
     const pid = this.active?.id;
     if (!pid || !cloud || cloud.sync.stopped || !this.linkOf(pid)) return;
@@ -543,11 +903,14 @@ export class ProjectSession {
     this.partsState = 'loading';
     this.notify();
     try {
-      await cloud.sync.refreshParts(pid, signal);
-      if (!signal.aborted) {
-        await this.reloadParts(pid, signal);
-        if (!signal.aborted) this.partsState = null;
+      if (this.readOnlyProject) {
+        const rows = await cloud.sync.readOnlyParts(pid, signal);
+        if (!signal.aborted && this.active?.id === pid && cloud === this.cloud && !this.collaborationBlocked) this.partRows = rows;
+      } else {
+        await cloud.sync.refreshParts(pid, signal);
+        if (!signal.aborted) await this.reloadParts(pid, signal);
       }
+      if (!signal.aborted) this.partsState = null;
     } catch (err) {
       if (!signal.aborted) {
         this.partsState = 'error';
@@ -575,6 +938,7 @@ export class ProjectSession {
   }
   /** 원격 요약 행의 썸네일을 한 번 읽는다(R12). 프로젝트를 바꾸면 취소된다. */
   loadThumb(id: string) {
+    if (this.collaborationBlocked) return;
     const cloud = this.cloud,
       pid = this.active?.id;
     if (!cloud || !pid || this.thumbs.has(id)) return;
@@ -626,14 +990,26 @@ export class ProjectSession {
    */
   resolveConflict(target: ConflictTarget, choice: 'latest' | 'overwrite', signal: AbortSignal) {
     const cloud = this.cloud;
-    if (!cloud || this.active?.id !== target.projectId || this.doc?.documentId !== target.documentId) return Promise.reject(new Error('다른 프로젝트로 바뀌었어요.'));
+    if (!cloud || this.collaborationBlocked || this.linkOf(target.projectId)?.role === 'viewer' ||
+        this.active?.id !== target.projectId || (this.doc?.documentId ?? '') !== target.documentId) return Promise.reject(new Error('다른 프로젝트로 바뀌었어요.'));
     let failure: unknown = null;
     const job = this.serial(async () => {
-      if (cloud !== this.cloud || this.doc?.documentId !== target.documentId) return undefined;
+      if (cloud !== this.cloud || (this.doc?.documentId ?? '') !== target.documentId) return undefined;
       this.editor.setLocked(true);
       try {
         if (!(await this.flush())) throw new StorageError('이 기기에 먼저 저장하지 못했어요. 다시 시도해 주세요.');
-        const out = await cloud.sync.resolveConflict(target, choice, signal);
+        if (this.heldDraft) {
+          if (choice !== 'latest') throw new Error('보류한 변경을 먼저 확인해 주세요.');
+          const link = await cloud.sync.recoverHeld(target.projectId, target.documentId, signal);
+          if (cloud === this.cloud && !signal.aborted) {
+            this.links.set(link.projectId, link);
+            this.remoteFile = null;
+            await this.reload(this.gen);
+            if (this.active?.id === link.projectId) await this.open(this.active, this.gen, false);
+          }
+          return 'ok';
+        }
+        const out = await cloud.sync.resolveConflict(target, choice, cloud.sync.writeSignal(target.projectId, signal));
         if (cloud !== this.cloud) return out;
         await this.reload(this.gen);
         if (this.active?.id === target.projectId) await this.open(this.active, this.gen, false);
@@ -661,7 +1037,9 @@ export class ProjectSession {
       pid = this.active?.id,
       key = this.frameKey,
       did = this.frame?.meta.documentId;
-    if (!cloud || !store || !pid || !key || !did || !this.linkOf(pid)) return null;
+    if (!cloud || !store || !pid || !key || !did || !this.linkOf(pid) || this.collaborationBlocked) return null;
+    const remote = this.remoteFile?.frames.get(frameKeyString(key));
+    if (remote) return { projectId: pid, documentId: did, key, serverRevision: remote.serverRevision, dirty: false };
     const target = await store.atomic(pid, (s) => {
       const link = s.link;
       if (!link || link.userId !== cloud.user.id || link.hiddenAt) return null;
@@ -683,16 +1061,16 @@ export class ProjectSession {
 
   private lastReturn = -Infinity;
   /**
-   * F6-3 E5: 창이 다시 보일 때(visibilitychange → visible, focus) 활성 클라우드 프로젝트를 갱신한다. 최소 간격 5초, 주기 폴링 없음.
+   * F6-3 E5: 창이 다시 보일 때 활성 클라우드 프로젝트의 소유자는 최소 5초 간격으로 자동 갱신한다.
    * AI가 쓴 새 revision은 기존 갱신 경로(R6/R8)로 받고, 로컬 편집과 겹치면 기존 충돌 처리(그 프레임만 막음)를 따른다.
    */
   refreshOnReturn(now = Date.now()): Promise<void> {
     const pid = this.active?.id;
     const cloud = this.cloud;
-    if (!pid || !cloud || cloud.sync.stopped || !this.linkOf(pid)) return Promise.resolve();
+    if (!pid || this.parked || !cloud || cloud.sync.stopped || this.linkOf(pid)?.role !== 'owner') return Promise.resolve();
     if (now - this.lastReturn < 5000) return Promise.resolve();
     this.lastReturn = now;
-    return this.refreshActive(pid);
+    return this.refreshActive(pid, true);
   }
 
   /** 활성 클라우드 프로젝트를 서버 최신으로 맞춘다(이력 409 뒤 `최신 상태 불러오기`) */
@@ -809,6 +1187,7 @@ export class ProjectSession {
     if (!cloud) throw new Error('로그인이 필요해요.');
     if (this.readOnlyProject) throw new CloudError(403, 'READ_ONLY', '보기 권한이에요.', null);
     this.endHistoryPreview();
+    const writeSignal = cloud.sync.writeSignal(target.projectId, signal);
     if (!(await this.flush())) throw new StorageError('이 기기에 먼저 저장하지 못했어요. 다시 시도해 주세요.');
     const now = await this.historyTarget();
     if (!now || !sameHistoryTarget(now, target)) throw new Error('다른 프레임으로 바뀌었어요.');
@@ -822,7 +1201,7 @@ export class ProjectSession {
         target.key,
         revision,
         { baseRevision: req.base, saveId: req.saveId },
-        signal
+        writeSignal
       );
       if (cloud === this.cloud && this.active?.id === target.projectId && this.doc?.documentId === target.documentId) {
         await this.refreshActive(target.projectId);
@@ -957,16 +1336,23 @@ export class ProjectSession {
       if (cloud && link && !cloud.sync.isLinked(id)) cloud.sync.linked(link);
       if (cloud && link && navigator.onLine) {
         try {
-          await cloud.api.getProject(id, cloud.sync.signal);
+          const verified = await cloud.api.getProject(id, cloud.sync.signal);
+          if (gen !== this.gen || this.disposed || verified.id !== id) return false;
+          await this.validateMember(verified, cloud, cloud.sync.signal);
         } catch (err) {
           if (gen !== this.gen || this.disposed) return false;
           if (notFound(err)) {
-            // 정리 작업은 이 명령이 공유 잠금을 놓은 뒤 배타 잠금을 얻는다.
-            this.notice = GONE_TEXT;
-            void this.gone(id, cloud);
+            if (link.role === 'owner') {
+              this.notice = GONE_TEXT;
+              void this.gone(id, cloud);
+            } else await this.confirmRevoked(id, cloud, cloud.sync.signal);
             return false;
           }
-          // 서버의 존재 여부를 확정할 수 없으면 F5 캐시 열기와 후속 갱신 경로를 유지한다.
+          if (link.role !== 'owner') {
+            this.freezeAccess(id, cloud);
+            this.onError(message(err));
+            return false;
+          }
         }
       }
       if (gen !== this.gen || this.disposed) return false;
@@ -995,6 +1381,7 @@ export class ProjectSession {
   }
   /** 부팅 직후 Home으로 시작할 때(저장할 편집 없음): 잠금만 내려놓는다. */
   park() {
+    this.updateJob?.abort();
     this.endHistoryPreview();
     this.parked = true;
     void this.serial(() => (this.parked ? this.releaseEdit() : Promise.resolve()));
@@ -1045,9 +1432,9 @@ export class ProjectSession {
     const cloud = this.cloud;
     return this.run(async (): Promise<Outcome> => {
       const store = this.need();
-      if (cloud !== this.cloud || !this.projects.some((p) => p.id === id)) return fail('');
+      if (cloud !== this.cloud || !this.canWriteProject(id) || !this.projects.some((p) => p.id === id)) return fail('');
       try {
-        if (this.linkOf(id)) await cloud!.api.renameProject(id, name);
+        if (this.linkOf(id)) await cloud!.api.renameProject(id, name, cloud!.sync.writeSignal(id));
         const project = await store.renameProject(id, name);
         // 계정이 바뀌었으면 새 계정 화면을 이전 응답으로 고치지 않는다.
         if (cloud === this.cloud) {
@@ -1072,6 +1459,7 @@ export class ProjectSession {
    */
   async addPart(part: Part) {
     const cloud = this.cloud;
+    if (!this.canWriteProject(part.projectId)) return;
     // 클라우드 프로젝트면 파츠 저장과 업로드 대기 표시를 한 트랜잭션으로(§8).
     if (cloud && this.linkOf(part.projectId)) await cloud.sync.addPart(part);
     else await this.need().putPart(part);
@@ -1088,7 +1476,7 @@ export class ProjectSession {
   async removePart(id: string) {
     const pid = this.active?.id,
       cloud = this.cloud;
-    if (!pid) return;
+    if (!pid || !this.canWriteProject(pid)) return;
     if (cloud && this.linkOf(pid)) await cloud.sync.removePart(pid, id);
     else await this.need().deletePart(id, pid);
     if (this.active?.id !== pid) return;
@@ -1107,7 +1495,7 @@ export class ProjectSession {
     return this.run(async (gen): Promise<Outcome> => {
       const store = this.need();
       const target = this.projects.find((p) => p.id === id);
-      if (cloud !== this.cloud || !target) return fail('');
+      if (cloud !== this.cloud || !target || !this.canDeleteProject(id)) return fail('');
       if (this.projects.length < 2) return fail('마지막 프로젝트는 삭제할 수 없어요.');
       const active = this.active?.id === id;
       if (active && !(await this.flush())) return fail('이 기기에 먼저 저장하지 못해 삭제하지 않았어요. 다시 시도해 주세요.');
@@ -1185,7 +1573,8 @@ export class ProjectSession {
   /** 클라우드 연결이 있는 프로젝트면 그 연결(보이는 것만) */
   linkOf(projectId: string | undefined) {
     const l = projectId ? this.links.get(projectId) : undefined;
-    return l && this.cloud && l.userId === this.cloud.user.id && !l.hiddenAt ? l : null;
+    return l && this.cloud && l.userId === this.cloud.user.id && !l.hiddenAt &&
+      l.collaborationAccess !== 'revoked' && !this.revoked.has(l.projectId) ? l : null;
   }
   /**
    * 보이는 프로젝트(E2): 연결 없음, 또는 로그인한 사용자의 숨기지 않은 연결. 복구 사본(`recoveredForUserId`)은
@@ -1209,8 +1598,22 @@ export class ProjectSession {
   private latest() {
     return [...this.projects].sort((a, b) => b.updatedAt - a.updatedAt)[0];
   }
+  private closeAccessBus() {
+    this.accessBus?.close();
+    this.accessBus = null;
+    for (const controller of this.accessCheck.values()) controller.abort();
+    this.accessCheck.clear();
+    this.updateJob?.abort();
+  }
+
   private bind(login: CloudLogin | null) {
     this.cloud?.sync.dispose();
+    this.closeAccessBus();
+    this.lastReturn = -Infinity;
+    this.remoteFile = null;
+    this.revoked.clear();
+    this.revokedActive = null;
+    this.accessSuspended.clear();
     this.openCtl?.abort();
     this.refreshCtl?.abort();
     this.documentJob?.abort();
@@ -1228,11 +1631,27 @@ export class ProjectSession {
       sync: new CloudSync(this.need(), login.api, login.user, this.notify),
     };
     if (binding) {
-      binding.sync.onGone = (pid) => void this.gone(pid, binding);
+      binding.sync.onGone = (pid) => {
+        if (this.linkOf(pid)?.role === 'owner') void this.gone(pid, binding);
+        else void this.recheckMembership(pid, binding);
+      };
+      binding.sync.onRoleMismatch = (pid) => {
+        if (this.linkOf(pid)?.role === 'editor') this.freezeAccess(pid, binding);
+        void this.recheckMembership(pid, binding);
+      };
+      if (typeof BroadcastChannel !== 'undefined') {
+        this.accessBus = new BroadcastChannel('dyh-collaboration:' + binding.user.id);
+        this.accessBus.onmessage = ({ data }) => {
+          if (typeof data !== 'string' || !this.links.has(data)) return;
+          if (this.linkOf(data)) this.freezeAccess(data, binding);
+          void this.recheckMembership(data, binding);
+        };
+      }
       binding.sync.onReconnect = () => {
         if (binding !== this.cloud) return;
         void this.refreshList();
-        if (this.active && this.linkOf(this.active.id)) this.refreshActive(this.active.id);
+        const pid = this.active?.id;
+        if (!this.parked && pid && this.linkOf(pid)?.role === 'owner') void this.refreshActive(pid);
       };
     }
     this.cloud = binding;
@@ -1331,7 +1750,10 @@ export class ProjectSession {
     doc: Workspace,
     key: FrameKey,
     slots = this.slots,
-    read = (k: FrameKey) => this.store!.getFrame(doc.projectId, doc.documentId, k)
+    read = (k: FrameKey) => this.remoteFile?.meta.documentId === doc.documentId &&
+      this.remoteFile.meta.projectId === doc.projectId ?
+      Promise.resolve(this.remoteFile.frames.get(frameKeyString(k)) ?? null) :
+      this.store!.getFrame(doc.projectId, doc.documentId, k)
   ): Promise<Slot> {
     const memo = slots.get(keyOf(key));
     const record = this.store ? await read(key) : null;
@@ -1394,7 +1816,7 @@ export class ProjectSession {
     // 새 프레임을 그린다: 미리보기는 되돌릴 대상 없이 끝낸다(안전망 — 보통은 그 전에 거뒀다).
     if (this.historyView) {
       this.historyView = null;
-      this.editor.setReadonly(false);
+      this.editor.setReadonly(this.readOnlyProject);
     }
     this.token++;
     this.frame = slot;
@@ -1429,28 +1851,75 @@ export class ProjectSession {
     // Home에서는 편집기로 돌아가는 명령이 선점한 잠금만 유지한다.
     if (linked && (!this.parked || this.editLock?.pid === project.id)) await this.holdEdit(project.id);
     else this.releaseEdit();
+    const pid = project.id;
+    const before = this.linkOf(pid);
+    const protectedProject = !!before && (before.role !== 'owner' || !!before.collaborationAccess);
+    const load = new AbortController();
+    this.projectLoad = load;
+    const accountSignal = cloud ? AbortSignal.any([load.signal, cloud.sync.signal]) : undefined;
+    let remote: CollaborationFile | null = null;
+    let remoteDocuments: DocumentSummary[] | null = null;
+    let selected: DocumentRecord | null = null;
+    if (cloud && accountSignal && protectedProject) {
+      const fresh = await cloud.api.getProject(pid, accountSignal).catch(async (err) => {
+        if (gen !== this.gen || this.disposed || cloud !== this.cloud) return null;
+        if (notFound(err)) await this.confirmRevoked(pid, cloud, accountSignal);
+        else {
+          this.freezeAccess(pid, cloud);
+          this.onError(message(err));
+        }
+        return null;
+      });
+      if (!fresh || fresh.id !== pid || gen !== this.gen || cloud !== this.cloud)
+        throw new StorageError('프로젝트 접근 권한을 확인할 수 없어요.');
+      const link = await cloud.sync.confirmAccess(pid, fresh.role, accountSignal);
+      if (!link || gen !== this.gen || cloud !== this.cloud) return;
+      this.links.set(pid, link);
+      const saved = await store.getActiveDocument(pid);
+      if (link.role === 'viewer' || link.collaborationAccess || !saved) {
+        remoteDocuments = await cloud.sync.fileList(pid, accountSignal);
+        const picked = remoteDocuments.find((row) => row.documentId === saved?.documentId) ?? remoteDocuments[0];
+        if (picked) {
+          if (link.role === 'viewer' || link.collaborationAccess) {
+            remote = await cloud.sync.collaborationFile(pid, picked.documentId, accountSignal,
+              saved?.documentId === picked.documentId ? saved : undefined);
+          } else {
+            await cloud.sync.cacheFile(pid, picked.documentId, accountSignal);
+            selected = await store.getDocument(pid, picked.documentId);
+            if (selected) await store.putActiveDocument(selected, accountSignal, cloud.user.id);
+          }
+        }
+      }
+    }
+    const readOnlyRemote = !!before && (this.linkOf(pid)?.role === 'viewer' || !!this.linkOf(pid)?.collaborationAccess);
     const [doc, parts, rows, documents] = await Promise.all([
-      this.deviceFilesEnabled || linked ? store.getActiveDocument(project.id) : store.getWorkspace(project.id),
-      store.listParts(project.id),
-      cloud && linked ? cloud.sync.partRows(project.id) : Promise.resolve(null),
-      this.deviceFilesEnabled || linked ? store.listDocuments(project.id) : [],
+      readOnlyRemote ? remote?.meta ?? null : selected ?? (this.deviceFilesEnabled || linked ? store.getActiveDocument(pid) : store.getWorkspace(pid)),
+      readOnlyRemote ? [] : store.listParts(pid),
+      cloud && linked ? readOnlyRemote && accountSignal ? cloud.sync.readOnlyParts(pid, accountSignal) :
+        cloud.sync.partRows(pid) : Promise.resolve(null),
+      remoteDocuments ?? (this.deviceFilesEnabled || linked ? store.listDocuments(pid) : []),
     ]);
     let slot: Slot | null = null,
       failure: unknown = null;
-    const reuseSlots = (this.parked || !refresh) && this.active?.id === project.id && this.doc?.documentId === doc?.documentId;
+    const reuseSlots = !readOnlyRemote && !this.remoteFile && (this.parked || !refresh) && this.active?.id === project.id && this.doc?.documentId === doc?.documentId;
     const slots = reuseSlots ? new Map(this.slots) : new Map<string, Slot>();
     const memo = reuseSlots && this.frame ? { ...this.frame, state: this.editor.snapshot() } : null;
     if (memo) slots.set(keyOf(memo.meta), memo);
     if (doc) {
       try {
-        slot = await this.resolve(doc, doc.activeFrame, slots);
+        slot = await this.resolve(doc, doc.activeFrame, slots,
+          remote ? async (key) => remote.frames.get(frameKeyString(key)) ?? null :
+            (key) => store.getFrame(doc.projectId, doc.documentId, key));
       } catch (err) {
         failure = err;
       }
     }
-    if (gen !== this.gen || this.disposed) return;
+    if (gen !== this.gen || this.disposed || load.signal.aborted) return;
+    if (this.projectLoad === load) this.projectLoad = null;
     if (this.active?.id !== project.id) this.documentSlots.clear();
     this.active = project;
+    this.remoteFile = remote;
+    this.accessSuspended.delete(pid);
     this.documents = documents;
     const shown = rows ? new Set(rows.filter((r) => r.cached).map((r) => r.id)) : null;
     this.parts = shown ? parts.filter((p) => shown.has(p.id)) : parts;
@@ -1465,7 +1934,8 @@ export class ProjectSession {
       // 깨진 저장본을 빈 캔버스로 덮어쓰지 않도록 프레임을 열지 않는다(저장 대상 없음, §2.6).
       this.onError(RESTORE_FAILED + ': ' + message(failure));
     this.notify();
-    if (refresh && linked && cloud === this.cloud) this.refreshActive(project.id);
+    this.editor.setReadonly(this.readOnlyProject);
+    if (refresh && linked && !readOnlyRemote && cloud === this.cloud) this.refreshActive(project.id);
   }
 
   /** 편집기 내용이 바뀌었다는 신호. 디바운스 뒤 저장한다. */
@@ -1503,11 +1973,30 @@ export class ProjectSession {
     return this.flush();
   }
 
-  private async write(): Promise<boolean> {
+  private async keepDraft(pid: string) {
+    const slot = this.frame;
+    if (this.active?.id !== pid || !slot) return;
+    const userId = this.links.get(pid)?.userId;
+    if (userId) await this.need().preserveCollaborationFrame(this.recordDraft(slot), userId);
+  }
+
+  private recordDraft(slot: Slot): FrameRecord {
+    const { board, nodes } = this.editor;
+    return {
+      ...slot.meta,
+      board: board ? serializeBoard(board) : null,
+      nodes: board ? nodes.map(serializeLeaf) : [],
+      groups: board ? this.editor.groupList() : [],
+      revision: slot.revision,
+      updatedAt: Date.now(),
+    };
+  }
+
+  private async write(holding = false): Promise<boolean> {
     const project = this.active,
       store = this.store,
       slot = this.frame;
-    if (!project || !store || !slot) return true;
+    if (!project || !store || !slot || (!holding && !this.canWriteProject(project.id))) return true;
     // 이력 미리보기의 캔버스는 저장 대상이 아니다. 보기 전에 flush했으므로 쓸 것이 없다.
     if (this.historyView) return true;
     const { board, nodes } = this.editor;
@@ -1515,14 +2004,7 @@ export class ProjectSession {
     if (this.status === 'conflict') return false;
     let record: FrameRecord;
     try {
-      record = {
-        ...slot.meta,
-        board: board ? serializeBoard(board) : null,
-        nodes: board ? nodes.map(serializeLeaf) : [],
-        groups: board ? this.editor.groupList() : [],
-        revision: slot.revision,
-        updatedAt: Date.now(),
-      };
+      record = this.recordDraft(slot);
     } catch (err) {
       this.status = 'error';
       this.onError(message(err));
@@ -1533,9 +2015,10 @@ export class ProjectSession {
     this.status = 'saving';
     this.notify();
     try {
-      const revision = await store.putFrame(record, slot.revision);
+      const userId = this.links.get(project.id)?.userId;
+      const revision = await store.putFrame(record, slot.revision, userId ? { userId, holding } : undefined);
       // 로컬 커밋이 끝났으니 반영 줄에 알린다(프레임이 바뀌었어도 커밋된 내용은 올려야 한다, E1).
-      this.cloud?.sync.saved(project.id, record.documentId);
+      if (!holding) this.cloud?.sync.saved(project.id, record.documentId);
       if (token !== this.token) return true;
       slot.revision = revision;
       this.saved = { board, nodes };
@@ -1545,7 +2028,7 @@ export class ProjectSession {
         this.documents = this.documents.map((row) => row.documentId === record.documentId
           ? { ...row, updatedAt: Math.max(row.updatedAt, record.updatedAt) } : row)
           .sort((a, b) => b.updatedAt - a.updatedAt || (a.documentId < b.documentId ? -1 : 1));
-      if (board) this.queueThumb(project.id, slot.meta.documentId, slot.meta, revision, board, nodes);
+      if (board && !holding) this.queueThumb(project.id, slot.meta.documentId, slot.meta, revision, board, nodes);
       this.status =
         this.editor.board === board && this.editor.nodes === nodes ? 'saved' : 'pending';
       return true;
@@ -1580,7 +2063,7 @@ export class ProjectSession {
     const doc = this.doc,
       current = this.frameKey,
       target: FrameKey = { variantId, stateId };
-    if (!doc || doc.kind !== 'spec' || this.switching || this.busy || this.editor.locked) return Promise.resolve(false);
+    if (!doc || doc.kind !== 'spec' || this.switching || this.busy || this.editor.locked || this.collaborationBlocked) return Promise.resolve(false);
     if (!doc.variants.some((v) => v.id === variantId && v.stateIds.includes(stateId)))
       return Promise.resolve(false);
     if (this.frame && current && same(current, target)) return Promise.resolve(true);
@@ -1613,7 +2096,7 @@ export class ProjectSession {
         }
         if (this.disposed || this.doc !== doc || token !== this.token) return false;
         // 활성 키가 커밋되기 전에는 캔버스·이력·선택을 바꾸지 않는다.
-        if (persist && this.store) {
+        if (persist && this.store && !this.remoteFile) {
           try {
             await this.store.putActiveFrame(doc.projectId, doc.documentId, target);
           } catch (err) {
@@ -1641,6 +2124,7 @@ export class ProjectSession {
   async persistActive(): Promise<boolean> {
     const doc = this.doc,
       key = this.frameKey;
+    if (this.remoteFile || this.readOnlyProject) return !this.collaborationBlocked;
     if (!doc || doc.kind !== 'spec' || !this.frame || !key || this.busy || this.switching)
       return false;
     return (await this.run(async (gen) => {
@@ -1661,9 +2145,8 @@ export class ProjectSession {
     const keys = targets.flatMap((v) =>
       v.stateIds.map((id): FrameKey => ({ variantId: v.id, stateId: id }))
     );
-    const records = this.store
-      ? await this.store.getFrames(doc.projectId, doc.documentId, keys)
-      : [];
+    const records = this.remoteFile ? [...this.remoteFile.frames.values()] :
+      this.store ? await this.store.getFrames(doc.projectId, doc.documentId, keys) : [];
     const byKey = new Map(records.map((r) => [keyOf(r), r]));
     const slots = new Map(this.slots);
     const read = async (k: FrameKey) => byKey.get(keyOf(k)) ?? null;
@@ -1702,7 +2185,7 @@ export class ProjectSession {
   private async replace(document: ImportedDocument, signal: AbortSignal, addAtGeneration?: number) {
     const project = this.active,
       store = this.store;
-    if (store && !project) return false;
+    if (store && !project || project && !this.canWriteProject(project.id)) return false;
     const projectId = project?.id ?? '';
     const add = addAtGeneration !== undefined;
     clearTimeout(this.timer);
@@ -1882,6 +2365,7 @@ export class ProjectSession {
     this.partsCtl?.abort();
     this.thumbCtl.abort();
     this.releaseEdit();
+    this.closeAccessBus();
     this.disposed = true;
     this.gen++;
     this.documentJob?.abort();

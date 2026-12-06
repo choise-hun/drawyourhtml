@@ -13,6 +13,11 @@ export type HomeItem = {
   updatedAt: number;
   /** 앱이 만든 PNG data URL만(그 밖의 값은 자리 표시) */
   thumb?: string;
+  share?: boolean;
+  readOnly?: boolean;
+  canDelete?: boolean;
+  initials?: string[];
+  memberCount?: number;
 };
 type Scope = 'all' | 'cloud' | 'device';
 type Sort = 'updated' | 'name' | 'created';
@@ -56,6 +61,7 @@ export function HomeView({
   onUpload,
   onDelete,
   onRetryList,
+  onShare,
 }: {
   items: HomeItem[];
   signedIn: boolean;
@@ -74,6 +80,7 @@ export function HomeView({
   onUpload: (id: string) => void;
   onDelete: (id: string) => void;
   onRetryList: () => void;
+  onShare: (id: string, trigger: HTMLElement | null) => void;
 }) {
   const [query, setQuery] = useState(''),
     [scope, setScope] = useState<Scope>('all'),
@@ -102,10 +109,15 @@ export function HomeView({
   const target = menu && items.find((it) => it.id === menu.id);
 
   function entries(it: HomeItem): MenuEntry[] {
-    if (it.kind === 'remote' || it.kind === 'blocked')
-      return [{ type: 'item', label: '열기', disabled: it.kind === 'blocked' || locked, onSelect: () => onOpen(it.id) }];
+    const open: MenuEntry = {
+      type: 'item', label: '열기', disabled: it.kind === 'blocked' || locked, onSelect: () => onOpen(it.id),
+    };
+    const share: MenuEntry[] = it.share ? [{
+      type: 'item', label: '공유…', onSelect: () => onShare(it.id, menu?.returnTo ?? null),
+    }] : [];
+    if (it.kind === 'remote' || it.kind === 'blocked' || it.readOnly) return [open, ...share];
     return [
-      { type: 'item', label: '열기', disabled: locked, onSelect: () => onOpen(it.id) },
+      open, ...share,
       {
         type: 'item',
         label: '이름 수정',
@@ -126,7 +138,7 @@ export function HomeView({
       {
         type: 'item',
         label: '삭제',
-        disabled: locked || !canDelete,
+        disabled: locked || !canDelete || it.canDelete === false,
         title: canDelete ? undefined : '마지막 프로젝트는 삭제할 수 없어요',
         onSelect: () => onDelete(it.id),
       },
@@ -201,6 +213,10 @@ export function HomeView({
           <Svg>{Icon.kebab}</Svg>
         </button>
         </div>
+        {!!it.initials?.length && <div className="home-share-initials" aria-label={it.memberCount + '명과 공유'}>
+          {it.initials.map((initial, index) => <span key={index}>{initial}</span>)}
+          {(it.memberCount ?? 0) > it.initials.length && <span>+{it.memberCount! - it.initials.length}</span>}
+        </div>}
         {busy && (
           <div className="home-state" role="status">
             <span>

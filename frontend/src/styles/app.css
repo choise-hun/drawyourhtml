@@ -1853,3 +1853,65 @@ aside.history {
     min-height: 44px;
   }
 }
+
+/* F7 통합 공유 창 */
+.sharing-dialog {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-arch);
+  background: var(--lit);
+  color: var(--ink);
+}
+.sharing-dialog::backdrop { background: color-mix(in srgb, var(--strong) 34%, transparent); }
+.sharing-dialog h2, .sharing-dialog h3, .sharing-dialog p { margin: 0; }
+.sharing-dialog h2 { font-size: 17px; font-weight: 500; }
+.sharing-dialog h3 { font-size: 13px; font-weight: 500; margin-bottom: 8px; }
+.sharing-dialog p, .share-presence, .share-person small { color: var(--muted); }
+.sharing-dialog > * + * { margin-top: 12px; }
+.sharing-dialog > p { margin-top: 12px; }
+.share-head, .share-person { display: flex; align-items: center; gap: 8px; }
+.share-head > :first-child, .share-person > :first-child { margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+.share-presence { font-size: 12px; }
+.sharing-dialog button, .sharing-dialog input, .sharing-dialog select {
+  min-height: 36px;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-pill);
+  padding: 0 10px;
+  font: inherit;
+}
+.sharing-dialog input, .sharing-dialog select { background: var(--lit); color: var(--ink); }
+.sharing-dialog .primary { background: var(--strong); color: var(--paper); }
+.sharing-dialog .primary:disabled { opacity: 0.55; }
+.share-head button { min-width: 36px; }
+.share-invite { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.share-invite label { grid-column: 1 / -1; }
+.share-person { min-height: 48px; border-top: 1px solid var(--seam); padding: 6px 0; }
+.share-person small { display: block; }
+.share-feedback { padding: 8px; background: var(--panel); border: 1px solid var(--seam); border-radius: var(--radius-info); }
+.invite-actions { display: flex; gap: 8px; }
+.home-share-initials { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px; }
+.home-share-initials span {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+}
+.collaboration-locked .editor-area { visibility: hidden; }
+.collaboration-offline {
+  position: absolute;
+  inset: 48px 0 0;
+  display: grid;
+  place-content: center;
+  justify-items: start;
+  gap: 8px;
+}
+.collaboration-offline h2, .collaboration-offline p { margin: 0; }
+.collaboration-band { justify-content: space-between; }

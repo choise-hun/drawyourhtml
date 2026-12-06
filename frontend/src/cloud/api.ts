@@ -54,6 +54,15 @@ export type ProjectDto = {
   updatedAt: string;
   documentId: string | null;
 };
+export type InviteRole = 'editor' | 'viewer';
+export type SharingMember = {
+  userId: string; displayName: string; role: ProjectDto['role']; version: string;
+};
+export type SharingInvite = {
+  invitationId: string; email: string; role: InviteRole;
+  createdAt: string; expiresAt: string; status: 'queued' | 'sent' | 'failed';
+};
+export type Sharing = { members: SharingMember[]; invites: SharingInvite[] };
 export type VariantDto = { id: 'A' | 'B' | 'C'; label: string; recommended: boolean; stateIds: string[]; stateLabels: string[] };
 export type FrameSummary = FrameKey & {
   label: string;
@@ -248,6 +257,51 @@ export class CloudApi {
     return res;
   }
 
+  async getSharing(pid: string, signal: AbortSignal): Promise<Sharing> {
+    return (await this.call({ method: 'GET', path: '/projects/' + seg(pid) + '/sharing', signal })).json();
+  }
+
+  async invite(pid: string, json: { invitationId: string; email: string; role: InviteRole }, signal: AbortSignal) {
+    await this.call({ method: 'POST', path: '/projects/' + seg(pid) + '/invitations', json, signal });
+  }
+
+  async cancelInvite(pid: string, id: string, signal: AbortSignal) {
+    await this.call({ method: 'DELETE', path: '/projects/' + seg(pid) + '/invitations/' + seg(id), signal });
+  }
+
+  async acceptInvite(token: string, signal: AbortSignal): Promise<{ projectId: string; role: ProjectDto['role'] }> {
+    return (await this.call({ method: 'POST', path: '/invitations/accept', json: { token }, signal })).json();
+  }
+
+  async changeMember(pid: string, member: SharingMember, role: InviteRole, signal: AbortSignal) {
+    await this.call({
+      method: 'PATCH', path: '/projects/' + seg(pid) + '/members/' + seg(member.userId),
+      json: { role, expectedVersion: member.version }, signal,
+    });
+  }
+
+  async removeMember(pid: string, member: SharingMember, signal: AbortSignal) {
+    await this.call({
+      method: 'DELETE', path: '/projects/' + seg(pid) + '/members/' + seg(member.userId) +
+        '?expectedVersion=' + seg(member.version), signal,
+    });
+  }
+
+  realtimeUrl(): URL {
+    const url = new URL(this.base + '/realtime');
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (url.username || url.password || url.search || url.hash) throw new Error('실시간 연결 주소가 올바르지 않아요.');
+    if (url.protocol === 'https:') url.protocol = 'wss:';
+    else if (import.meta.env.DEV && local && url.protocol === 'http:') url.protocol = 'ws:';
+    else throw new Error('실시간 연결에 HTTPS가 필요해요.');
+    return url;
+  }
+
+  async createRealtimeTicket(projectId: string, signal: AbortSignal): Promise<{ ticket: string; expiresAt: string }> {
+    const res = await this.call({ method: 'POST', path: '/projects/' + seg(projectId) + '/realtime-ticket', signal });
+    return await res.json();
+  }
+
   /** T2: 폐기 제외, 최신순 */
   async listTokens(signal?: AbortSignal): Promise<McpToken[]> {
     const res = await this.call({ method: 'GET', path: '/mcp/tokens', signal });
@@ -292,8 +346,8 @@ export class CloudApi {
     const res = await this.call({ method: 'POST', path: '/projects', json: { id, name }, signal });
     return { created: res.status === 201 };
   }
-  async renameProject(id: string, name: string) {
-    await this.call({ method: 'PATCH', path: '/projects/' + id, json: { name } });
+  async renameProject(id: string, name: string, signal?: AbortSignal) {
+    await this.call({ method: 'PATCH', path: '/projects/' + id, json: { name }, signal });
   }
   async deleteProject(id: string) {
     await this.call({ method: 'DELETE', path: '/projects/' + id });

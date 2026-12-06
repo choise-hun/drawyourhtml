@@ -299,7 +299,7 @@ test('PR23 로그인한 탭에서 다른 계정의 OAuth 완료를 반영한다'
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
   const other = await context.newPage();
-  await installFakeCloud(other);
+  await installFakeCloud(other, cloud);
   await other.goto('/');
   await idle(other);
   await other.evaluate(() => localStorage.setItem('dyh-fake-user', 'u2'));
@@ -930,6 +930,98 @@ function readIdb(p) {
     return out;
   });
 }
+
+test('F7 재부팅하면 활성 탭을 유지하며 비활성 editor의 pending을 권한 확인 뒤 재전송한다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const project = cloud.projects.get(pid);
+  project.role = 'editor';
+  await page.reload();
+  await expect.poll(async () => (await readIdb(page)).links.find((row) => row.projectId === pid)?.role).toBe('editor');
+  expect(await idle(page)).toBe(pid);
+  await hook(page, 'retryUnit', 1e7);
+
+  let rejectWrite = true;
+  const writes = () => cloud.log.filter((row) => isR9(row) && row.path.startsWith(`/projects/${pid}/`));
+  cloud.hooks.push((row) => rejectWrite && isR9(row) ? 'drop-before' : undefined);
+  await nudge(page);
+  await expect(badge(page)).toHaveText(OFFLINE);
+  const storedSync = async () => (await readIdb(page)).sync.find((row) => row.projectId === pid);
+  const { pending } = await storedSync();
+  expect(writes().map((row) => row.body)).toEqual([pending.body]);
+  await createProject(page, '다른 프로젝트');
+  await expect(projectTab(page, '다른 프로젝트')).toHaveAttribute('aria-selected', 'true');
+  const otherId = await idle(page);
+  expect(otherId).not.toBe(pid);
+
+  const permission = Promise.withResolvers();
+  let permissionRequested = false;
+  cloud.beforeResponse = (row) => {
+    if (row.method !== 'GET' || row.path !== `/projects/${pid}`) return;
+    permissionRequested = true;
+    return permission.promise;
+  };
+  rejectWrite = false;
+  try {
+    await page.reload();
+    await expect.poll(() => idle(page)).toBe(otherId);
+    await expect.poll(() => permissionRequested, { message: '비활성 editor의 부팅 시 권한 확인' }).toBe(true);
+    expect(writes()).toHaveLength(1);
+  } finally {
+    permission.resolve();
+  }
+  await expect.poll(storedSync).toMatchObject({ pending: null, serverRevision: pending.baseRevision + 1 });
+  expect(writes().map((row) => row.body)).toEqual([pending.body, pending.body]);
+  expect(writes()[1].user).toBe('u1');
+  expect(await hook(page, 'activeProject')).toBe(otherId);
+});
+
+test('F7 viewer 승격 때 임시 파일 읽기 실패 후 다시 반영할 때까지 편집을 잠근다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  const pid = await loginAndUpload(page);
+  const project = cloud.projects.get(pid);
+  project.role = 'viewer';
+  await page.reload();
+  const masking = page.getByRole('button', { name: '마스킹' });
+  const locked = page.getByRole('heading', { name: '프로젝트 연결이 끊겼어요' });
+  await expect(page.locator('.tabbar')).toContainText('보기 전용이에요');
+  await expect(masking).toBeDisabled();
+  expect(await idle(page)).toBe(pid);
+
+  const framePath = `/projects/${pid}/documents/${project.documentId}/frames/single/default`;
+  const retry = Promise.withResolvers();
+  let reads = 0;
+  await page.route(`http://cloud.test/api/v1${framePath}`, async (route) => {
+    if (route.request().method() === 'GET') {
+      if (++reads === 1) return route.abort('connectionreset');
+      await retry.promise;
+    }
+    return route.fallback();
+  });
+  const recheck = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const sceneX = async () => (await hook(page, 'getScene'))?.nodes[0].bbox.x;
+  project.role = 'editor';
+  const remoteRevision = cloud.bump(pid);
+  const remoteX = project.frames.get('single/default').content.nodes[0].bbox.x;
+  try {
+    const failed = page.waitForEvent('requestfailed', (req) => req.url().endsWith(framePath));
+    await recheck();
+    await failed;
+    expect((await readIdb(page)).links.find((row) => row.projectId === pid)?.role).toBe('editor');
+    await expect(locked).toBeVisible();
+
+    await recheck();
+    await expect.poll(() => reads, { message: '다음 권한 확인에서 편집용 프레임을 다시 읽음' }).toBe(2);
+    await expect(locked).toBeVisible();
+  } finally {
+    retry.resolve();
+  }
+  await expect(masking).toBeEnabled();
+  await expect.poll(sceneX).toBe(remoteX);
+  await nudge(page);
+  await expect.poll(() => project.frames.get('single/default').revision).toBe(remoteRevision + 1);
+});
+
 const optionIds = (p) => hook(p, 'projectList').then((l) => l.map((x) => x.id));
 const remoteCard = (p, id) =>
   p.locator('.home-card').filter({ has: p.locator(`[aria-describedby="home-meta-${id}"]`) });
@@ -1389,13 +1481,19 @@ test('D6: 프록시의 R3 HTML 404 뒤에도 기기의 사본과 연결을 보�
   await expect.poll(async () => (await readIdb(page)).links.find((l) => l.projectId === pid)?.remoteParts).toEqual([]);
   const before = await readIdb(page);
   const base = 'http://cloud.test/api/v1/projects';
-  let checks = 0;
-  await page.route(base, (route) => route.fulfill({
-    json: { projects: [] },
-    headers: { 'Access-Control-Allow-Origin': '*' },
-  }));
+  let missingFromList = false;
+  let sentProxy404 = false;
+  await page.route(base, (route) => {
+    missingFromList = true;
+    return route.fulfill({
+      json: { projects: [] },
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  });
   await page.route(`${base}/${pid}`, (route) => {
-    if (++checks > 1) return route.fallback();
+    // Home의 R1 이전에 시작된 편집기의 협업 권한 조회는 정상 응답을 받는다.
+    if (!missingFromList || sentProxy404) return route.fallback();
+    sentProxy404 = true;
     return route.fulfill({
       status: 404,
       contentType: 'text/html',

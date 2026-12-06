@@ -38,7 +38,8 @@ import java.util.UUID
 data class AuthenticatedUser(
     val id: UUID,
     val email: String,
-    val displayNameHint: String
+    val displayNameHint: String,
+    val expiresAtEpochSecond: Long? = null
 )
 
 /**
@@ -385,7 +386,8 @@ class SupabaseJwtVerifier(private val config: SupabaseAuthConfig) {
         return AuthenticatedUser(
             id = userId,
             email = email,
-            displayNameHint = displayNameHint
+            displayNameHint = displayNameHint,
+            expiresAtEpochSecond = exp
         )
     }
 

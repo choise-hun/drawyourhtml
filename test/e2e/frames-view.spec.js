@@ -320,6 +320,7 @@ test('V2 미리보기는 읽기 전용: 키·캔버스 끌기·파츠 드롭·�
   await expect(views(page).getByRole('button', { name: '편집' })).toHaveAttribute('aria-pressed', 'true');
   expect(await trace(page)).toEqual(before);
   await page.getByRole('button', { name: '실행 취소' }).click();
+  await expect.poll(() => hook(page, 'savesSettled')).toBeGreaterThan(before.saves);
   await preview(page);
   await expect(action(page, '저장')).toHaveCount(1);
 });

@@ -7,6 +7,7 @@ package dyh.support
 import dyh.auth.PatTokens
 import dyh.auth.StaticJwksProvider
 import dyh.auth.SupabaseAuthConfig
+import dyh.collaboration.CollaborationConfig
 import dyh.db.DatabaseConfig
 import dyh.db.DatabaseFactory
 import dyh.db.PersonalAccessTokensTable
@@ -302,7 +303,8 @@ fun ApplicationTestBuilder.configureApiTestApp(
     dbConfig: DatabaseConfig? = TestDb.config,
     authConfig: SupabaseAuthConfig? = TestJwt.authConfig,
     clock: Clock = TestJwt.TEST_CLOCK,
-    planLimits: (Plan) -> PlanLimits = PlanLimits::of
+    planLimits: (Plan) -> PlanLimits = PlanLimits::of,
+    collaborationConfig: CollaborationConfig? = null
 ) {
     application {
         module(
@@ -311,7 +313,8 @@ fun ApplicationTestBuilder.configureApiTestApp(
             allowedOrigins = listOf(TEST_ORIGIN),
             appEnv = "test",
             clock = clock,
-            planLimits = planLimits
+            planLimits = planLimits,
+            collaborationConfig = collaborationConfig
         )
     }
 }

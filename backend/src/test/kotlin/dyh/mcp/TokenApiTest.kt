@@ -161,7 +161,11 @@ class TokenApiTest {
                         VALUES ('$oldConnection','$oldUser','$oldToken','existing',now())""")
                     sql.execute("""INSERT INTO setup_tickets(ticket_hash,user_id,connection_id,expires_at)
                         VALUES (decode(repeat('cd',32),'hex'),'$oldUser','$oldConnection',now())""")
-                    assertEquals(1, DatabaseFactory.migrate(ds).migrationsExecuted)
+                    assertEquals(3, DatabaseFactory.migrate(ds).migrationsExecuted) // V7~V9
+                    sql.executeQuery("SELECT version FROM project_members WHERE project_id='$pid' AND user_id='${owner.id}'").use { rs ->
+                        assertTrue(rs.next())
+                        assertNotNull(rs.getObject(1, UUID::class.java))
+                    }
                     sql.executeQuery("""SELECT c.created_at=c.bound_at AS preserved,s.project_mode,c.project_id
                         FROM agent_connections c JOIN setup_tickets s ON s.connection_id=c.id WHERE c.id='$oldConnection'""").use { rs ->
                         assertTrue(rs.next())

@@ -7,6 +7,12 @@ import dyh.api.NotFoundException
 import dyh.api.respondApiError
 import dyh.auth.SupabaseAuthConfig
 import dyh.auth.SupabaseJwtVerifier
+import dyh.collaboration.CollaborationConfig
+import dyh.collaboration.CollaborationService
+import dyh.collaboration.Realtime
+import dyh.collaboration.installRealtimeHandshake
+import dyh.collaboration.registerCollaborationRoutes
+import dyh.collaboration.registerRealtimeSocket
 import dyh.db.DatabaseConfig
 import dyh.db.DatabaseFactory
 import dyh.mcp.McpServer
@@ -34,6 +40,9 @@ import io.ktor.server.plugins.forwardedheaders.*
 import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import io.ktor.server.websocket.*
+import io.ktor.websocket.ChannelOverflow
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import org.jetbrains.exposed.sql.Database
 import org.slf4j.event.Level
@@ -56,7 +65,8 @@ fun Application.module(
     allowedOrigins: List<String> = parseAllowedOrigins(System.getenv("ALLOWED_ORIGINS")),
     appEnv: String = System.getenv("APP_ENV") ?: "development",
     clock: Clock = Clock.systemUTC(),
-    planLimits: (Plan) -> PlanLimits = PlanLimits::of
+    planLimits: (Plan) -> PlanLimits = PlanLimits::of,
+    collaborationConfig: CollaborationConfig? = CollaborationConfig.fromEnvOrNull(authConfig?.issuer)
 ) {
     // C16: 운영에서 필수 설정이 빠진 리비전은 기동 자체를 실패시켜 트래픽을 받지 않게 한다
     val missing = buildList {
@@ -84,6 +94,21 @@ fun Application.module(
     val userService: UserService? = db?.let { UserService(it, clock) }
     val workspaceService: WorkspaceService? = db?.let { WorkspaceService(it, clock, planLimits) }
     val assetService: AssetService? = db?.let { AssetService(it, clock, planLimits) }
+    val collaboration = if (db != null && userService != null && collaborationConfig != null) {
+        CollaborationService(db, collaborationConfig, userService, clock)
+    } else null
+    val realtime = if (db != null && dbConfig != null && collaboration != null) {
+        Realtime(db, clock).also { it.listen(this, dbConfig, environment.log) }
+    } else null
+    install(WebSockets) {
+        pingPeriodMillis = 25000
+        timeoutMillis = 10000
+        maxFrameSize = 1024
+        channels {
+            incoming = bounded(capacity = 8, onOverflow = ChannelOverflow.CLOSE)
+            outgoing = bounded(capacity = 8, onOverflow = ChannelOverflow.SUSPEND)
+        }
+    }
     val partService: PartService? = db?.let { PartService(it, clock, planLimits) }
     val tokenService: TokenService? = db?.let { TokenService(it, clock) }
     val publishOrigin = System.getenv("PUBLISH_APP_ORIGIN")?.takeIf { it in allowedOrigins }
@@ -136,6 +161,7 @@ fun Application.module(
     install(CallLogging) {
         level = Level.INFO
     }
+    installRealtimeHandshake(realtime, allowedOrigins)
 
     install(ContentNegotiation) {
         json(
@@ -174,6 +200,7 @@ fun Application.module(
             )
         }
         exception<Throwable> { call, cause ->
+            if (cause is CancellationException) throw cause
             call.application.environment.log.error("Unhandled server error", cause)
             call.respondApiError(
                 status = HttpStatusCode.InternalServerError,
@@ -195,6 +222,8 @@ fun Application.module(
         }
 
         registerMeRoutes(jwtVerifier, userService)
+        registerCollaborationRoutes(jwtVerifier, userService, collaboration, realtime)
+        registerRealtimeSocket(realtime, allowedOrigins)
         registerWorkspaceRoutes(jwtVerifier, userService, workspaceService, assetService, partService)
         registerMcpRoutes(jwtVerifier, userService, tokenService, mcpServer, allowedOrigins)
 
