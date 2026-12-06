@@ -22,7 +22,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import java.sql.DriverManager
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 import org.junit.jupiter.api.BeforeEach
 import kotlin.test.*
@@ -190,6 +193,234 @@ class CollaborationApiTest {
         worker.runBatch()
         assertEquals(listOf(first), sent.map { it.invitationId })
         assertEquals(1L, Ws.count("SELECT count(*) FROM project_invitation_mail WHERE invitation_id='$second' AND status='cancelled'"))
+    }
+
+    @Test
+    fun inputValidationConflictsLimitsAndOwnerImmutability() = testApplication {
+        configureApiTestApp(collaborationConfig = CollaborationConfig(keys) { _, _ -> error("Unexpected verification") })
+        val owner = TestUser.create("owner")
+        val (project) = client.projectWithDoc(owner)
+        val (otherProject) = client.projectWithDoc(owner)
+        val path = "/api/v1/projects/$project"
+
+        // A02: 415, 413, 400 INVALID_INPUT(path) and zero side effects
+        val wrongType = client.post("$path/invitations") {
+            bearerAuth(TestJwt.token(owner.id))
+            contentType(ContentType.Text.Plain)
+            setBody("not json")
+        }
+        assertStandardError(wrongType.expect(HttpStatusCode.UnsupportedMediaType), "UNSUPPORTED_MEDIA_TYPE")
+
+        val oversized = client.post("$path/invitations") {
+            bearerAuth(TestJwt.token(owner.id))
+            contentType(ContentType.Application.Json)
+            setBody("""{"invitationId":"${UUID.randomUUID()}","email":"${"a".repeat(4200)}@example.com","role":"viewer"}""")
+        }
+        assertStandardError(oversized.expect(HttpStatusCode.PayloadTooLarge), "PAYLOAD_TOO_LARGE")
+
+        val extraField = client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+            put("invitationId", UUID.randomUUID().toString())
+            put("email", "ok@example.com")
+            put("role", "viewer")
+            put("extra", "nope")
+        })
+        assertEquals("extra", assertStandardError(extraField.expect(HttpStatusCode.BadRequest), "INVALID_INPUT")["detail"]?.jsonObject?.text("path"))
+
+        val badEmail = client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+            put("invitationId", UUID.randomUUID().toString())
+            put("email", "bad@@example.com")
+            put("role", "viewer")
+        })
+        assertEquals("email", assertStandardError(badEmail.expect(HttpStatusCode.BadRequest), "INVALID_INPUT")["detail"]?.jsonObject?.text("path"))
+
+        val ownerRole = client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+            put("invitationId", UUID.randomUUID().toString())
+            put("email", "ok@example.com")
+            put("role", "owner")
+        })
+        assertEquals("role", assertStandardError(ownerRole.expect(HttpStatusCode.BadRequest), "INVALID_INPUT")["detail"]?.jsonObject?.text("path"))
+
+        val badId = client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+            put("invitationId", "not-a-uuid")
+            put("email", "ok@example.com")
+            put("role", "viewer")
+        })
+        assertEquals("invitationId", assertStandardError(badId.expect(HttpStatusCode.BadRequest), "INVALID_INPUT")["detail"]?.jsonObject?.text("path"))
+        assertEquals(0L, Ws.count("SELECT count(*) FROM project_invitations"))
+
+        // A05: OWNER_IMMUTABLE and MEMBER_NOT_FOUND
+        val ownerMember = Ws.body(client.call(HttpMethod.Get, "$path/sharing", owner).expect(HttpStatusCode.OK))
+            .getValue("members").jsonArray.single().jsonObject
+        val ownerVersion = checkNotNull(ownerMember.text("version"))
+        assertStandardError(
+            client.call(HttpMethod.Patch, "$path/members/${owner.id}", owner, buildJsonObject {
+                put("role", "viewer")
+                put("expectedVersion", ownerVersion)
+            }).expect(HttpStatusCode.Conflict),
+            "OWNER_IMMUTABLE",
+        )
+        assertStandardError(
+            client.call(HttpMethod.Delete, "$path/members/${owner.id}?expectedVersion=$ownerVersion", owner)
+                .expect(HttpStatusCode.Conflict),
+            "OWNER_IMMUTABLE",
+        )
+        assertStandardError(
+            client.call(HttpMethod.Patch, "$path/members/${UUID.randomUUID()}", owner, buildJsonObject {
+                put("role", "viewer")
+                put("expectedVersion", UUID.randomUUID().toString())
+            }).expect(HttpStatusCode.NotFound),
+            "MEMBER_NOT_FOUND",
+        )
+
+        // A03: REQUEST_ID_CONFLICT (same project/diff input & other project), INVITE_PENDING, INVITE_CLOSED, daily limit 429
+        val id1 = UUID.randomUUID()
+        client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+            put("invitationId", id1.toString())
+            put("email", "one@example.com")
+            put("role", "viewer")
+        }).expect(HttpStatusCode.Created)
+        assertStandardError(
+            client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+                put("invitationId", id1.toString())
+                put("email", "one@example.com")
+                put("role", "editor")
+            }).expect(HttpStatusCode.Conflict),
+            "REQUEST_ID_CONFLICT",
+        )
+        assertStandardError(
+            client.call(HttpMethod.Post, "/api/v1/projects/$otherProject/invitations", owner, buildJsonObject {
+                put("invitationId", id1.toString())
+                put("email", "one@example.com")
+                put("role", "viewer")
+            }).expect(HttpStatusCode.Conflict),
+            "REQUEST_ID_CONFLICT",
+        )
+        assertStandardError(
+            client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+                put("invitationId", UUID.randomUUID().toString())
+                put("email", "ONE@example.com")
+                put("role", "editor")
+            }).expect(HttpStatusCode.Conflict),
+            "INVITE_PENDING",
+        )
+        client.call(HttpMethod.Delete, "$path/invitations/$id1", owner).expect(HttpStatusCode.NoContent)
+        assertStandardError(
+            client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+                put("invitationId", id1.toString())
+                put("email", "one@example.com")
+                put("role", "viewer")
+            }).expect(HttpStatusCode.Conflict),
+            "INVITE_CLOSED",
+        )
+
+        // Issue remaining 19 invitations to hit daily 20 limit across projects
+        repeat(19) { idx ->
+            client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+                put("invitationId", UUID.randomUUID().toString())
+                put("email", "user$idx@example.com")
+                put("role", "viewer")
+            }).expect(HttpStatusCode.Created)
+        }
+        val limited = client.call(HttpMethod.Post, "/api/v1/projects/$otherProject/invitations", owner, buildJsonObject {
+            put("invitationId", UUID.randomUUID().toString())
+            put("email", "overlimit@example.com")
+            put("role", "viewer")
+        })
+        assertStandardError(limited.expect(HttpStatusCode.TooManyRequests), "COLLAB_LIMIT")
+        assertNotNull(limited.headers[HttpHeaders.RetryAfter]?.toLongOrNull())
+    }
+
+    @Test
+    fun invitationMailWorkerRetryFailureLeaseRecoveryAndExpiry() = testApplication {
+        configureApiTestApp(collaborationConfig = CollaborationConfig(keys) { _, _ -> error("Unexpected verification") })
+        val owner = TestUser.create("owner")
+        val (project) = client.projectWithDoc(owner)
+        val path = "/api/v1/projects/$project"
+
+        var now = TestJwt.TEST_CLOCK.instant()
+        val mutableClock = object : Clock() {
+            override fun getZone() = ZoneOffset.UTC
+            override fun withZone(zone: java.time.ZoneId?) = this
+            override fun instant(): Instant = now
+        }
+
+        // 1) RETRY 5 times -> failed
+        val retryId = UUID.randomUUID()
+        client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+            put("invitationId", retryId.toString())
+            put("email", "retry@example.com")
+            put("role", "viewer")
+        }).expect(HttpStatusCode.Created)
+        var attempts = 0
+        val retryWorker = InvitationMailWorker(
+            TestDb.database, keys, "https://app.example.com",
+            object : InvitationMailSender {
+                override val idempotencyWindow = Duration.ofHours(24)
+                override suspend fun send(mail: InvitationMail): InvitationMailResult {
+                    attempts++
+                    return InvitationMailResult.RETRY
+                }
+            },
+            mutableClock,
+        )
+        val stepSeconds = listOf(0L, 11L, 61L, 301L, 1801L)
+        for ((idx, advance) in stepSeconds.withIndex()) {
+            now = now.plusSeconds(advance)
+            retryWorker.runBatch()
+            assertEquals(idx + 1, attempts)
+            val expectedStatus = if (idx < 4) "queued" else "failed"
+            assertEquals(
+                1L,
+                Ws.count("SELECT count(*) FROM project_invitation_mail WHERE invitation_id='$retryId' AND status='$expectedStatus' AND attempt_count=${idx + 1}"),
+            )
+        }
+
+        // 2) Expired lease recovery -> reclaimed and sent
+        val recoverId = UUID.randomUUID()
+        client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+            put("invitationId", recoverId.toString())
+            put("email", "recover@example.com")
+            put("role", "viewer")
+        }).expect(HttpStatusCode.Created)
+        DriverManager.getConnection(TestDb.config.jdbcUrl, TestDb.config.username, TestDb.config.password).use { conn ->
+            conn.schema = "dyh"
+            conn.prepareStatement(
+                "UPDATE project_invitation_mail SET status='sending', attempt_count=1, lease_id=?, lease_until=?, first_attempt_at=? WHERE invitation_id=?",
+            ).use { stmt ->
+                stmt.setObject(1, UUID.randomUUID())
+                stmt.setObject(2, java.time.OffsetDateTime.ofInstant(now.minusSeconds(1), ZoneOffset.UTC))
+                stmt.setObject(3, java.time.OffsetDateTime.ofInstant(now.minusSeconds(31), ZoneOffset.UTC))
+                stmt.setObject(4, recoverId)
+                assertEquals(1, stmt.executeUpdate())
+            }
+        }
+        val sentIds = mutableListOf<UUID>()
+        val okWorker = InvitationMailWorker(
+            TestDb.database, keys, "https://app.example.com",
+            object : InvitationMailSender {
+                override val idempotencyWindow = Duration.ofHours(24)
+                override suspend fun send(mail: InvitationMail): InvitationMailResult {
+                    sentIds.add(mail.invitationId)
+                    return InvitationMailResult.SENT
+                }
+            },
+            mutableClock,
+        )
+        okWorker.runBatch()
+        assertEquals(listOf(recoverId), sentIds)
+        assertEquals(1L, Ws.count("SELECT count(*) FROM project_invitation_mail WHERE invitation_id='$recoverId' AND status='sent' AND attempt_count=2"))
+
+        // 3) Expired invitation -> cancelled without sending
+        val expiredId = UUID.randomUUID()
+        client.call(HttpMethod.Post, "$path/invitations", owner, buildJsonObject {
+            put("invitationId", expiredId.toString())
+            put("email", "expired@example.com")
+            put("role", "viewer")
+        }).expect(HttpStatusCode.Created)
+        now = now.plus(Duration.ofDays(8))
+        okWorker.runBatch()
+        assertEquals(listOf(recoverId), sentIds)
+        assertEquals(1L, Ws.count("SELECT count(*) FROM project_invitation_mail WHERE invitation_id='$expiredId' AND status='cancelled'"))
     }
 
     private fun invitation(id: UUID) = buildJsonObject {

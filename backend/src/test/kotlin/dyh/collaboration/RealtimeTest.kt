@@ -169,6 +169,41 @@ class RealtimeTest {
         }
     }
 
+    @Test
+    fun protocolErrorsRejectBinaryMalformedAndUnexpectedFrames() = testApplication {
+        configureApiTestApp(collaborationConfig = config)
+        val owner = TestUser.create("owner")
+        val project = client.projectWithDoc(owner).pid
+        val ws = createClient { install(WebSockets) }
+        // Wait for listener readiness
+        val validTicket = client.obtainTicket(project, owner)
+
+        // Binary frame before auth -> 1003
+        ws.connect().useSocket { socket ->
+            socket.send(Frame.Binary(true, byteArrayOf(1, 2, 3)))
+            assertNull(withTimeout(5000) { socket.incoming.receiveCatching().getOrNull() })
+            assertEquals(1003, withTimeout(5000) { socket.closeReason.await()?.code?.toInt() })
+        }
+
+        // Malformed auth JSON -> 1008
+        ws.connect().useSocket { socket ->
+            socket.send(Frame.Text("""{"type":"auth","ticket":"bad","extra":1}"""))
+            assertNull(withTimeout(5000) { socket.incoming.receiveCatching().getOrNull() })
+            assertEquals(1008, withTimeout(5000) { socket.closeReason.await()?.code?.toInt() })
+        }
+
+        // Unexpected client message after ready -> 1008
+        ws.connect().useSocket { socket ->
+            socket.auth(validTicket)
+            assertEquals("ready", socket.next().text("type"))
+            socket.send(Frame.Text("""{"type":"auth","ticket":"$validTicket"}"""))
+            while (withTimeout(5000) { socket.incoming.receiveCatching().getOrNull() } != null) {
+                // drain initial presence if queued before close
+            }
+            assertEquals(1008, withTimeout(5000) { socket.closeReason.await()?.code?.toInt() })
+        }
+    }
+
     private fun dbConnection() = TestDb.config.let {
         DriverManager.getConnection(it.jdbcUrl, it.username, it.password).apply { schema = "dyh" }
     }
