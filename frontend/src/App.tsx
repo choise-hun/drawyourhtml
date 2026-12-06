@@ -351,7 +351,6 @@ export function App() {
       setConflict(null);
       setInline(null);
       setWarnings(false);
-      setHistory(false);
       // 프로젝트를 바꾸면 편집 모드로 연다(F4-3 §1). 진행 중인 동작·비교 결과도 버린다.
       actionSeq.current++;
       compareSeq.current++;
@@ -456,6 +455,7 @@ export function App() {
         const seq = ++navSeq.current;
         if (fileLink()) setLinkState('loading');
         setUpload(null);
+        setHistory(false);
         setMcp((open) => open?.mode === 'settings' ? open : null);
         await s.setCloud(login);
         if (seq !== navSeq.current) return;
@@ -528,10 +528,11 @@ export function App() {
     const hide = () => {
       if (document.visibilityState === 'hidden') void s.flush();
     };
-    // F6-3 E5: 창이 다시 보이면 활성 클라우드 프로젝트 갱신(AI가 쓴 revision 반영, 5초 간격은 세션이 지킨다)
+    // F6-3 E5: 창이 다시 보이면 소유자의 활성 프로젝트를 갱신한다(최소 간격 5초).
     const back = () => {
       if (document.visibilityState !== 'visible') return;
       if (viewRef.current === 'home') void s.refreshList();
+      else void s.refreshOnReturn();
     };
     // 원격 프로젝트를 받는 중 Esc는 대기 중인 읽기를 취소한다(§9).
     const escape = (ev: KeyboardEvent) => {
@@ -1500,8 +1501,9 @@ export function App() {
       active?.id === sharing.pid && s?.linkOf(sharing.pid) && active);
   const visibleShare = shareTarget ? sharing : null;
   const pid = home ? visibleShare?.pid ?? null : active && s?.linkOf(active.id) ? active.id : null;
+  const ownerEditor = !home && s?.linkOf(pid ?? undefined)?.role === 'owner';
   const collaboration = useCollaboration(cloudApi, pid, home ? '' : s?.fileContext() + '/' +
-    (s?.frameKey?.variantId ?? '') + '/' + (s?.frameKey?.stateId ?? ''), (signal, lock) =>
+    (s?.frameKey?.variantId ?? '') + '/' + (s?.frameKey?.stateId ?? ''), ownerEditor, (signal, lock) =>
       s && pid ? s.checkCollaboration(pid, signal, lock) : Promise.resolve(false));
   const collaborationBlocked = !!s?.collaborationBlocked ||
     !!(active && s?.linkOf(active.id) && s.linkOf(active.id)?.role !== 'owner' && !cloudApi);
@@ -1511,6 +1513,7 @@ export function App() {
     s.revokedActive = null;
     ++navSeq.current;
     setTabs((list) => list.filter((id) => id !== denied));
+    setHistory(false);
     setSharing(null);
     setNameAsk(null);
     setView('home');

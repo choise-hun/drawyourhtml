@@ -1389,13 +1389,19 @@ test('D6: 프록시의 R3 HTML 404 뒤에도 기기의 사본과 연결을 보�
   await expect.poll(async () => (await readIdb(page)).links.find((l) => l.projectId === pid)?.remoteParts).toEqual([]);
   const before = await readIdb(page);
   const base = 'http://cloud.test/api/v1/projects';
-  let checks = 0;
-  await page.route(base, (route) => route.fulfill({
-    json: { projects: [] },
-    headers: { 'Access-Control-Allow-Origin': '*' },
-  }));
+  let missingFromList = false;
+  let sentProxy404 = false;
+  await page.route(base, (route) => {
+    missingFromList = true;
+    return route.fulfill({
+      json: { projects: [] },
+      headers: { 'Access-Control-Allow-Origin': '*' },
+    });
+  });
   await page.route(`${base}/${pid}`, (route) => {
-    if (++checks > 1) return route.fallback();
+    // Home의 R1 이전에 시작된 편집기의 협업 권한 조회는 정상 응답을 받는다.
+    if (!missingFromList || sentProxy404) return route.fallback();
+    sentProxy404 = true;
     return route.fulfill({
       status: 404,
       contentType: 'text/html',

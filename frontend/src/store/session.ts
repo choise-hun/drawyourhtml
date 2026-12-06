@@ -266,7 +266,7 @@ export class ProjectSession {
     }
   }
 
-  async checkCollaboration(pid: string, signal: AbortSignal, lock = false) {
+  async checkCollaboration(pid: string, signal: AbortSignal, lock = false, readHead = true) {
     const cloud = this.cloud;
     if (!cloud || signal.aborted || this.revoked.has(pid)) return false;
     const linked = this.linkOf(pid);
@@ -287,6 +287,7 @@ export class ProjectSession {
       if (!linked) return true;
       const changed = await this.validateMember(project, cloud, deadline);
       if (changed === null || signal.aborted || cloud !== this.cloud) return false;
+      if (!readHead) return true;
       const did = this.doc?.documentId;
       const key = this.frameKey;
       if (this.parked || this.active?.id !== pid || !did || !key || !this.isPublishedDocument) return true;
@@ -842,7 +843,7 @@ export class ProjectSession {
   }
 
   /** 열린 클라우드 프로젝트를 서버 최신으로 맞춘다(§5). 깨끗한 프레임·문서만 바꾸고 바뀌면 화면을 다시 연다. */
-  private refreshActive(pid: string): Promise<void> {
+  private refreshActive(pid: string, verifyAccess = false): Promise<void> {
     const cloud = this.cloud;
     if (!cloud || !this.linkOf(pid) || !this.canWriteProject(pid)) return Promise.resolve();
     this.refreshCtl?.abort();
@@ -870,15 +871,21 @@ export class ProjectSession {
           this.editor.setLocked(false);
         }
       }).then((ok) => ok === true);
-    const job = cloud.sync
-      .refresh(pid, ctl.signal, apply, documentId)
-      .then(() => undefined)
-      .catch((err) => {
-        if (ctl.signal.aborted || cloud !== this.cloud || (err as Error)?.name === 'AbortError') return;
-        this.onError(message(err));
-      });
-    void this.refreshParts();
-    return job;
+    const refresh = async () => {
+      // 창 복귀의 R3는 권한만 확인한다. 파일 head는 기존 갱신에서 한 번 읽는다.
+      if (verifyAccess) {
+        const allowed = await this.checkCollaboration(pid, ctl.signal, false, false);
+        if (!allowed || ctl.signal.aborted || cloud !== this.cloud || this.parked ||
+            this.active?.id !== pid || this.doc?.documentId !== documentId || !this.canWriteProject(pid)) return;
+      }
+      const job = cloud.sync.refresh(pid, ctl.signal, apply, documentId);
+      void this.refreshParts();
+      await job;
+    };
+    return refresh().catch((err) => {
+      if (ctl.signal.aborted || cloud !== this.cloud || (err as Error)?.name === 'AbortError') return;
+      this.onError(message(err));
+    });
   }
 
   /** 파츠 탭 재진입·재연결·재시도에서 활성 프로젝트의 목록(R13)만 갱신한다. */
@@ -1048,6 +1055,20 @@ export class ProjectSession {
     });
     if (!target || cloud !== this.cloud || this.active?.id !== pid || this.doc?.documentId !== did || !this.frameKey || !same(this.frameKey, key)) return null;
     return { ...target, dirty: target.dirty || this.unsaved };
+  }
+
+  private lastReturn = -Infinity;
+  /**
+   * F6-3 E5: 창이 다시 보일 때 활성 클라우드 프로젝트의 소유자는 최소 5초 간격으로 자동 갱신한다.
+   * AI가 쓴 새 revision은 기존 갱신 경로(R6/R8)로 받고, 로컬 편집과 겹치면 기존 충돌 처리(그 프레임만 막음)를 따른다.
+   */
+  refreshOnReturn(now = Date.now()): Promise<void> {
+    const pid = this.active?.id;
+    const cloud = this.cloud;
+    if (!pid || this.parked || !cloud || cloud.sync.stopped || this.linkOf(pid)?.role !== 'owner') return Promise.resolve();
+    if (now - this.lastReturn < 5000) return Promise.resolve();
+    this.lastReturn = now;
+    return this.refreshActive(pid, true);
   }
 
   /** 활성 클라우드 프로젝트를 서버 최신으로 맞춘다(이력 409 뒤 `최신 상태 불러오기`) */
@@ -1586,6 +1607,7 @@ export class ProjectSession {
   private bind(login: CloudLogin | null) {
     this.cloud?.sync.dispose();
     this.closeAccessBus();
+    this.lastReturn = -Infinity;
     this.remoteFile = null;
     this.revoked.clear();
     this.revokedActive = null;
@@ -1626,7 +1648,8 @@ export class ProjectSession {
       binding.sync.onReconnect = () => {
         if (binding !== this.cloud) return;
         void this.refreshList();
-        if (!this.parked && this.active && this.linkOf(this.active.id)) void this.recheckMembership(this.active.id, binding);
+        const pid = this.active?.id;
+        if (!this.parked && pid && this.linkOf(pid)?.role === 'owner') void this.refreshActive(pid);
       };
     }
     this.cloud = binding;

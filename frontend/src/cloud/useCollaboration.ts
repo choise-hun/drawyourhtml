@@ -6,10 +6,14 @@ type ChannelState = 'connecting' | 'disconnected' | 'ready' | 'access-check';
 type Check = (signal: AbortSignal, lock: boolean) => Promise<boolean>;
 
 /** The Home sharing window and the editor lease the same single project channel. */
-export function useCollaboration(api: CloudApi | null, pid: string | null, scope: string, check: Check) {
+export function useCollaboration(api: CloudApi | null, pid: string | null, scope: string, ownerEditor: boolean, check: Check) {
   const checkCurrent = useRef(check);
+  const ownerEditing = useRef(ownerEditor);
   const checkAgain = useRef<(() => void) | null>(null);
-  useLayoutEffect(() => { checkCurrent.current = check; });
+  useLayoutEffect(() => {
+    checkCurrent.current = check;
+    ownerEditing.current = ownerEditor;
+  });
   const [channel, setChannel] = useState<{
     api: CloudApi; pid: string; state: ChannelState; presence: string[] | null; pulse: number;
   } | null>(null);
@@ -64,16 +68,22 @@ export function useCollaboration(api: CloudApi | null, pid: string | null, scope
         onPresence: (presence) => update((current) => ({ ...current, presence })),
       });
     }
-    const back = () => {
+    const recheck = () => {
       if (document.visibilityState !== 'visible') return;
       void run().then((ok) => {
         if (ok && needsReconnect && !life.signal.aborted) connect();
       });
     };
+    const back = () => {
+      if (document.visibilityState !== 'visible') return;
+      // The owner editor already refreshes on return and online through ProjectSession.
+      if (!ownerEditing.current) recheck();
+      else if (needsReconnect) connect();
+    };
     setChannel({ api, pid, state: 'connecting', presence: null, pulse: 0 });
     connect();
-    checkAgain.current = back;
-    const timer = setInterval(back, 30000);
+    checkAgain.current = recheck;
+    const timer = setInterval(recheck, 30000);
     window.addEventListener('focus', back);
     window.addEventListener('online', back);
     document.addEventListener('visibilitychange', back);
