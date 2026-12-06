@@ -299,7 +299,7 @@ test('PR23 로그인한 탭에서 다른 계정의 OAuth 완료를 반영한다'
   const cloud = await installFakeCloud(page);
   const pid = await loginAndUpload(page);
   const other = await context.newPage();
-  await installFakeCloud(other);
+  await installFakeCloud(other, cloud);
   await other.goto('/');
   await idle(other);
   await other.evaluate(() => localStorage.setItem('dyh-fake-user', 'u2'));
