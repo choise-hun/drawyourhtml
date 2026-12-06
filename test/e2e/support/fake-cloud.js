@@ -104,7 +104,7 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
   const dto = (p, userId) => ({
     id: p.id,
     name: p.name,
-    role: p.owner === userId ? 'owner' : 'editor',
+    role: p.role ?? (p.owner === userId ? 'owner' : 'editor'),
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
     documentId: p.documentId,
@@ -238,13 +238,14 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
       return {
         connectionId: connection.connectionId, tokenId: connection.tokenId, name: connection.name,
         state: available ? 'bound' : ticket.mode === 'new' ? 'unprovisioned' : 'unavailable', projectId: available ? projectId : null,
-        projectName: available ? project.name : ticket.projectName ?? null, role: available ? 'owner' : null, createdAt: connection.createdAt, boundAt: connection.boundAt,
+        projectName: available ? project.name : ticket.projectName ?? null, role: available ? (project.role ?? 'owner') : null, createdAt: connection.createdAt, boundAt: connection.boundAt,
         connectedAt: connection.connectedAt, lastUsedAt: connection.lastUsedAt,
       };
     };
     if (path === '/mcp/project-setup-tickets' && method === 'POST') {
       const project = state.projects.get(body?.projectId);
       if (body.mode !== 'new' && project?.owner !== user.id) return err(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
+      if (body.mode !== 'new' && project.role === 'viewer') return err(403, 'READ_ONLY', '보기 권한만 있어 바꿀 수 없습니다.');
       const ticket = {
         ticket: 'dyh_ptkt_' + crypto.randomBytes(32).toString('base64url'),
         connectionId: crypto.randomUUID(), mode: body.mode, projectName: body.projectName, projectId: project?.id, userId: user.id,
@@ -262,7 +263,8 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
       const ticket = state.projectTickets.find((t) => t.connectionId === trace[1] && t.userId === user.id);
       if (!ticket) return err(404, 'NOT_FOUND', '연결을 찾을 수 없습니다.');
       const connection = ticket.connection && !ticket.connection.revoked ? projectConnection(ticket) : null;
-      const available = ticket.mode === 'new' || state.projects.get(ticket.projectId)?.owner === user.id;
+      const proj = state.projects.get(ticket.projectId);
+      const available = ticket.mode === 'new' || (proj?.owner === user.id && (connection || proj.role !== 'viewer'));
       const stateName = ticket.connection?.revoked ? 'revoked' : !available ? 'unavailable' :
         connection ? connection.connectedAt ? 'connected' : 'awaiting_client' :
           Date.now() >= Date.parse(ticket.expiresAt) ? 'expired' : 'pending';

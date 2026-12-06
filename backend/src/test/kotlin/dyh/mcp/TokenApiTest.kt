@@ -242,6 +242,69 @@ class TokenApiTest {
         assertEquals("revoked", status().string("state"))
     }
 
+    @Test
+    fun `DEF-039 A3 활성 9개 상태에서 다른 프로젝트 티켓 2건 병렬 교환 상한 직렬화와 삽입 실패 롤백`() = testApplication {
+        configureApiTestApp()
+        val a = TestUser.create("owner")
+        val pid = client.createProject(a, name = "상한·롤백 검증")
+        val tickets = "/api/v1/mcp/project-setup-tickets"
+        suspend fun issue() = client.call(HttpMethod.Post, tickets, a, buildJsonObject {
+            put("mode", "existing")
+            put("projectId", pid.toString())
+        }).json(HttpStatusCode.Created)
+
+        repeat(9) { assertEquals(HttpStatusCode.Created, client.createToken(a, "acc-$it").status) }
+        val first = issue()
+        val second = issue()
+        val race = coroutineScope {
+            listOf(first, second).map { t -> async { t to client.redeem(t.string("ticket"), "Codex") } }.awaitAll()
+        }
+        assertEquals(1, race.count { it.second.status == HttpStatusCode.Created })
+        assertEquals(1, race.count { it.second.status == HttpStatusCode.Conflict })
+        val loser = race.single { it.second.status == HttpStatusCode.Conflict }
+        val limitErr = assertStandardError(loser.second.bodyAsText(), "TOKEN_LIMIT")
+        assertEquals(10, limitErr.getValue("detail").jsonObject.getValue("limit").jsonPrimitive.int)
+        assertEquals(10, activeTokens(a.id))
+        assertEquals(1L, Ws.count("SELECT count(*) FROM agent_connections WHERE user_id = '${a.id}'"))
+        val loserId = loser.first.string("connectionId")
+        assertEquals(1L, Ws.count("SELECT count(*) FROM setup_tickets WHERE connection_id = '$loserId' AND used_at IS NULL"))
+
+        // 계정용 토큰 2개를 폐기해 8개로 줄인 뒤, 아까 막힌 티켓은 아직 소비되지 않아 정상 교환(9개)된다
+        val listed = client.call(HttpMethod.Get, "/api/v1/mcp/tokens", a).json().getValue("tokens").jsonArray
+        for (idx in 0..1) {
+            val id = listed[idx].jsonObject.string("id")
+            assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "/api/v1/mcp/tokens/$id", a).status)
+        }
+        assertEquals(HttpStatusCode.Created, client.redeem(loser.first.string("ticket"), "Cursor").status)
+        assertEquals(9, activeTokens(a.id))
+        assertEquals(2L, Ws.count("SELECT count(*) FROM agent_connections WHERE user_id = '${a.id}'"))
+
+        // agent_connections INSERT 강제 실패 시 setup_tickets 소비와 PAT 삽입까지 원자적으로 롤백된다
+        val third = issue()
+        val thirdId = third.string("connectionId")
+        val thirdRaw = third.string("ticket")
+        transaction(TestDb.database) {
+            exec("CREATE FUNCTION fail_conn_insert() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''forced connection failure''; END'")
+            exec("CREATE TRIGGER trg_fail_conn BEFORE INSERT ON agent_connections FOR EACH ROW EXECUTE FUNCTION fail_conn_insert()")
+        }
+        try {
+            val failed = client.redeem(thirdRaw, "Claude Code")
+            assertEquals(HttpStatusCode.InternalServerError, failed.status)
+            val errText = failed.bodyAsText()
+            assertStandardError(errText, "INTERNAL_ERROR")
+            assertFalse(thirdRaw in errText)
+            assertEquals(9, activeTokens(a.id))
+            assertEquals(2L, Ws.count("SELECT count(*) FROM agent_connections WHERE user_id = '${a.id}'"))
+            assertEquals(1L, Ws.count("SELECT count(*) FROM setup_tickets WHERE connection_id = '$thirdId' AND used_at IS NULL"))
+        } finally {
+            transaction(TestDb.database) { exec("DROP FUNCTION fail_conn_insert() CASCADE") }
+        }
+        val retried = client.redeem(thirdRaw, "Claude Code").json(HttpStatusCode.Created)
+        assertEquals(thirdId, retried.string("connectionId"))
+        assertEquals(10, activeTokens(a.id))
+        assertEquals(3L, Ws.count("SELECT count(*) FROM agent_connections WHERE user_id = '${a.id}'"))
+    }
+
     private fun verifyProjectConnectionLifecycle() = testApplication {
         val clock = MutableClock()
         configureApiTestApp(clock = clock)

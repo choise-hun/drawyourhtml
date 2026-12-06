@@ -409,3 +409,129 @@ test('F9-2 빈 목록에서 발급 실패 뒤 같은 이름으로 재시도하�
   await expect(dialog.getByRole('heading')).toHaveText('연결을 폐기했어요');
   expect(row.revoked).toBe(true);
 });
+
+test('DEF-039 C1 프로젝트 연결 만료·폴링 장애·대상 변경·보기 권한·사용 불가 전이', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const cloud = await installFakeCloud(page);
+  await loginAndUpload(page);
+  const p1 = cloud.projects.values().next().value;
+  p1.name = '알파 프로젝트';
+  const p2Id = '00000000-0000-4000-8000-0000000000b2';
+  const p3Id = '00000000-0000-4000-8000-0000000000b3';
+  cloud.handle('POST', '/projects', cloud.users.u1, { id: p2Id, name: '베타 프로젝트' });
+  cloud.handle('POST', '/projects', cloud.users.u1, { id: p3Id, name: '보기 전용 프로젝트' });
+  const p2 = cloud.projects.get(p2Id);
+  const p3 = cloud.projects.get(p3Id);
+  p3.role = 'viewer';
+
+  const issuePath = '/mcp/project-setup-tickets';
+  const statusPath = (id) => issuePath + '/' + id;
+  await page.evaluate(() => navigator.clipboard.writeText('초기 클립보드'));
+
+  // 1. 대상 변경 중 지연 발급 응답 폐기 (알파 발급 요청 중 뒤로 → 베타 이동)
+  const choose = await openSettings(page, false);
+  await choose.getByRole('button', { name: '알파 프로젝트', exact: true }).click();
+  let entered;
+  let release;
+  const received = new Promise((r) => { entered = r; });
+  const held = new Promise((r) => { release = r; });
+  cloud.beforeResponse = async ({ method, path }) => {
+    if (method === 'POST' && path === issuePath) {
+      entered();
+      await held;
+    }
+  };
+  await page.getByRole('button', { name: '셋업 프롬프트 복사' }).click();
+  await received;
+  await page.getByRole('button', { name: '뒤로' }).click();
+  await page.getByRole('dialog', { name: 'MCP AI 설정' }).getByRole('button', { name: '베타 프로젝트', exact: true }).click();
+  cloud.beforeResponse = null;
+  release();
+  const betaSetup = page.getByRole('dialog', { name: '프로젝트에 AI 연결' });
+  await expect(betaSetup.getByText('베타 프로젝트', { exact: true })).toBeVisible();
+  expect(await clip(page)).toBe('초기 클립보드');
+
+  // 2. 폴링 네트워크 장애(대기 상태·대상 유지) → 복구 → 티켓 만료 → 새 프롬프트 복사(같은 대상·클라이언트)
+  await betaSetup.getByLabel('AI 클라이언트').selectOption('Claude Code');
+  const issued1 = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(issuePath));
+  const initialPoll1 = page.waitForResponse((r) => r.request().method() === 'GET' && r.url().includes(issuePath + '/'));
+  await betaSetup.getByRole('button', { name: '셋업 프롬프트 복사' }).click();
+  const t1 = await (await issued1).json();
+  await initialPoll1;
+  await expect.poll(() => clip(page)).toContain('Claude Code에 연결해 줘');
+  expect(await clip(page)).toContain(p2.id);
+
+  const dropPoll = (entry) => entry.method === 'GET' && entry.path === statusPath(t1.connectionId) ? 'drop-before' : undefined;
+  cloud.hooks.push(dropPoll);
+  await page.getByRole('dialog', { name: '클라이언트에서 연결하기' }).getByRole('button', { name: '연결 확인' }).click();
+  const waiting = page.getByRole('dialog', { name: '클라이언트에서 연결하기' });
+  await expect(waiting.getByRole('alert')).toHaveText('연결 상태를 확인하지 못했어요. 다시 확인하세요.');
+  await expect(waiting.getByText('베타 프로젝트', { exact: true })).toBeVisible();
+  cloud.hooks.pop();
+  const recoveredPoll = page.waitForResponse((r) => r.url().endsWith(statusPath(t1.connectionId)));
+  await waiting.getByRole('button', { name: '연결 확인' }).click();
+  await recoveredPoll;
+  await expect(waiting.getByRole('alert')).toHaveCount(0);
+
+  cloud.projectTickets.find((x) => x.connectionId === t1.connectionId).expiresAt = new Date(Date.now() - 1000).toISOString();
+  const expiredPoll = page.waitForResponse((r) => r.url().endsWith(statusPath(t1.connectionId)));
+  await waiting.getByRole('button', { name: '연결 확인' }).click();
+  await expiredPoll;
+  const expired = page.getByRole('dialog', { name: '프로젝트에 AI 연결' });
+  await expect(expired.getByText('셋업 프롬프트가 만료됐어요. 새 프롬프트를 복사하세요.')).toBeVisible();
+  await expect(expired.getByLabel('AI 클라이언트')).toHaveValue('Claude Code');
+  const issued2 = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith(issuePath));
+  await expired.getByRole('button', { name: '새 프롬프트 복사' }).click();
+  const t2 = await (await issued2).json();
+  expect(t2.connectionId).not.toBe(t1.connectionId);
+  await expect.poll(() => clip(page)).toContain(t2.connectionId);
+
+  // 3. 대기 중 프로젝트 삭제 → unavailable 화면 → 프로젝트 다시 선택
+  cloud.projects.delete(p2.id);
+  const unavailPoll = page.waitForResponse((r) => r.url().endsWith(statusPath(t2.connectionId)));
+  await page.getByRole('dialog', { name: '클라이언트에서 연결하기' }).getByRole('button', { name: '연결 확인' }).click();
+  await unavailPoll;
+  const unavailable = page.getByRole('dialog', { name: '연결을 사용할 수 없어요' });
+  await expect(unavailable.getByText('프로젝트가 삭제됐거나 접근 권한이 바뀌었어요.')).toBeVisible();
+  await unavailable.getByRole('button', { name: '프로젝트 다시 선택' }).click();
+  await expect(page.getByRole('dialog', { name: 'MCP AI 설정' })).toBeVisible();
+
+  // 4. viewer 보기 권한: 연결 없을 때 발급 잠금, 기존 연결 있을 때 읽기 범위 표시·폐기 허용, 삭제된 기존 연결의 시작 화면 폐기
+  await page.getByRole('dialog', { name: 'MCP AI 설정' }).getByRole('button', { name: '보기 전용 프로젝트', exact: true }).click();
+  const viewerSetup = page.getByRole('dialog', { name: '프로젝트에 AI 연결' });
+  await expect(viewerSetup.getByText('이 프로젝트의 시안 파일을 읽을 수 있어요.')).toBeVisible();
+  await expect(viewerSetup.getByText('시안 보기 권한이 있어요')).toBeVisible();
+  await expect(viewerSetup.getByRole('button', { name: '셋업 프롬프트 복사' })).toBeDisabled();
+  await viewerSetup.getByRole('button', { name: '뒤로' }).click();
+
+  // 알파에 연결 1개와 이후 삭제될 연결 1개를 준비하고, 알파 역할을 viewer로 강등
+  const alphaTicket = cloud.handle('POST', issuePath, cloud.users.u1, { mode: 'existing', projectId: p1.id }).body;
+  const alphaConn = cloud.bindProject(alphaTicket.connectionId, 'Codex', true);
+  const goneProjectId = '00000000-0000-4000-8000-0000000000b4';
+  cloud.handle('POST', '/projects', cloud.users.u1, { id: goneProjectId, name: '삭제될 프로젝트' });
+  const goneTicket = cloud.handle('POST', issuePath, cloud.users.u1, { mode: 'existing', projectId: goneProjectId }).body;
+  const goneConn = cloud.bindProject(goneTicket.connectionId, '오래된 연결', true);
+  cloud.projects.delete(goneProjectId);
+  p1.role = 'viewer';
+
+  await page.keyboard.press('Escape');
+  const reopened = await openSettings(page, false);
+  await expect(reopened.getByText('연결을 사용할 수 없어요')).toBeVisible();
+  await reopened.getByRole('button', { name: '오래된 연결 연결 폐기' }).click();
+  await page.getByRole('dialog', { name: '연결을 폐기할까요?' }).getByRole('button', { name: '폐기 확인' }).click();
+  const goneRevoked = page.getByRole('dialog', { name: '연결을 폐기했어요' });
+  await expect(goneRevoked.getByRole('button', { name: '새 연결 준비' })).toHaveCount(0);
+  expect(goneConn.revoked).toBe(true);
+  await goneRevoked.getByRole('button', { name: '닫기' }).click();
+
+  const viewerReopened = await openSettings(page, false);
+  await viewerReopened.getByRole('button', { name: '알파 프로젝트', exact: true }).click();
+  const viewerConns = page.getByRole('dialog', { name: '프로젝트 AI 연결' });
+  await expect(viewerConns.getByText('이 프로젝트의 시안 파일을 읽을 수 있어요.')).toBeVisible();
+  await expect(viewerConns.getByRole('button', { name: '새 연결 준비' })).toHaveCount(0);
+  await viewerConns.getByRole('button', { name: 'Codex 연결 폐기' }).click();
+  await page.getByRole('dialog', { name: '연결을 폐기할까요?' }).getByRole('button', { name: '폐기 확인' }).click();
+  const viewerRevoked = page.getByRole('dialog', { name: '연결을 폐기했어요' });
+  await expect(viewerRevoked.getByRole('button', { name: '새 연결 준비' })).toHaveCount(0);
+  expect(alphaConn.revoked).toBe(true);
+});
