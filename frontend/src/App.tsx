@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useReducer } from 'react';
+import React, { useState, useRef, useEffect, useReducer, useCallback, useLayoutEffect } from 'react';
 import { Textbox } from 'fabric';
 import { Editor } from './canvas/editor';
 import { download, sceneFor, type ExportFrame } from './export/download';
@@ -7,7 +7,7 @@ import { ProjectSession, type CloudLogin, type SaveStatus } from './store/sessio
 import { AccountControl, CloudDialog } from './CloudControls';
 import { cloudConfig } from './cloud/config';
 import { createAuth, LOGIN_FAILED, PROVIDER_KEY, type Auth, type Provider } from './cloud/auth';
-import { CloudApi, fetchMe } from './cloud/api';
+import { CloudApi, fetchMe, type SharingMember } from './cloud/api';
 import { describe, recoverGate, syncClock, type ConflictTarget, type PartRow, type SyncStatus } from './cloud/sync';
 import { StorageError, saveGate, type FrameKey, type Part } from './store/db';
 import { EMPTY_PART, makePart, partName, place } from './store/parts';
@@ -31,6 +31,11 @@ import { MenuButton, NAME_MAX, NameDialog, useOutside, type MenuEntry } from './
 import { HomeView, type HomeItem } from './HomeView';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
+
+import { SharingDialog } from './SharingDialog';
+import { InviteDialog } from './InviteDialog';
+import { readInvite, rememberInvite, type InviteLink } from './cloud/inviteLink';
+import { useCollaboration } from './cloud/useCollaboration';
 
 // F8-3의 클라우드 호환 전에는 명세 경로를 테스트 앱에서만 연다.
 const DEVICE_FILES = import.meta.env.MODE !== 'test' || new URLSearchParams(location.search).get('deviceFiles') === '1';
@@ -212,6 +217,12 @@ function candidateName({ id, label }: { id: string; label: string }) {
 }
 
 export function App() {
+  const [invite, setInvite] = useState<InviteLink | null>(readInvite);
+  const [inviteFailed, setInviteFailed] = useState(false);
+  const inviteFlow = useRef(!!invite);
+  const inviteFragment = useRef<(() => void) | null>(null);
+  const [sharing, setSharing] = useState<{ pid: string; api: CloudApi; home: boolean; trigger: HTMLElement | null } | null>(null);
+  const [shareCache, setShareCache] = useState<Record<string, { members: SharingMember[]; expires: number }>>({});
   const [inline, setInline] = useState<{
     id: string;
     value: string;
@@ -340,6 +351,7 @@ export function App() {
       setConflict(null);
       setInline(null);
       setWarnings(false);
+      setHistory(false);
       // 프로젝트를 바꾸면 편집 모드로 연다(F4-3 §1). 진행 중인 동작·비교 결과도 버린다.
       actionSeq.current++;
       compareSeq.current++;
@@ -434,6 +446,8 @@ export function App() {
       }
     };
     window.addEventListener('popstate', pop);
+    const newInvite = () => inviteFragment.current?.();
+    window.addEventListener('hashchange', newInvite);
     const reconcile = async () => {
       const login = loginOf();
       const userId = login?.user.id ?? null;
@@ -446,9 +460,9 @@ export function App() {
         await s.setCloud(login);
         if (seq !== navSeq.current) return;
         if (fileLink()) await followLink();
-        else void introFor(s.cloud && s.cloud.user.id === userId ? s.cloud : null);
+        else if (!inviteFlow.current) void introFor(s.cloud && s.cloud.user.id === userId ? s.cloud : null);
       }
-      if (!fileLink() && userId && userId === requestedUser && s.cloud?.user.id === userId) void askUpload(s);
+      if (!inviteFlow.current && !fileLink() && userId && userId === requestedUser && s.cloud?.user.id === userId) void askUpload(s);
     };
     const unsubscribe = a.subscribe(() => {
       const text = a.takeError();
@@ -461,12 +475,16 @@ export function App() {
       .then(() => {
         requestedUser = s.cloud?.user.id ?? null;
         booted = true;
-        if (!fileLink()) void introFor(s.cloud);
+        if (!inviteFlow.current && !fileLink()) void introFor(s.cloud);
         // 열린 탭 복원(§4.1): 중복·무효·다른 계정 ID를 빼고 8개까지. 비었으면 Home, 최근 프로젝트가 탭에 있으면 그 탭.
         const saved = readTabs();
         const visible = new Set(s.projects.map((p) => p.id));
         const active = s.active?.id;
-        if (fileLink()) {
+        if (inviteFlow.current) {
+          setView('home');
+          s.park();
+          setTabs((saved ?? []).filter((id) => visible.has(id)).slice(0, TAB_MAX));
+        } else if (fileLink()) {
           setTabs((saved ?? []).filter((id) => visible.has(id)).slice(0, TAB_MAX));
           void followLink();
         } else if (saved === null) {
@@ -512,7 +530,8 @@ export function App() {
     };
     // F6-3 E5: 창이 다시 보이면 활성 클라우드 프로젝트 갱신(AI가 쓴 revision 반영, 5초 간격은 세션이 지킨다)
     const back = () => {
-      if (document.visibilityState === 'visible') void s.refreshOnReturn();
+      if (document.visibilityState !== 'visible') return;
+      if (viewRef.current === 'home') void s.refreshList();
     };
     // 원격 프로젝트를 받는 중 Esc는 대기 중인 읽기를 취소한다(§9).
     const escape = (ev: KeyboardEvent) => {
@@ -738,6 +757,7 @@ export function App() {
       document.removeEventListener('visibilitychange', back);
       window.removeEventListener('focus', back);
       window.removeEventListener('popstate', pop);
+      window.removeEventListener('hashchange', newInvite);
       navSeq.current++;
       dropJob.current?.abort();
       conflictJob.current?.abort();
@@ -1383,8 +1403,11 @@ export function App() {
   function saveBadge(ps: ProjectSession) {
     const id = ps.active?.id;
     const sync: SyncStatus = ps.cloud && id && ps.linkOf(id) ? ps.cloud.sync.status(id, ps.doc?.documentId) : 'local';
+    if (ps.heldDraft && ps.linkOf(id)?.role !== 'viewer')
+      return <button ref={conflictButton} className="save-state" data-align-group="tbRow:center-y@1150"
+        onClick={() => void openConflict()}>보류한 변경 확인</button>;
     if (ps.readOnlyProject)
-      return <span className="save-state" role="status" data-align-group="tbRow:center-y@1150">보기 권한</span>;
+      return <span className="save-state" role="status" data-align-group="tbRow:center-y@1150">보기 전용이에요</span>;
     const local = ps.status as Exclude<SaveStatus, 'off'>;
     // 로컬 저장 실패·충돌이 우선. 아니면 동기화 상태(로컬 저장 대기 중이면 동기화 중…)
     const useSync = sync !== 'local' && local !== 'error' && local !== 'conflict';
@@ -1431,7 +1454,7 @@ export function App() {
     );
   }
   async function save() {
-    if (!board || !e || busy || compare || exportLock.current) return;
+    if (!board || !e || busy || compare || exportLock.current || s?.collaborationBlocked) return;
     // 진입 시 한 스냅샷(보드·리프·그룹·프레임)을 캡처한다: 내보내는 동안 화면이 바뀌어도 ID와 PNG가 섞이지 않는다.
     const nodes = e.nodes,
       groups = e.groupList(),
@@ -1451,7 +1474,10 @@ export function App() {
     setSaving(true);
     setError('');
     try {
-      await download(board, nodes, groups, frameMeta);
+      await download(board, nodes, groups, frameMeta, () => !s?.collaborationBlocked &&
+        (!context || s?.fileContext() === context && e.epoch === epoch && (!s.linkOf(s.active?.id) ||
+          s.linkOf(s.active?.id)?.role === 'owner' || auth.current?.state.status === 'signed-in' &&
+          auth.current.state.user.id === s.cloud?.user.id)));
     } catch (err) {
       if (!context || (s?.fileContext() === context && e.epoch === epoch))
         setError('내보내기에 실패했어요: ' + String(err));
@@ -1462,9 +1488,106 @@ export function App() {
   }
   // ---------- 렌더 때 정규화(F6-1 §4.1): 탭·이름 창은 지금 계정의 보이는 프로젝트로만 본다 ----------
   const account = s?.cloud?.user.id ?? '';
-  const shownTabs = s ? tabs.filter((id) => s.projects.some((p) => p.id === id)) : [];
-  const home = view === 'home' || !!linkState;
+  const shownTabs = s ? tabs.filter((id) => s.projects.some((p) => p.id === id) &&
+    (!s.linkOf(id) || s.linkOf(id)?.role === 'owner' || auth.current?.state.status === 'signed-in' &&
+      auth.current.state.user.id === account)) : [];
+  const home = view === 'home' || !!linkState || !!invite || inviteFailed || !!s?.revokedActive;
   const active = s?.active ?? null;
+  const signedIn = auth.current?.state.status === 'signed-in' && auth.current.state.user.id === account;
+  const cloudApi = signedIn ? s?.cloud?.api ?? null : null;
+  const shareTarget = sharing && cloudApi === sharing.api && home === sharing.home &&
+    (home ? s?.listing.find((item) => item.id === sharing.pid && item.kind !== 'blocked' && item.kind !== 'device') :
+      active?.id === sharing.pid && s?.linkOf(sharing.pid) && active);
+  const visibleShare = shareTarget ? sharing : null;
+  const pid = home ? visibleShare?.pid ?? null : active && s?.linkOf(active.id) ? active.id : null;
+  const collaboration = useCollaboration(cloudApi, pid, home ? '' : s?.fileContext() + '/' +
+    (s?.frameKey?.variantId ?? '') + '/' + (s?.frameKey?.stateId ?? ''), (signal, lock) =>
+      s && pid ? s.checkCollaboration(pid, signal, lock) : Promise.resolve(false));
+  const collaborationBlocked = !!s?.collaborationBlocked ||
+    !!(active && s?.linkOf(active.id) && s.linkOf(active.id)?.role !== 'owner' && !cloudApi);
+  useLayoutEffect(() => {
+    if (!s?.revokedActive) return;
+    const denied = s.revokedActive;
+    s.revokedActive = null;
+    ++navSeq.current;
+    setTabs((list) => list.filter((id) => id !== denied));
+    setSharing(null);
+    setNameAsk(null);
+    setView('home');
+    writeFileUrl(null);
+    s.park();
+  }, [s, s?.revokedActive]);
+  useLayoutEffect(() => {
+    if (sharing && (!shareTarget || !cloudApi || !home && collaborationBlocked)) setSharing(null);
+  }, [sharing, shareTarget, cloudApi, home, collaborationBlocked]);
+  useLayoutEffect(() => { setShareCache({}); }, [cloudApi]);
+  useEffect(() => {
+    const deadlines = Object.values(shareCache).map((entry) => entry.expires);
+    if (!deadlines.length) return;
+    const timer = setTimeout(() => setShareCache((cache) =>
+      Object.fromEntries(Object.entries(cache).filter(([, entry]) => entry.expires > Date.now()))),
+    Math.max(0, Math.min(...deadlines) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [shareCache]);
+  const cacheMembers = useCallback((members: SharingMember[]) => {
+    if (!visibleShare) return;
+    setShareCache((cache) => {
+      const next = { ...cache };
+      if (members.length > 1) next[visibleShare.pid] = { members: members.filter((person) => person.role !== 'owner'), expires: Date.now() + 30000 };
+      else delete next[visibleShare.pid];
+      return next;
+    });
+  }, [visibleShare]);
+  const missingShare = useCallback(() => {
+    setSharing(null);
+    setError('찾을 수 없는 프로젝트예요');
+    void session.current?.refreshList();
+  }, []);
+  function openShare(pid: string, trigger: HTMLElement | null) {
+    if (cloudApi) setSharing({ pid, api: cloudApi, home, trigger });
+  }
+  function clearInvite(failed = false) {
+    inviteFlow.current = failed;
+    rememberInvite(null);
+    setInvite(null);
+    setInviteFailed(failed);
+    setView('home');
+  }
+  inviteFragment.current = () => {
+    if (!location.hash.startsWith('#invite=')) return;
+    const next = readInvite();
+    if (!next) return;
+    inviteFlow.current = true;
+    setInviteFailed(false);
+    setInvite(next);
+    setSharing(null);
+    setLinkState(null);
+    void goHome();
+  };
+  const authState = auth.current?.state;
+  const inviteAccount = authState?.status === 'signed-in' || authState?.status === 'expired' ? authState.user.id : null;
+  useLayoutEffect(() => {
+    if (!invite) return;
+    if (invite.userId && ((inviteAccount && invite.userId !== inviteAccount) || tabsReady && authState?.status === 'signed-out')) {
+      clearInvite();
+    } else if (!invite.userId && inviteAccount) {
+      const bound = { ...invite, userId: inviteAccount };
+      rememberInvite(bound);
+      setInvite(bound);
+    }
+  }, [invite, inviteAccount, authState?.status, tabsReady]);
+  useEffect(() => {
+    if (!invite) return;
+    const timer = setTimeout(() => clearInvite(true), Math.max(0, invite.expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [invite]);
+  useEffect(() => {
+    if (home || !pid || !s) return;
+    const offline = () => s.markAccessPending(pid);
+    if (!navigator.onLine) offline();
+    window.addEventListener('offline', offline);
+    return () => window.removeEventListener('offline', offline);
+  }, [home, pid, s]);
   const fileKey = !home && active && s?.deviceFiles ? JSON.stringify([account, active.id]) : '';
   const picker = fileKey && filePicker?.key === fileKey ? filePicker : null;
   const activeFile = s?.documents.find((row) => row.documentId === s.doc?.documentId);
@@ -1530,8 +1653,8 @@ export function App() {
   // F6-2: 이력 패널은 클라우드 프로젝트·편집 모드에서만. 미리보기 중에는 내보내기·가져오기·놓기를 막는다.
   const historyView = s?.historyView ?? null;
   const cloudState = s?.cloud && active ? s.cloud.sync.status(active.id, s.doc?.documentId) : 'local';
-  const historyShown = history && !home && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
-  const exportOff = !board || busy || saving || !!switching || !!compare || !!historyView;
+  const historyShown = history && !collaborationBlocked && !home && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
+  const exportOff = collaborationBlocked || !board || busy || saving || !!switching || !!compare || !!historyView;
   const shownAsk = nameAsk && nameAsk.account === account ? nameAsk : null;
   // 저장할 키: 렌더마다 같은 값이면 쓰지 않는다.
   const tabsKey = shownTabs.join('\n');
@@ -1605,6 +1728,11 @@ export function App() {
           // F6-2 §5.1: F6-1 D3 예약 자리(클라우드 묶음, 관리 묶음 위). 클라우드에 연결된 프로젝트만
           ...(s.cloud && s.linkOf(active.id)
             ? [
+                ...(cloudApi ? [{
+                  type: 'item' as const,
+                  label: '공유…',
+                  onSelect: () => openShare(active.id, document.activeElement as HTMLElement | null),
+                }] : []),
                 {
                   type: 'item' as const,
                   label: '버전 이력 보기',
@@ -1635,7 +1763,7 @@ export function App() {
           {
             type: 'item',
             label: '프로젝트 삭제',
-            disabled: s.busy || !!switching || s.projects.length < 2 || s.readOnlyProject,
+            disabled: s.busy || !!switching || s.projects.length < 2 || !s.canDeleteProject(active.id),
             title: s.projects.length < 2 ? '마지막 프로젝트는 삭제할 수 없어요' : undefined,
             onSelect: () => void deleteProject(active.id),
           },
@@ -1653,6 +1781,7 @@ export function App() {
   if (s && home) {
     const remote = new Map((s.cloud?.sync.remote ?? []).map((r) => [r.id, r]));
     for (const l of s.listing) {
+      if (l.kind !== 'device' && !cloudApi && (s.linkOf(l.id)?.role ?? remote.get(l.id)?.role) !== 'owner') continue;
       const p = s.projects.find((x) => x.id === l.id),
         r = remote.get(l.id);
       homeItems.push({
@@ -1661,7 +1790,13 @@ export function App() {
         kind: l.kind,
         createdAt: p?.createdAt ?? Date.parse(r?.createdAt ?? ''),
         updatedAt: p?.updatedAt ?? Date.parse(r?.updatedAt ?? ''),
-        thumb: p?.thumbnailDataUrl,
+        thumb: s.showProjectThumbnail(l.id) ? p?.thumbnailDataUrl : undefined,
+        share: !!cloudApi && (l.kind === 'cloud' || l.kind === 'remote'),
+        readOnly: !s.canWriteProject(l.id) || r?.role === 'viewer',
+        canDelete: s.canDeleteProject(l.id),
+        initials: cloudApi && s.canShowSharingSummary(l.id) && (shareCache[l.id]?.expires ?? 0) > Date.now() ? shareCache[l.id]?.members.slice(0, 3).map((person) =>
+          Array.from(person.displayName.trim())[0]?.toUpperCase() ?? '공') : undefined,
+        memberCount: shareCache[l.id]?.members.length,
       });
     }
   }
@@ -1685,7 +1820,7 @@ export function App() {
     <main>
       <div className="mobile">데스크톱(폭 1150px 이상)에서 열어 주세요</div>
       <div
-        className={'desktop' + (doc && !home ? ' has-frames' : '') + (home ? ' at-home' : '') + (fileKey ? ' has-design-files' : '')}
+        className={'desktop' + (doc && !home ? ' has-frames' : '') + (home ? ' at-home' : '') + (collaborationBlocked ? ' collaboration-locked' : '') + (fileKey ? ' has-design-files' : '')}
         onDragOver={(ev) => {
           ev.preventDefault();
           // Home에서는 파일·파츠를 받지 않는다(§4.1). 파츠는 캔버스 위에서만 놓을 수 있다.
@@ -1697,7 +1832,7 @@ export function App() {
         }}
         onDrop={(ev) => {
           ev.preventDefault();
-          if (home || s?.historyView) return;
+          if (home || collaborationBlocked || s?.historyView || s?.readOnlyProject) return;
           if (ev.dataTransfer.types.includes(PART_MIME)) {
             const id = ev.dataTransfer.getData(PART_MIME);
             if (id && stage.current?.contains(ev.target as Node))
@@ -1722,7 +1857,7 @@ export function App() {
           onClose={(id) => void closeTab(id)}
           onNew={newProject}
         >
-          {!home && !!board?.warnings.length && (
+          {!home && !collaborationBlocked && !!board?.warnings.length && (
             <button
               className="tb-chip"
               aria-expanded={warnings}
@@ -1732,7 +1867,7 @@ export function App() {
               경고 {board.warnings.length}
             </button>
           )}
-          {!home && s && s.status !== 'off' && saveBadge(s)}
+          {!home && !collaborationBlocked && s && (s.status !== 'off' || s.readOnlyProject) && saveBadge(s)}
           {!home && (
             <output className="tb-zoom" data-align-group="tbRow:center-y@1150">
               {Math.round((e?.canvas.getZoom() || 1) * 100)}%
@@ -1784,7 +1919,7 @@ export function App() {
           role="tabpanel"
           id={PANEL_ID}
           aria-labelledby={selectedTab ? tabId(selectedTab) : undefined}
-          inert={home || !!linkState}
+          inert={home || !!linkState || collaborationBlocked}
         >
         {fileKey && s && (
           <div
@@ -2102,7 +2237,7 @@ export function App() {
                   remote={s?.partsState ?? null}
                   onThumb={(id) => s?.loadThumb(id)}
                   onRetry={() => void s?.refreshParts()}
-                  ready={!!s && s.status !== 'off' && !s.busy && !switching && !!s.active}
+                  ready={!!s && s.status !== 'off' && !s.busy && !switching && !s.readOnlyProject && !!s.active}
                   off={!!s && s.status === 'off' && !s.busy}
                   registering={registering}
                   hasSelection={!!e?.ids.length}
@@ -2117,9 +2252,18 @@ export function App() {
           <section
             className="stage"
             ref={stage}
-            data-align-group={historyView ? 'stageCol:left,right' : undefined}
+            data-align-group={historyView || s?.collaborationUpdate ? 'stageCol:left,right' : undefined}
           >
             <canvas ref={canvas} />
+            {s?.collaborationUpdate && !historyView && (
+              <div className="history-band collaboration-band" data-align-group="stageCol:left,right">
+                <span role={s.collaborationError ? 'alert' : 'status'}>{s.collaborationError || '새 저장'}</span>
+                <button disabled={s.collaborationLoading || !!switching || !!compare || previewing}
+                  onClick={() => void s.applyCollaborationUpdate()}>
+                  {s.collaborationLoading ? '불러오는 중…' : s.collaborationError ? '다시 시도' : '새 내용 보기'}
+                </button>
+              </div>
+            )}
             {historyView && (
               <div className="history-band" data-align-group="stageCol:left,right" role="status">
                 <b>미리보기</b>
@@ -2210,15 +2354,15 @@ export function App() {
                     ? '가져오는 중…'
                     : s?.busy
                       ? '프로젝트를 여는 중…'
-                      : 'HTML 파일을 끌어 놓거나 선택'}
+                      : s?.readOnlyProject ? '아직 시안 파일이 없어요' : 'HTML 파일을 끌어 놓거나 선택'}
                 </h1>
-                <p>
+                {(busy || s?.busy || !s?.readOnlyProject) && <p>
                   {busy
                     ? '배경과 편집할 객체를 분리하고 있어요.'
                     : s?.busy
                       ? '저장된 작업을 불러오고 있어요.'
                       : '.html 또는 .htm · 최대 5MB'}
-                </p>
+                </p>}
                 {busy ? (
                   <button
                     onClick={() => {
@@ -2229,7 +2373,7 @@ export function App() {
                   >
                     가져오기 취소
                   </button>
-                ) : (
+                ) : !s?.readOnlyProject && (
                   <button
                     className="primary"
                     onClick={() => file.current?.click()}
@@ -2255,6 +2399,7 @@ export function App() {
                 <button
                   aria-label="마스킹"
                   title="마스킹 (M)"
+                  disabled={s?.readOnlyProject}
                   aria-pressed={e?.tool === 'mask'}
                   onClick={() => e?.setTool('mask')}
                 >
@@ -2276,7 +2421,7 @@ export function App() {
                 <button
                   aria-label="맨 앞으로"
                   title="맨 앞으로"
-                  disabled={!e?.ids.length}
+                  disabled={s?.readOnlyProject || !e?.ids.length}
                   onClick={() => e?.reorder(true, true)}
                 >
                   <svg aria-hidden="true" viewBox="0 0 16 16">
@@ -2369,7 +2514,32 @@ export function App() {
             onUpload={uploadOne}
             onDelete={(id) => void deleteProject(id)}
             onRetryList={() => void s.refreshList()}
+            onShare={openShare}
           />
+        )}
+        {!home && collaborationBlocked && (
+          <section className="collaboration-offline" role="status">
+            <h2>프로젝트 연결이 끊겼어요</h2>
+            <p>접근 권한을 확인할 때까지 프로젝트 보기를 잠갔어요.</p>
+            <button onClick={() => {
+              if (pid && s?.cloud) void s.checkCollaboration(pid, s.cloud.sync.signal, true);
+            }}>다시 시도</button>
+          </section>
+        )}
+        {visibleShare && shareTarget && cloudApi && (home || !collaborationBlocked) && (
+          <SharingDialog key={visibleShare.pid} api={cloudApi} pid={visibleShare.pid} userId={account}
+            name={shareTarget.name} pulse={collaboration?.pulse ?? 0} presence={collaboration?.presence ?? null}
+            connecting={collaboration?.state === 'connecting'}
+            returnTo={visibleShare.trigger} close={() => setSharing(null)} onMembers={cacheMembers} onMissing={missingShare} />
+        )}
+        {(invite || inviteFailed) && (
+          <InviteDialog invite={invite} failed={inviteFailed} api={invite?.userId === account ? cloudApi : null}
+            login={signIn} close={() => clearInvite()} terminal={() => clearInvite(true)}
+            accepted={async (signal) => {
+              const ok = await s?.refreshList(signal);
+              if (ok && !signal.aborted) clearInvite();
+              return !!ok;
+            }} />
         )}
         {shownAsk && (
           <NameDialog
@@ -2400,7 +2570,7 @@ export function App() {
             ]}
           />
         )}
-        {conflict && s && (
+        {conflict && s && !home && !collaborationBlocked && (
           <CloudDialog
             title="다른 기기에서 먼저 바뀌었어요"
             body={conflictBody(conflict.target, activeFile?.title, s.doc)}

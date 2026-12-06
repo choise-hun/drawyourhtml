@@ -11,12 +11,12 @@ const REF = /^sha256:[0-9a-f]{64}$/;
 /**
  * @param {import('@playwright/test').Page} page
  * @param {object} [shared] 다른 페이지와 같은 서버 상태를 쓰려면 그 상태
- * @param {{mcpIntro?: boolean}} [opts] `mcpIntro`: F6-3 첫 실행 안내를 막지 않는다(기본은 본 것으로 둠)
+ * @param {{mcpIntro?: boolean, base?: string}} [opts] `mcpIntro`: F6-3 첫 실행 안내를 막지 않는다(기본은 본 것으로 둠)
  * @returns {Promise<object>} 상태 객체. `log`(요청 기록: method·path·user·status·outcome), `hooks`(요청마다 부르는 함수:
  *   'drop-before'|'drop-after'|undefined), `beforeResponse`(응답 직전 대기), `projects`(Map), `assets`(Map),
  *   `unauthorized`(true면 401 고정), `projectLimit`, `bump(pid, key)`(다른 기기 편집 흉내), `replaceDocument(pid)`(다른 기기 문서 교체)
  */
-async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
+async function installFakeCloud(page, shared, { mcpIntro = false, base = BASE } = {}) {
   // F6-3 첫 실행 안내는 로그인 직후 자동으로 열린다. 그 흐름을 보는 테스트(mcp-settings A12)만 켜고,
   // 나머지는 이 브라우저에서 이미 본 것으로 둔다(앱의 `dyh:mcpIntro:<userId>` 플래그).
   if (!mcpIntro)
@@ -24,7 +24,7 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
       for (const id of ids) localStorage.setItem('dyh:mcpIntro:' + id, '1');
     }, ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2']);
   if (shared) {
-    await route(page, shared);
+    await route(page, shared, base);
     return shared;
   }
   const state = {
@@ -488,13 +488,13 @@ async function installFakeCloud(page, shared, { mcpIntro = false } = {}) {
     return err(404, 'NOT_FOUND', '찾을 수 없습니다.');
   }
 
-  await route(page, state);
+  await route(page, state, base);
   return state;
 }
 
 /** 페이지 요청을 상태 객체의 처리기로 보낸다(여러 페이지가 한 서버를 공유) */
-async function route(page, state) {
-  await page.route(BASE + '/**', async (route) => {
+async function route(page, state, base) {
+  await page.route(base + '/**', async (route) => {
     const req = route.request();
     if (req.method() === 'OPTIONS')
       return route.fulfill({

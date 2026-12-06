@@ -104,7 +104,8 @@ export async function download(
   board: Board,
   nodes: Leaf[],
   groups: GroupInfo[] = [],
-  frame?: ExportFrame
+  frame?: ExportFrame,
+  current = () => true
 ) {
   const png = await renderStatic(
     board,
@@ -115,6 +116,7 @@ export async function download(
         el.toBlob((b) => (b ? resolve(b) : reject(Error('PNG 생성 실패'))))
       )
   );
+  if (!current()) return;
   const scene = sceneFor(board, nodes, groups, new Date(), frame),
     name = scene.image.fileName;
   save(png, name);

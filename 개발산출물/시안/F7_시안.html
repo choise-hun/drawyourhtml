@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>F7 시안 · 프로젝트 공유와 보기 전용</title>
+<style>
+  :root {
+    --bg:#cdcdcb; --paper:#e6e6e4; --cream:#e9e9e6; --surface:#bdbdba;
+    --ink:#1d1d1f; --strong:#1c1e2a; --muted:#60605e; --accent:#fb5102;
+    --seam:#b4b4b3; --panel:#dbdbd9; --lit:color-mix(in srgb,var(--paper) 84%,var(--cream));
+    --r-block:3px; --r-card:6px; --r-info:9px; --r-dialog:18px; --r-pill:9999px;
+  }
+  *, *::before, *::after { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; color:var(--ink); background:var(--cream); font:15px/1.55 system-ui,sans-serif; }
+  main { max-width:1240px; margin:auto; padding:40px 24px 56px; }
+  section + section { margin-top:40px; }
+  h1,h2,h3,p { margin:0; }
+  h1 { font-size:28px; line-height:1.25; }
+  h2 { font-size:20px; }
+  h3 { font-size:16px; }
+  p + p { margin-top:6px; }
+  a { color:inherit; text-underline-offset:3px; }
+  .lede { margin-top:8px; }
+  .muted, small { color:var(--muted); }
+  button,input,select { min-width:0; min-height:36px; font:inherit; color:inherit; }
+  button,select,input { border:1px solid var(--seam); border-radius:var(--r-pill); background:var(--lit); padding:4px 12px; }
+  button { cursor:pointer; }
+  button:disabled { cursor:default; color:var(--muted); }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .primary, [aria-pressed="true"] { color:var(--cream); border-color:var(--strong); background:var(--strong); }
+  .primary:disabled { color:var(--paper); }
+  .icon { min-width:36px; padding:0; }
+  .toolbar,.line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .toolbar { margin:12px 0; }
+  .push { margin-inline-start:auto; }
+  .shell { position:relative; overflow:hidden; border:1px solid var(--seam); border-radius:var(--r-card); background:var(--bg); }
+  .tabbar { min-height:40px; display:flex; gap:8px; align-items:center; padding:0 12px; background:var(--paper); border-bottom:1px solid var(--seam); }
+  .tab { padding:4px 10px; background:var(--lit); border-radius:var(--r-block); font-weight:600; }
+  .desktop { display:grid; grid-template-columns:minmax(142px,19%) minmax(0,1fr); min-height:300px; }
+  .sidebar { padding:12px; background:var(--panel); border-right:1px solid var(--seam); }
+  .sidebar p { padding-top:8px; overflow-wrap:anywhere; }
+  .stage { min-width:0; padding:12px; text-align:center; }
+  .stage .sheet { max-width:500px; margin:12px auto; }
+  .sheet { min-height:180px; display:grid; place-content:center; justify-items:center; gap:6px; background:var(--cream); border:1px solid var(--seam); border-radius:var(--r-card); padding:12px; }
+  .sheet b { font-size:22px; }
+  .sheet .wordmark { letter-spacing:.12em; text-transform:uppercase; font-size:11px; }
+  .sheet .rule { width:32px; height:3px; background:var(--accent); }
+  .home { padding:16px; min-height:300px; }
+  .home-card { width:min(100%,270px); margin-top:12px; background:var(--lit); padding:8px; border:1px solid var(--seam); border-radius:var(--r-card); }
+  .home-card .sheet { min-height:112px; }
+  .menu { position:absolute; z-index:1; width:max-content; max-width:calc(100% - 24px); padding:4px; background:var(--lit); border:1px solid var(--seam); border-radius:var(--r-card); }
+  .menu button { width:100%; text-align:left; border:0; border-radius:var(--r-block); }
+  .menu button:hover { background:var(--panel); }
+  dialog { margin:auto; width:min(480px,calc(100% - 24px)); max-height:calc(100% - 28px); overflow:auto; color:var(--ink); background:var(--lit); border:1px solid var(--seam); border-radius:var(--r-dialog); padding:16px; }
+  dialog::backdrop { background:color-mix(in srgb,var(--strong) 34%,transparent); }
+  .share-head { display:flex; align-items:center; gap:8px; }
+  .invite-form { display:grid; grid-template-columns:minmax(0,1fr) max-content max-content; gap:8px; margin-top:16px; }
+  .invite-form label { grid-column:1/-1; font-weight:600; }
+  .invite-form input { width:100%; }
+  .group-title { margin-top:16px; }
+  .person { display:flex; align-items:center; gap:8px; min-height:48px; padding:8px 0; border-bottom:1px solid var(--seam); overflow-wrap:anywhere; }
+  .person > :first-child { flex:1; min-width:0; }
+  .person small { display:block; }
+  .notice { margin-top:8px; padding:6px 8px; border-inline-start:3px solid var(--accent); overflow-wrap:anywhere; }
+  .compare { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-top:12px; }
+  .candidate { min-width:0; padding:12px; background:var(--lit); border:1px solid var(--seam); border-radius:var(--r-card); }
+  .candidate h3 { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .candidate p { margin-top:8px; }
+  .recommended { font-size:13px; padding-left:6px; border-left:3px solid var(--accent); }
+  .mini { margin-top:8px; font-size:12px; }
+  .mini .desktop { min-height:152px; grid-template-columns:minmax(77px,27%) minmax(0,1fr); }
+  .mini .sidebar,.mini .stage { padding:6px; }
+  .mini .tabbar { min-height:36px; padding:0 6px; gap:4px; flex-wrap:wrap; }
+  .mini .sheet { min-height:90px; margin:6px auto 0; padding:4px; }
+  .mini .sheet b { font-size:14px; }
+  .view-mark { font-weight:650; font-size:12px; overflow-wrap:anywhere; }
+  .view-band { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:4px 8px; gap:4px; background:var(--lit); border-left:3px solid var(--accent); text-align:left; }
+  .view-band button { min-height:26px; padding:1px 7px; font-size:12px; }
+  .example { min-height:176px; padding:16px; background:var(--lit); border:1px solid var(--seam); border-radius:var(--r-card); }
+  .example h3 { margin-bottom:6px; }
+  .example .line { margin-top:10px; }
+  .contract { margin:12px 0 0; display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 12px; }
+  .contract dt { font-weight:650; }
+  .contract dd { margin:0; }
+  @media (max-width:900px) { .compare { grid-template-columns:1fr; } }
+  @media (max-width:500px) {
+    main { padding:24px 12px; }
+    .desktop { grid-template-columns:minmax(96px,26%) minmax(0,1fr); }
+    .invite-form { grid-template-columns:minmax(0,1fr) max-content; }
+    .invite-form input { grid-column:1/-1; }
+    .contract { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>F7 · 프로젝트 공유와 보기 전용</h1>
+    <p class="lede">공유 창은 통합 D를 적용합니다. 채택한 보기 전용 위치 B와 비교 후보 A·C를 확인하세요.</p>
+  </header>
+
+  <section aria-labelledby="share-title">
+    <h2 id="share-title">공유 창 · 통합 D</h2>
+    <p class="muted">Home 카드의 우클릭 또는 ⋯, 프로젝트 제목의 ▾에서 같은 창을 여세요.</p>
+    <div class="toolbar" aria-label="공유 진입 위치">
+      <button type="button" data-entry="home" aria-pressed="true">Home 카드</button>
+      <button type="button" data-entry="editor" aria-pressed="false">프로젝트 메뉴</button>
+      <label for="preview-role">현재 역할</label>
+      <select id="preview-role"><option value="owner">소유자</option><option value="editor">편집자</option><option value="viewer">보기 전용</option></select>
+    </div>
+    <div class="shell" id="entry-shell">
+      <div class="tabbar"><span>홈</span><span class="tab" id="entry-tab">프로젝트</span><span class="push muted" id="entry-role">소유자</span></div>
+      <div class="home" id="home-entry">
+        <h3>프로젝트</h3>
+        <article class="home-card" id="demo-card">
+          <div class="sheet"><span class="wordmark">Morrow Studio</span><b>가을 컬렉션</b><span class="rule"></span></div>
+          <div class="line"><b>가을 컬렉션</b><button type="button" id="home-trigger" class="push icon" aria-haspopup="menu" aria-controls="share-menu" aria-expanded="false" aria-label="가을 컬렉션 메뉴">⋯</button></div>
+        </article>
+      </div>
+      <div class="desktop" id="editor-entry" hidden>
+        <aside class="sidebar">
+          <button type="button" id="editor-trigger" aria-haspopup="menu" aria-controls="share-menu" aria-expanded="false">가을 컬렉션 ▾</button>
+          <p><b>레이어</b></p><p>상품 소개</p><p>배경 · 잠김</p>
+        </aside>
+        <div class="stage"><div class="sheet"><span class="wordmark">Morrow Studio</span><b>가을 컬렉션</b><span class="rule"></span></div></div>
+      </div>
+      <div class="menu" id="share-menu" role="menu" aria-label="프로젝트 메뉴" hidden>
+        <button type="button" id="show-share" role="menuitem">공유…</button>
+      </div>
+    </div>
+    <dialog id="share-dialog" aria-labelledby="share-dialog-title">
+      <div class="share-head" data-align-group="shareHead:center-y@1150">
+        <div><h3 id="share-dialog-title" tabindex="-1">프로젝트 공유</h3><p class="muted">가을 컬렉션</p></div>
+        <span class="push" id="presence" role="status">2명 접속 중</span>
+        <button type="button" class="icon" id="close-share" aria-label="공유 창 닫기">×</button>
+      </div>
+      <form class="invite-form" id="invite-form" data-align-group="shareCol:left">
+        <label for="invite-email">이메일로 초대</label>
+        <input id="invite-email" aria-label="초대할 이메일" type="email" placeholder="name@example.com" required maxlength="254" data-align-group="inviteRow:center-y@1150">
+        <select id="invite-role" aria-label="초대할 역할" data-align-group="inviteRow:center-y@1150"><option>보기 전용</option><option>편집자</option></select>
+        <button id="send-demo" class="primary" type="submit" data-align-group="inviteRow:center-y@1150">초대</button>
+      </form>
+      <p id="share-feedback" class="notice" role="status" hidden></p>
+      <h3 class="group-title">접근 권한이 있는 사람</h3>
+      <div class="person"><span><b>도라</b><small>접속 중</small></span><span>소유자</span></div>
+      <div class="person" id="member-demo">
+        <span><b>민아</b><small>접속 중</small></span>
+        <span id="member-role-label">편집자</span>
+        <select id="member-role" aria-label="민아의 역할"><option>편집자</option><option>보기 전용</option></select>
+        <button type="button" id="remove-member">제거</button>
+      </div>
+      <div id="remove-confirm" class="notice" hidden>
+        <p>민아의 접근 권한을 제거할까요?</p>
+        <div class="line"><button type="button" id="keep-member">취소</button><button type="button" id="confirm-remove">제거</button></div>
+      </div>
+      <div class="person"><span><b>준</b><small>오프라인</small></span><span>보기 전용</span></div>
+      <div id="invites-demo">
+        <h3 class="group-title">대기 중인 초대</h3>
+        <div class="person" id="invited-existing"><span>jiyun@example.com<small>보기 전용 · 보냄</small></span><button type="button" data-cancel>취소</button></div>
+        <div class="person" id="invited-new" hidden><span><span id="invited-address"></span><small id="invited-state"></small></span><button type="button" data-cancel>취소</button></div>
+        <p class="muted" id="invites-empty" hidden>대기 중인 초대가 없어요.</p>
+      </div>
+    </dialog>
+  </section>
+
+  <section aria-labelledby="viewer-title">
+    <h2 id="viewer-title">보기 전용 표시 위치</h2>
+    <p class="muted">세 후보 모두 열기·프레임 전환·미리보기는 가능하고 편집 도구는 잠깁니다.</p>
+    <div class="compare">
+      <article class="candidate">
+        <h3>A · 캔버스 상단</h3>
+        <div class="shell mini">
+          <div class="tabbar"><span>홈</span><span class="tab">가을 컬렉션</span></div>
+          <div class="desktop"><aside class="sidebar"><b>프로젝트 ▾</b><p>레이어</p></aside><div class="stage">
+            <div class="view-band" data-align-group="stageCol:left,right"><span class="view-mark">보기 전용이에요</span><button type="button" data-refresh>새 내용 보기</button></div>
+            <div class="sheet" data-align-group="stageCol:left,right"><b>가을 컬렉션</b><span class="rule"></span></div>
+          </div></div>
+        </div>
+        <p>Home 카드 → 보기 전용 표시 → 저장 알림의 <b>새 내용 보기</b> → 같은 프레임 갱신.</p>
+        <p>읽기 상태와 갱신 동작이 같이 보입니다. 캔버스 위 한 줄을 씁니다.</p>
+        <p class="muted">근거 · 앱의 기존 이력 상태 띠, WAI 상태 메시지.</p>
+      </article>
+      <article class="candidate">
+        <h3>B · 상단 탭 줄 <span class="recommended">채택</span></h3>
+        <div class="shell mini">
+          <div class="tabbar"><span>홈</span><span class="tab">가을 컬렉션</span><span class="push view-mark">보기 전용이에요</span></div>
+          <div class="desktop"><aside class="sidebar"><b>프로젝트 ▾</b><p>레이어</p></aside><div class="stage">
+            <div class="view-band"><span>새 저장</span><button type="button" data-refresh>새 내용 보기</button></div>
+            <div class="sheet"><b>가을 컬렉션</b><span class="rule"></span></div>
+          </div></div>
+        </div>
+        <p>Home 카드 → 탭 줄 상태 확인 → 캔버스에서 <b>새 내용 보기</b> → 같은 프레임 갱신.</p>
+        <p>캔버스 바깥에서도 상태가 보입니다. 여러 탭을 열면 계정·저장 상태와 공간을 나눕니다.</p>
+        <p class="muted">근거 · 앱의 기존 상단 저장 슬롯, Apple 툴바 관례.</p>
+      </article>
+      <article class="candidate">
+        <h3>C · 프로젝트 이름 아래</h3>
+        <div class="shell mini">
+          <div class="tabbar"><span>홈</span><span class="tab">가을 컬렉션</span></div>
+          <div class="desktop"><aside class="sidebar"><b>프로젝트 ▾</b><p class="view-mark">보기 전용이에요</p><p>레이어</p></aside><div class="stage">
+            <div class="view-band"><span>새 저장</span><button type="button" data-refresh>새 내용 보기</button></div>
+            <div class="sheet"><b>가을 컬렉션</b><span class="rule"></span></div>
+          </div></div>
+        </div>
+        <p>Home 카드 → 제목 아래 역할 확인 → 캔버스에서 <b>새 내용 보기</b> → 같은 프레임 갱신.</p>
+        <p>프로젝트 문맥에서 권한을 확인합니다. 패널을 접거나 미리보기로 가면 표시 자리를 따로 확보해야 합니다.</p>
+        <p class="muted">근거 · 앱의 프로젝트 헤더, Apple 사이드바 관례.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="except" aria-labelledby="except-title">
+    <h2 id="except-title">상태 미리보기</h2>
+    <div class="toolbar" role="group" aria-label="미리 볼 상태">
+      <button type="button" data-show="empty" aria-pressed="true" aria-controls="state-empty">빈 목록</button>
+      <button type="button" data-show="pending" aria-pressed="false" aria-controls="state-pending">초대 처리 중</button>
+      <button type="button" data-show="failed" aria-pressed="false" aria-controls="state-failed">실패</button>
+      <button type="button" data-show="login" aria-pressed="false" aria-controls="state-login">비로그인</button>
+      <button type="button" data-show="revoked" aria-pressed="false" aria-controls="state-revoked">접근 철회</button>
+      <button type="button" data-show="offline" aria-pressed="false" aria-controls="state-offline">연결 끊김</button>
+      <button type="button" data-show="conflict" aria-pressed="false" aria-controls="state-conflict">편집 중 새 저장</button>
+    </div>
+    <div class="example" id="state-empty" data-state="empty">
+      <h3>프로젝트 공유</h3><p>아직 초대한 사람이 없어요.</p>
+      <div class="line"><button type="button" data-open-share>이메일로 초대</button></div>
+    </div>
+    <div class="example" id="state-pending" data-state="pending" hidden>
+      <h3>프로젝트 공유</h3><p>접속 상태 확인 중…</p>
+      <div class="line"><input aria-label="입력한 이메일" value="mina@example.com" readonly><span>보기 전용</span><button class="primary" type="button" disabled>등록 중…</button></div>
+      <p class="muted" role="status">초대를 등록하고 있어요.</p>
+    </div>
+    <div class="example" id="state-failed" data-state="failed" hidden>
+      <h3>프로젝트 공유</h3><p>접속 상태를 확인할 수 없어요.</p>
+      <div class="line"><input aria-label="입력한 이메일" value="mina@example.com" readonly><span>보기 전용</span><button type="button" id="retry-demo">다시 시도</button></div>
+      <p class="notice" id="retry-feedback" role="alert">초대를 등록할 수 없어요. 연결을 확인한 뒤 다시 시도해 주세요.</p>
+    </div>
+    <div class="example" id="state-login" data-state="login" hidden>
+      <h3>프로젝트 초대</h3><p id="login-copy">초대받은 이메일 계정으로 로그인하세요.</p>
+      <div class="line"><button class="primary" type="button" id="login-demo">로그인</button><button type="button" id="accept-demo" hidden>수락</button><button type="button" data-demo-home>닫기</button></div>
+    </div>
+    <div class="example" id="state-revoked" data-state="revoked" hidden>
+      <h3>찾을 수 없는 프로젝트예요</h3><p>Home에서 다른 프로젝트를 열 수 있어요.</p>
+      <div class="line"><button type="button" data-demo-home>Home으로</button></div>
+    </div>
+    <div class="example" id="state-offline" data-state="offline" hidden>
+      <h3>프로젝트 연결이 끊겼어요</h3><p id="reconnect-feedback">접근 권한을 확인할 때까지 프로젝트 보기를 잠갔어요.</p>
+      <div class="line"><button type="button" id="reconnect-demo">다시 시도</button></div>
+    </div>
+    <div class="example" id="state-conflict" data-state="conflict" hidden>
+      <h3>편집 중 새 저장이 들어왔어요</h3><p id="conflict-copy">현재 편집은 그대로 두었어요.</p>
+      <div class="line"><button type="button" id="conflict-demo">충돌 확인</button></div>
+    </div>
+  </section>
+
+  <section id="spec" aria-labelledby="spec-title">
+    <h2 id="spec-title">명세</h2>
+    <p class="lede">drawyourhtml에서 보려면 후보별 프레임이 담긴 HTML을 내려받아 가져오세요.</p>
+    <div class="toolbar"><button type="button" id="download-boards">drawyourhtml 가져오기용 HTML 받기</button></div>
+    <dl class="contract">
+      <dt>확정</dt><dd>통합 D. Home 카드와 프로젝트 메뉴의 공유… → 초대·접속·역할·제거를 한 창에서 처리. 소유자 외에는 목록만 읽기.</dd>
+      <dt>확정</dt><dd>보기 전용 표시는 B. 현재 탭 줄에 상태를 표시하고 캔버스에서 새 내용 보기를 제공한다. 사용자 결정. 차선 없음. 비교 후보 A와 C를 보존한다.</dd>
+      <dt>기본값(AI)</dt><dd>공유 창 480px, 제어 높이 36px, 창 곡률 18px, 제어 pill. 무광 판 lit, 테두리 seam #b4b4b3, 초점 accent #fb5102. 소유자 1명, 협업자 2명, 대기 초대 1건은 예시입니다.</dd>
+      <dt>상태 흐름</dt><dd>초대 등록 → 보내는 중 → 보냄 또는 전송 실패. 로그인 → 수락 → Home 카드 → 열기. 새 저장 → 새 내용 보기 또는 충돌 확인. 철회 → 프로젝트를 숨기고 Home.</dd>
+      <dt>참조</dt><dd>F5 통합 D·K8, F6 Home·프로젝트 메뉴. <a href="https://developer.apple.com/design/human-interface-guidelines/sheets">Apple HIG Sheets</a> · <a href="https://developer.apple.com/design/human-interface-guidelines/toolbars">Toolbars</a> · <a href="https://developer.apple.com/design/human-interface-guidelines/sidebars">Sidebars</a> · <a href="https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/">WAI 모달</a> · <a href="https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html">상태 메시지</a>.</dd>
+    </dl>
+  </section>
+</main>
+
+<script>
+  const byId = (id) => document.getElementById(id);
+  const menu = byId('share-menu');
+  const dialog = byId('share-dialog');
+  const role = byId('preview-role');
+  const homeTrigger = byId('home-trigger');
+  const editorTrigger = byId('editor-trigger');
+  const members = byId('member-demo');
+  const existingInvite = byId('invited-existing');
+  const newInvite = byId('invited-new');
+  const feedback = byId('share-feedback');
+  const shareSnapshot = dialog.cloneNode(true);
+  const showState = (state) => {
+    for (const sample of document.querySelectorAll('[data-state]')) sample.hidden = sample.dataset.state !== state;
+    for (const tab of document.querySelectorAll('[data-show]')) tab.setAttribute('aria-pressed', String(tab.dataset.show === state));
+  };
+  let menuTrigger;
+  let returnFocus;
+
+  function closeMenu(restoreFocus = false) {
+    menu.hidden = true;
+    menuTrigger?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) menuTrigger?.focus();
+  }
+
+  function openMenu(trigger, x, y) {
+    closeMenu();
+    menuTrigger = trigger;
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    const shell = byId('entry-shell');
+    const bounds = shell.getBoundingClientRect();
+    menu.style.left = Math.max(4, Math.min(x - bounds.left, shell.clientWidth - menu.offsetWidth - 4)) + 'px';
+    menu.style.top = Math.max(4, Math.min(y - bounds.top, shell.clientHeight - menu.offsetHeight - 4)) + 'px';
+    byId('show-share').focus();
+  }
+
+  function chooseEntry(entry) {
+    closeMenu();
+    const home = entry === 'home';
+    byId('home-entry').hidden = !home;
+    byId('editor-entry').hidden = home;
+    byId('entry-tab').textContent = home ? '프로젝트' : '가을 컬렉션';
+    for (const button of document.querySelectorAll('[data-entry]')) button.setAttribute('aria-pressed', String(button.dataset.entry === entry));
+  }
+
+  function updateRole() {
+    const owner = role.value === 'owner';
+    byId('entry-role').textContent = role.selectedOptions[0].text;
+    for (const id of ['invite-form', 'invites-demo', 'member-role', 'remove-member']) byId(id).hidden = !owner;
+    byId('member-role-label').hidden = owner;
+    byId('remove-confirm').hidden = true;
+  }
+
+  function showShare(trigger) {
+    returnFocus = trigger;
+    closeMenu();
+    updateRole();
+    dialog.showModal();
+    byId('share-dialog-title').focus();
+  }
+
+  function shareMessage(message) {
+    feedback.hidden = false;
+    feedback.textContent = message;
+  }
+
+  for (const button of document.querySelectorAll('[data-entry]')) button.onclick = () => chooseEntry(button.dataset.entry);
+  for (const button of [homeTrigger, editorTrigger]) button.onclick = () => {
+    if (!menu.hidden && menuTrigger === button) return closeMenu(true);
+    const box = button.getBoundingClientRect();
+    openMenu(button, box.left, box.bottom + 4);
+  };
+  byId('demo-card').oncontextmenu = (event) => {
+    event.preventDefault();
+    openMenu(homeTrigger, event.clientX, event.clientY);
+  };
+  byId('show-share').onclick = () => showShare(menuTrigger);
+  menu.onkeydown = (event) => {
+    if (event.key === 'Escape') closeMenu(true);
+    if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      byId('show-share').focus();
+    }
+  };
+  document.addEventListener('pointerdown', (event) => {
+    if (!menu.hidden && !menu.contains(event.target) && !menuTrigger.contains(event.target)) closeMenu();
+  });
+  role.onchange = updateRole;
+  byId('close-share').onclick = () => dialog.close();
+  dialog.onclose = () => {
+    feedback.hidden = true;
+    byId('remove-confirm').hidden = true;
+    returnFocus?.focus();
+  };
+  byId('invite-form').onsubmit = (event) => {
+    event.preventDefault();
+    const email = byId('invite-email');
+    byId('invited-address').textContent = email.value.trim().toLowerCase();
+    byId('invited-state').textContent = byId('invite-role').value + ' · 보내는 중…';
+    newInvite.hidden = false;
+    byId('invites-empty').hidden = true;
+    shareMessage('초대를 등록했어요.');
+    email.value = '';
+  };
+  byId('member-role').onchange = (event) => {
+    byId('member-role-label').textContent = event.target.value;
+    shareMessage('민아의 역할을 바꿨어요.');
+  };
+  byId('remove-member').onclick = () => {
+    byId('remove-confirm').hidden = false;
+    byId('keep-member').focus();
+  };
+  byId('keep-member').onclick = () => {
+    byId('remove-confirm').hidden = true;
+    byId('remove-member').focus();
+  };
+  byId('confirm-remove').onclick = () => {
+    byId('remove-confirm').hidden = true;
+    members.hidden = true;
+    byId('presence').textContent = '1명 접속 중';
+    shareMessage('민아의 접근 권한을 제거했어요.');
+    byId('close-share').focus();
+  };
+  for (const button of document.querySelectorAll('[data-cancel]')) button.onclick = () => {
+    button.closest('.person').hidden = true;
+    byId('invites-empty').hidden = !(existingInvite.hidden && newInvite.hidden);
+    shareMessage('초대를 취소했어요.');
+    byId('invite-email').focus();
+  };
+  for (const button of document.querySelectorAll('[data-refresh]')) button.onclick = () => {
+    const band = button.closest('.view-band');
+    const sheet = band.parentElement.querySelector('.sheet b');
+    const refreshed = button.getAttribute('aria-pressed') === 'true';
+    sheet.textContent = refreshed ? '가을 컬렉션' : '가을 컬렉션 · 새 버전';
+    button.textContent = refreshed ? '새 내용 보기' : '이전 예시 보기';
+    button.setAttribute('aria-pressed', String(!refreshed));
+  };
+  for (const button of document.querySelectorAll('[data-show]')) button.onclick = () => showState(button.dataset.show);
+  for (const button of document.querySelectorAll('[data-open-share]')) button.onclick = () => {
+    role.value = 'owner';
+    showShare(button);
+  };
+  for (const button of document.querySelectorAll('[data-demo-home]')) button.onclick = () => {
+    chooseEntry('home');
+    homeTrigger.focus();
+  };
+  byId('retry-demo').onclick = () => showState('pending');
+  byId('login-demo').onclick = (event) => {
+    event.target.hidden = true;
+    byId('login-copy').textContent = '로그인했어요. 초대를 수락할까요?';
+    byId('accept-demo').hidden = false;
+    byId('accept-demo').focus();
+  };
+  byId('accept-demo').onclick = () => {
+    chooseEntry('home');
+    homeTrigger.focus();
+  };
+  byId('reconnect-demo').onclick = () => {
+    byId('reconnect-feedback').textContent = '서버에서 현재 접근 권한을 확인하는 중이에요.';
+  };
+  byId('conflict-demo').onclick = () => {
+    byId('conflict-copy').textContent = '서버의 새 내용과 현재 편집을 비교한 뒤 기존 충돌 해결 흐름을 이어갑니다.';
+  };
+  function cleanBoard(board) {
+    board.removeAttribute('id');
+    for (const element of board.querySelectorAll('[id],[aria-labelledby],[aria-controls],[data-align-group]')) {
+      for (const name of ['id', 'aria-labelledby', 'aria-controls', 'data-align-group']) element.removeAttribute(name);
+    }
+    return board;
+  }
+
+  function shareBoard(owner) {
+    const layer = document.createElement('div');
+    layer.className = 'capture-overlay';
+    const content = shareSnapshot.cloneNode(true);
+    if (!owner) {
+      for (const id of ['invite-form', 'invites-demo', 'member-role', 'remove-member']) {
+        content.querySelector('#' + id).remove();
+      }
+      content.querySelector('#member-role-label').hidden = false;
+    } else {
+      content.querySelector('#member-role-label').hidden = true;
+    }
+    content.querySelector('#close-share').setAttribute('data-dyh-goto', 'default');
+    const panel = document.createElement('div');
+    panel.className = 'capture-dialog';
+    panel.append(...content.childNodes);
+    layer.append(cleanBoard(panel));
+    return layer;
+  }
+
+  function viewerBoard(article, updated) {
+    const board = article.querySelector('.shell').cloneNode(true);
+    board.classList.remove('mini');
+    const refresh = board.querySelector('[data-refresh]');
+    refresh.setAttribute('data-dyh-goto', updated ? 'default' : 'updated');
+    refresh.textContent = updated ? '이전 예시 보기' : '새 내용 보기';
+    refresh.removeAttribute('aria-pressed');
+    board.querySelector('.sheet b').textContent = updated ? '가을 컬렉션 · 새 버전' : '가을 컬렉션';
+    if (!board.querySelector('.view-band .view-mark')) {
+      board.querySelector('.view-band span').textContent = updated ? '최신 내용' : '새 저장';
+    }
+    return cleanBoard(board);
+  }
+
+  function makeFrame(id, label, board, overlay = false) {
+    const frame = document.createElement('div');
+    frame.dataset.dyhState = id;
+    frame.dataset.dyhStateLabel = label;
+    if (overlay) {
+      frame.dataset.dyhKind = 'overlay';
+      frame.dataset.dyhBase = 'default';
+    }
+    frame.append(board);
+    return frame;
+  }
+
+  const additionalBoards = [
+    [['share-owner', '소유자 공유 창', () => shareBoard(true), true], ['share-viewer', '보기 전용 공유 창', () => shareBoard(false), true]],
+    [['pending', '초대 처리 중', () => cleanBoard(byId('state-pending').cloneNode(true))], ['failed', '초대 실패', () => cleanBoard(byId('state-failed').cloneNode(true))]],
+    [['offline', '연결 끊김', () => cleanBoard(byId('state-offline').cloneNode(true))], ['revoked', '접근 철회', () => cleanBoard(byId('state-revoked').cloneNode(true))]],
+  ];
+  const exportNames = ['A · 캔버스 상단', 'B · 상단 탭 줄', 'C · 프로젝트 이름 아래'];
+
+  byId('download-boards').onclick = () => {
+    const capture = document.implementation.createHTMLDocument('F7 · 공유와 보기 전용');
+    capture.documentElement.lang = 'ko';
+    const charset = capture.createElement('meta');
+    charset.setAttribute('charset', 'utf-8');
+    capture.head.prepend(charset);
+    const style = capture.createElement('style');
+    style.textContent = document.querySelector('style').textContent + `
+      body { display:flex; flex-direction:column; gap:48px; padding:48px; width:max-content; }
+      body > section { display:flex; flex-direction:column; gap:48px; margin:0; }
+      [data-dyh-state] { position:relative; width:1150px; height:620px; overflow:hidden; background:var(--bg); }
+      [data-dyh-state] > .shell { height:100%; border:0; border-radius:0; }
+      [data-dyh-state] .desktop { min-height:580px; }
+      [data-dyh-state] > .example { width:480px; margin:32px auto; }
+      [data-dyh-kind="overlay"] { background:transparent; }
+      .capture-overlay { position:absolute; inset:0; display:grid; place-items:center; background:rgba(28,30,42,.34); }
+      .capture-dialog { width:480px; background:var(--lit); padding:16px; border:1px solid var(--seam); border-radius:18px; }
+    `;
+    capture.head.append(style);
+    capture.body.dataset.dyhSpec = '1';
+    capture.body.dataset.dyhWidth = '1150';
+    for (const [index, article] of [...document.querySelectorAll('.candidate')].entries()) {
+      const variant = capture.createElement('section');
+      variant.dataset.dyhVariant = 'ABC'[index];
+      variant.dataset.dyhLabel = exportNames[index];
+      if (index === 1) variant.setAttribute('data-dyh-recommended', '');
+      variant.append(makeFrame('default', '보기 전용', viewerBoard(article, false)));
+      variant.append(makeFrame('updated', '새 내용 확인', viewerBoard(article, true)));
+      for (const [id, label, createBoard, overlay] of additionalBoards[index]) {
+        const board = createBoard();
+        board.hidden = false;
+        variant.append(makeFrame(id, label, board, overlay));
+      }
+      capture.body.append(variant);
+    }
+    const file = new Blob(['<!doctype html>\n', capture.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = 'F7_검토용_dyh-spec.html';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+</script>
+</body>
+</html>
