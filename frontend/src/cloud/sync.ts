@@ -215,7 +215,8 @@ export class CloudSync {
     const links = await this.store.listLinks(this.user.id);
     for (const l of links) if (!l.hiddenAt) {
       this.links.set(l.projectId, l);
-      if (l.role === 'owner' && !l.collaborationAccess) void this.kick(l.projectId);
+      // editor의 저장 큐도 재개한다. push()가 실제 전송 전에 현재 권한을 확인한다.
+      if (l.role !== 'viewer' && !l.collaborationAccess) void this.kick(l.projectId);
     }
   }
   isLinked(projectId: string) {

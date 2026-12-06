@@ -330,11 +330,12 @@ export class ProjectSession {
     this.links.set(pid, link);
     this.revoked.delete(pid);
     const current = () => !signal.aborted && cloud === this.cloud && this.active?.id === pid;
+    const readOnly = link.role === 'viewer' || !!link.collaborationAccess;
     if (current() && !this.parked && (roleChanged || old.collaborationAccess !== link.collaborationAccess ||
-        this.accessSuspended.has(pid) && !this.remoteFile && (link.role === 'viewer' || link.collaborationAccess))) {
+        this.accessSuspended.has(pid) && (readOnly ? !this.remoteFile : !!this.remoteFile))) {
       const previous = this.remoteFile;
       clearTimeout(this.timer);
-      if (link.role === 'viewer' || link.collaborationAccess) {
+      if (readOnly) {
         const did = this.doc?.documentId;
         const documents = await cloud.sync.fileList(pid, signal);
         const selected = documents.find((row) => row.documentId === did) ?? documents[0];
@@ -352,8 +353,9 @@ export class ProjectSession {
       } else if (previous) {
         await cloud.sync.adoptReadOnlyFile(pid, previous.meta.documentId, signal);
         if (!current()) return null;
-        this.remoteFile = null;
+        // open()이 IndexedDB에서 슬롯을 다시 읽을 때 원격 전용 슬롯을 재사용하지 않게 한다.
         await this.open(this.active!, this.gen, false);
+        if (!current() || this.remoteFile) return null;
       }
     }
     this.accessSuspended.delete(pid);
@@ -1906,7 +1908,8 @@ export class ProjectSession {
     if (doc) {
       try {
         slot = await this.resolve(doc, doc.activeFrame, slots,
-          remote ? async (key) => remote.frames.get(frameKeyString(key)) ?? null : undefined);
+          remote ? async (key) => remote.frames.get(frameKeyString(key)) ?? null :
+            (key) => store.getFrame(doc.projectId, doc.documentId, key));
       } catch (err) {
         failure = err;
       }
