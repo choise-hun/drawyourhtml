@@ -64,6 +64,88 @@ test('HTML 필 버튼은 두 축에 같은 곡률을 쓰고 원본 반경을 보
   expect((await scene(page)).nodes.map((node) => node.style.radius)).toEqual([9999, 3]);
   expect(await radii()).toEqual([[23, 23], [3, 3]]);
 });
+for (const standard of [false, true]) {
+  test(`가로 버튼의 글자 간격과 실제 개행을 보존한다 (${standard ? '표준' : '일반'} HTML)`, async ({ page }) => {
+    const controls = `
+      <a class="control row" href="#player"><span aria-hidden="true">▶</span><span>PLAYER</span></a>
+      <button class="control row snug"><span>RE</span><span>DO</span></button>
+      <button class="control column"><span>첫 줄</span><span>둘째 줄</span></button>
+      <button class="control row explicit"><span>앞<br>뒤</span></button>
+      <button class="control row wrapped"><span>첫째</span><span>둘째</span></button>
+    `;
+    const css = `<style>
+      body { margin: 0; }
+      .control { position: absolute; left: 20px; top: 20px; box-sizing: border-box;
+        width: 100px; height: 32px; padding: 4px 10px; border: 1px solid #000;
+        border-radius: 6px; background: #fff; color: #0033cc; text-decoration: none;
+        font: 14px/1.5 Arial, sans-serif; white-space: nowrap; }
+      .row { display: inline-flex; gap: 4px; align-items: center; }
+      .snug { top: 60px; gap: 0; }
+      .column { top: 100px; height: 58px; display: flex; flex-direction: column; }
+      .explicit { top: 164px; height: 58px; }
+      .wrapped { top: 224px; height: 62px; flex-wrap: wrap; }
+      .wrapped > span { flex: 0 0 100%; }
+      [data-dyh-state] { position: relative; width: 390px; height: 300px; }
+    </style>`;
+    const variants = ['A', 'B', 'C'].map((id) =>
+      `<section data-dyh-variant="${id}" data-dyh-label="${id}" ${id === 'A' ? 'data-dyh-recommended' : ''}>
+        <div data-dyh-state="default" data-dyh-state-label="기본">${id === 'A' ? controls : '<p>기본 화면</p>'}</div>
+      </section>`
+    ).join('');
+    const html = standard
+      ? `<!doctype html><html><head>${css}</head><body data-dyh-spec="1" data-dyh-width="390">${variants}</body></html>`
+      : `<!doctype html><html><head>${css}</head><body>${controls}</body></html>`;
+    await upload(page, 'flex-labels.html', html);
+
+    const imported = await scene(page);
+    expect(imported.nodes.map((node) => node.text.content)).toEqual([
+      '▶ PLAYER', 'REDO', '첫 줄\n둘째 줄', '앞\n뒤', '첫째\n둘째',
+    ]);
+    expect(imported.nodes[0]).toMatchObject({
+      source: { text: '▶ PLAYER' },
+      bbox: { x: 20, y: 20, w: 100, h: 32 },
+      style: { strokeWidth: 1, radius: 6 },
+    });
+    const [button] = await page.evaluate(() => window.__DYH_TEST__.getCanvasJSON().objects);
+    const [, label] = button.objects;
+    expect(label.text).toBe('▶ PLAYER');
+    expect(label.height).toBeLessThan(22);
+    await page.locator('.lower-canvas').screenshot({ path: test.info().outputPath('flex-labels-canvas.png') });
+
+    const pngDownload = page.waitForEvent('download', (file) => file.suggestedFilename().endsWith('.png'));
+    const jsonDownload = page.waitForEvent('download', (file) => file.suggestedFilename().endsWith('.json'));
+    await page.getByRole('button', { name: '내보내기', exact: true }).click();
+    const [file, json] = await Promise.all([pngDownload, jsonDownload]);
+    const exported = JSON.parse(await fs.readFile(await json.path(), 'utf8'));
+    expect(exported.frame?.variantId ?? null).toBe(standard ? 'A' : null);
+    const png = await fs.readFile(await file.path());
+    await fs.writeFile(test.info().outputPath('flex-labels-export.png'), png);
+    const ink = await page.evaluate(async ([encoded, { width, height }]) => {
+      const blob = await (await fetch('data:image/png;base64,' + encoded)).blob();
+      const bitmap = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      bitmap.close();
+      const { data } = ctx.getImageData(20, 20, 100, 42);
+      const points = { icon: [], label: [] };
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 2] - data[i] < 80 || data[i + 2] - data[i + 1] < 80) continue;
+        const x = (i / 4) % 100;
+        const y = Math.floor(i / 4 / 100);
+        points[x < 26 ? 'icon' : 'label'].push({ x, y });
+      }
+      return points;
+    }, [png.toString('base64'), exported.artboard]);
+    expect(ink.icon.length).toBeGreaterThan(10);
+    expect(ink.label.length).toBeGreaterThan(20);
+    expect(Math.max(...ink.icon.map(({ x }) => x)) + 2).toBeLessThan(Math.min(...ink.label.map(({ x }) => x)));
+    const rows = [...ink.icon, ...ink.label].map(({ y }) => y);
+    expect(Math.min(...rows)).toBeGreaterThan(4);
+    expect(Math.max(...rows)).toBeLessThan(26);
+    expect(Math.max(...rows) - Math.min(...rows)).toBeLessThan(16);
+  });
+}
 test('격리 문서·외부 요청 차단·제한·확인 취소', async ({ page }) => {
   const requests = [];
   page.on('request', (r) => {

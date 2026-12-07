@@ -44,7 +44,9 @@ class McpServer(private val tools: McpTools, private val version: String = "0.1.
                 "409면 다시 read_frame부터, 400이면 error.detail.path를 고친다. 연결 절차는 /SKILL.md."
         private const val PROJECT_INSTRUCTIONS =
             "get_project_context로 연결 ID·프로젝트를 확인하고 list_design_files → get_design_file → read_frame으로 지정 파일을 읽는다. " +
-                "첫 프로젝트는 unprovisioned다. publish_design으로 HTML을 게시하고 get_publish_status에서 openUrl을 확인한다. " +
+                "첫 프로젝트는 unprovisioned다. /SKILL.md의 정적 HTML을 publish_design에 보내고 후보·상태 시안에는 expectedKind=spec을 지정한다. " +
+                "기존 시안을 옮길 때는 원본을 읽어 보존하고 실제 앱 보드와 비교한 뒤 게시한다. " +
+                "get_publish_status가 succeeded면 get_design_file로 후보·상태를 확인하고 원본과 게시 보드를 비교한다. " +
                 "최신 content에 변경을 적용한 뒤 update_frame을 호출한다. 충돌하면 다시 읽고 변경을 재적용한다."
     }
 

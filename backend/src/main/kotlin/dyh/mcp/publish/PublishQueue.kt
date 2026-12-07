@@ -53,16 +53,20 @@ internal fun normalize(input: JsonObject): JsonObject {
             "revise" -> setOf("documentId", "baseDocumentRevision", "frames")
             else -> rule("intent", "create 또는 revise여야 합니다")
         }
-    if (input.keys - "viewportWidth" != common + keys) badFormat()
+    if (input.keys - setOf("viewportWidth", "expectedKind") != common + keys) badFormat()
     val html = Fields.str(input, "html")
     if (html.toByteArray().size > 5 * 1024 * 1024) throw payloadTooLarge(5L * 1024 * 1024)
     val width = if ("viewportWidth" in input) Fields.int(input, "viewportWidth") else 1440
     if (width !in 320..1920) rule("viewportWidth", "320~1920 정수여야 합니다")
+    val expectedKind = if ("expectedKind" in input) Fields.str(input, "expectedKind") else null
+    if (expectedKind != null && expectedKind !in setOf("single", "spec"))
+        rule("expectedKind", "single 또는 spec이어야 합니다")
     return buildJsonObject {
         put("operationId", Fields.uuid(input, "operationId").toString())
         put("intent", intent)
         put("html", html)
         put("viewportWidth", width)
+        if (expectedKind != null) put("expectedKind", expectedKind)
         if (intent == "create") {
             val key = Fields.str(input, "fileKey")
             if (!FileRequests.keyPattern.matches(key)) rule("fileKey", "파일 키 형식이 아닙니다")
