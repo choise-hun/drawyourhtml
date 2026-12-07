@@ -340,7 +340,9 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
       else onClose();
     }
     if (event.key !== 'Tab') return;
-    const items = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea') ?? [])];
+    const items = [...(dialog.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea, details > summary:first-of-type',
+    ) ?? [])];
     const at = items.indexOf(document.activeElement as HTMLElement);
     event.preventDefault();
     if (items.length) items[event.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at + 1) % items.length].focus();

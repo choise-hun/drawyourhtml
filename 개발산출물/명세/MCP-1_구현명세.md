@@ -49,6 +49,15 @@ swiftc scripts/codex-project-mcp.swift -o "$HOME/.local/bin/dyh-codex-mcp"
 "$HOME/.local/bin/dyh-codex-mcp" launch '<전체 연결 UUID>' '<HTTPS MCP 주소>' 8 '<Codex 앱 실행 파일 절대 경로>'
 ```
 
+키체인에 보관한 프로젝트 연결이 여러 개면, 사용할 기존 연결과 새 연결의 `전체 UUID 주소 별칭길이`를 모두 한 번의 `launch`에 넘긴다. 실행 파일 경로는 마지막에 한 번 쓴다. 각 연결에는 사용자 TOML에 등록한 별칭의 길이를 사용한다. 전달한 연결 중 별칭이 겹치거나 키체인 항목이 없으면 실행기는 앱을 시작하지 않는다.
+
+```sh
+"$HOME/.local/bin/dyh-codex-mcp" launch \
+  '<기존 연결 UUID>' '<기존 HTTPS MCP 주소>' 8 \
+  '<새 연결 UUID>' '<새 HTTPS MCP 주소>' 12 \
+  '<Codex 앱 실행 파일 절대 경로>'
+```
+
 설정만 빠졌다면 `registration`부터, 앱 시작 환경만 빠졌다면 완전 종료 후 `launch`부터 반복한다. 새 대화에서 실제 등록한 별칭을 사용한다. 키체인 항목은 MCP 주소와 전체 UUID로 구분되며, 재연결에는 같은 주소와 ID를 사용한다.
 
 ## 실패 판정과 재개 지점

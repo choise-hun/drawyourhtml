@@ -126,35 +126,50 @@ struct Connection {
         print("bearer_token_env_var = \"\(variable)\"")
     }
 
-    func launch(_ executable: String) throws {
-        guard executable.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: executable) else {
-            throw SetupError("실행 가능한 Codex 데스크톱 앱 바이너리의 절대 경로를 지정하세요.")
+    init(arguments: ArraySlice<String>) throws {
+        let fields = Array(arguments)
+        guard fields.count == 3, let length = Int(fields[2]), [8, 12].contains(length) else {
+            throw SetupError("전체 연결 UUID, HTTPS MCP 주소, 별칭 길이 8 또는 12를 지정하세요.")
         }
-        guard let token = try savedToken() else {
-            throw SetupError("보관된 토큰이 없습니다. 앱에서 이 연결 ID의 상태를 확인하세요.")
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        var environment = ProcessInfo.processInfo.environment
-        environment[variable] = token
-        process.environment = environment
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
+        try self.init(id: fields[0], address: fields[1], length: length)
     }
 }
 
-do {
-    let arguments = Array(CommandLine.arguments.dropFirst())
-    guard arguments.count >= 4, let length = Int(arguments[3]), [8, 12].contains(length) else {
-        throw SetupError("사용법: swift scripts/codex-project-mcp.swift redeem|registration|launch <연결 UUID> <MCP 주소> <8|12> [앱 실행 파일]")
+func launch(_ executable: String, connections: [Connection]) throws {
+    guard executable.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: executable) else {
+        throw SetupError("실행 가능한 Codex 데스크톱 앱 바이너리의 절대 경로를 지정하세요.")
     }
-    let connection = try Connection(id: arguments[1], address: arguments[2], length: length)
-    switch (arguments[0], arguments.count) {
-    case ("redeem", 4): try await connection.redeem()
-    case ("registration", 4): try connection.registration()
-    case ("launch", 5): try connection.launch(arguments[4])
-    default: throw SetupError("명령과 인자 개수를 확인하세요.")
+    guard Set(connections.map(\.variable)).count == connections.count else {
+        throw SetupError("시작할 연결의 별칭이 겹칩니다. 사용자 설정의 별칭 길이와 연결 ID를 확인하세요.")
+    }
+    var environment = ProcessInfo.processInfo.environment
+    for connection in connections {
+        guard let token = try connection.savedToken() else {
+            throw SetupError("\(connection.alias)의 보관된 토큰이 없습니다. 앱에서 이 연결 ID의 상태를 확인하세요.")
+        }
+        environment[connection.variable] = token
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.environment = environment
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+}
+
+do {
+    let arguments = Array(CommandLine.arguments.dropFirst(2))
+    switch CommandLine.arguments.dropFirst().first {
+    case "redeem": try await Connection(arguments: arguments[...]).redeem()
+    case "registration": try Connection(arguments: arguments[...]).registration()
+    case "launch" where arguments.count >= 4 && (arguments.count - 1).isMultiple(of: 3):
+        let executableIndex = arguments.count - 1
+        let connections = try stride(from: 0, to: executableIndex, by: 3).map { index in
+            try Connection(arguments: arguments[index..<(index + 3)])
+        }
+        try launch(arguments[executableIndex], connections: connections)
+    default:
+        throw SetupError("사용법: redeem|registration <UUID 주소 길이> 또는 launch <UUID 주소 길이> [UUID 주소 길이 ...] <앱 실행 파일>")
     }
 } catch {
     let message = (error as? SetupError)?.message ?? "로컬 설정 또는 실행에 실패했습니다."
