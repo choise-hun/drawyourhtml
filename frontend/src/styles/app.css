@@ -632,7 +632,7 @@ nav svg {
 .account-pop,
 .account-menu {
   position: absolute;
-  z-index: 3;
+  z-index: 7; /* 시안 파일 줄과 프로젝트 메뉴 위, 대화상자 아래 */
   top: calc(100% + 6px);
   right: 0;
   background: var(--paper);
@@ -655,7 +655,6 @@ nav svg {
   gap: 6px;
 }
 .account-menu {
-  z-index: 7; /* 시안 파일 줄과 프로젝트 메뉴 위, 대화상자 아래 */
   min-width: 200px;
   margin: 0;
   padding: 6px;
