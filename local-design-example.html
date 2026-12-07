@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>메모 화면 시안</title>
+  <style>
+    body { margin: 0; font: 16px/1.5 sans-serif; color: #202a36; }
+    [data-dyh-state] { box-sizing: border-box; position: relative; width: 390px; height: 288px; padding: 32px; background: #f1f5fa; overflow: hidden; }
+    h1 { margin: 0 0 12px; font-size: 28px; }
+    p { margin: 0 0 24px; }
+    button { padding: 8px 16px; border: 0; border-radius: 8px; color: #fff; background: #204977; font: inherit; }
+    [data-dyh-variant="B"] [data-dyh-state] { background: #fcf2e9; }
+    [data-dyh-variant="C"] [data-dyh-state] { background: #ecf6ed; }
+  </style>
+</head>
+<body data-dyh-spec="1" data-dyh-width="390">
+  <section data-dyh-variant="A" data-dyh-label="목록형" data-dyh-recommended>
+    <div data-dyh-state="default" data-dyh-state-label="기본">
+      <h1>최근 메모</h1>
+      <p>이번 주에 작성한 메모를 확인하세요.</p>
+      <button type="button" data-dyh-goto="archive">보관함</button>
+    </div>
+    <div data-dyh-state="archive" data-dyh-state-label="보관함">
+      <h1>보관함</h1>
+      <p>보관한 메모가 없어요.</p>
+      <button type="button" data-dyh-goto="default">최근 메모로 돌아가기</button>
+    </div>
+  </section>
+  <section data-dyh-variant="B" data-dyh-label="카드형">
+    <div data-dyh-state="default" data-dyh-state-label="기본">
+      <h1>메모 카드</h1>
+      <p>최근에 수정한 메모를 모았어요.</p>
+    </div>
+  </section>
+  <section data-dyh-variant="C" data-dyh-label="보드형">
+    <div data-dyh-state="default" data-dyh-state-label="기본">
+      <h1>메모 보드</h1>
+      <p>주제별로 메모를 살펴보세요.</p>
+    </div>
+  </section>
+</body>
+</html>
