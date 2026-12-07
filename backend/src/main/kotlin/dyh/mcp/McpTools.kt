@@ -58,7 +58,7 @@ class McpTools(
     private fun schema(required: List<String>, props: JsonObjectBuilder.() -> Unit) = buildJsonObject {
         put("type", "object")
         putJsonObject("properties", props)
-        put("required", JsonArray(required.map(::JsonPrimitive)))
+        if (required.isNotEmpty()) put("required", JsonArray(required.map(::JsonPrimitive)))
         put("additionalProperties", false)
     }
 
@@ -82,10 +82,7 @@ class McpTools(
         ToolDef(
             "list_projects", "프로젝트 목록",
             "내가 멤버인 drawyourhtml 클라우드 프로젝트 목록(각 documentId 포함). 처음 연결을 확인할 때도 이 도구를 부른다.",
-            buildJsonObject {
-                put("type", "object")
-                put("additionalProperties", false)
-            }
+            schema(emptyList()) {}
         ),
         ToolDef(
             "get_document", "문서와 프레임 목록",
@@ -128,44 +125,39 @@ class McpTools(
         ),
         ToolDef(
             "get_design_file", "시안 파일 상세",
-            "documentId 또는 fileKey 중 하나로 정확한 파일과 프레임 목록을 조회한다.",
-            JsonObject(schema(emptyList()) {
-                prop("documentId", "string", "문서 ID") { put("format", "uuid") }
-                prop("fileKey", "string", "파일 키") { put("pattern", FileRequests.keyPattern.pattern) }
-            } + ("oneOf" to buildJsonArray {
-                for (key in listOf("documentId", "fileKey")) addJsonObject {
-                    putJsonArray("required") { add(key) }
-                }
-            }))
+            "documentId 또는 fileKey 중 정확히 하나만 지정해 파일과 프레임 목록을 조회한다.",
+            schema(emptyList()) {
+                prop("documentId", "string", "문서 ID(fileKey와 함께 보내지 않음)") { put("format", "uuid") }
+                prop("fileKey", "string", "파일 키(documentId와 함께 보내지 않음)") { put("pattern", FileRequests.keyPattern.pattern) }
+            }
         ),
         ToolDef("publish_design", "HTML 시안 게시",
             "후보·상태 시안은 expectedKind=spec, 한 장은 expectedKind=single로 게시한다. /SKILL.md의 정적 HTML 예시를 따른다. " +
+                "intent=create는 fileKey·title 필수, intent=revise는 documentId·baseDocumentRevision·frames 필수다. " +
                 "기존 시안은 원본을 보존하고 실제 앱 보드와 비교한 뒤 게시한다. succeeded 뒤 get_design_file의 프레임과 게시 보드를 확인한다.",
-            JsonObject(schema(listOf("operationId","html","intent")) {
-                prop("operationId","string","멱등 작업 UUID")
-                prop("intent","string","create 또는 revise")
-                prop("html","string","정적 화면 HTML. 표준 시안은 body의 data-dyh-spec=\"1\" 아래 A·B·C 후보와 상태별 프레임이 필요하다. 스크립트와 인라인 이벤트는 사용하지 않는다.")
-                prop("viewportWidth","integer","일반 HTML 폭") { put("minimum",320); put("maximum",1920) }
+            schema(listOf("operationId", "html", "intent")) {
+                prop("operationId", "string", "멱등 작업 UUID") { put("format", "uuid") }
+                prop("intent", "string", "create(새 파일: fileKey·title 필수) 또는 revise(재게시: documentId·baseDocumentRevision·frames 필수)") {
+                    putJsonArray("enum") { add("create"); add("revise") }
+                }
+                prop("html", "string", "정적 화면 HTML. 표준 시안은 body의 data-dyh-spec=\"1\" 아래 A·B·C 후보와 상태별 프레임이 필요하다. 스크립트와 인라인 이벤트는 사용하지 않는다.")
+                prop("viewportWidth", "integer", "일반 HTML 폭") { put("minimum", 320); put("maximum", 1920) }
                 prop("expectedKind", "string", "게시하려는 문서 종류. 실제 렌더 결과와 다르면 저장 전에 실패한다.") {
                     putJsonArray("enum") { add("spec"); add("single") }
                 }
-                prop("fileKey","string","새 파일 키")
-                prop("title","string","새 파일 이름")
-                prop("documentId","string","재게시 문서 UUID")
-                prop("baseDocumentRevision","integer","기대 리비전") { put("minimum",1) }
-                prop("frames","array","재게시 프레임") {
-                    put("items",schema(listOf("variantId","stateId")) {
-                        prop("variantId","string","후보 ID"); prop("stateId","string","상태 ID")
+                prop("fileKey", "string", "새 파일 키(intent=create일 때 필수)") { put("pattern", FileRequests.keyPattern.pattern) }
+                prop("title", "string", "새 파일 이름(intent=create일 때 필수)")
+                prop("documentId", "string", "재게시 문서 UUID(intent=revise일 때 필수)") { put("format", "uuid") }
+                prop("baseDocumentRevision", "integer", "기대 리비전(intent=revise일 때 필수)") { put("minimum", 1) }
+                prop("frames", "array", "재게시 프레임(intent=revise일 때 필수)") {
+                    put("items", schema(listOf("variantId", "stateId")) {
+                        prop("variantId", "string", "후보 ID") {
+                            putJsonArray("enum") { add("single"); add("A"); add("B"); add("C") }
+                        }
+                        prop("stateId", "string", "상태 ID") { put("pattern", FrameContent.STATE_ID.pattern) }
                     })
                 }
-            } + ("oneOf" to buildJsonArray {
-                for ((intent,fields) in mapOf("create" to listOf("fileKey","title"), "revise" to listOf("documentId","baseDocumentRevision","frames"))) {
-                    add(schema(listOf("operationId","html","intent") + fields) {
-                        for (field in fields + listOf("operationId","html","viewportWidth","expectedKind")) putJsonObject(field) {}
-                        putJsonObject("intent") { put("const",intent) }
-                    })
-                }
-            })))
+            })
     ) + listOf("get_publish_status","cancel_publish").map { name ->
         ToolDef(name, if (name == "cancel_publish") "게시 취소" else "게시 상태", "현재 연결의 게시 작업", schema(listOf("operationId")) {
             prop("operationId","string","작업 UUID")
@@ -195,7 +187,7 @@ class McpTools(
         val tokenId = auth.projectTokenId
         return try {
             if (tokenId != null) {
-                val required = def.inputSchema.getValue("required").jsonArray.map { it.jsonPrimitive.content }
+                val required = def.inputSchema["required"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
                 val allowed = def.inputSchema.getValue("properties").jsonObject.keys
                 if (args.keys.any { it !in allowed }) argError("arguments", "허용되지 않은 필드예요")
                 (required - args.keys).firstOrNull()?.let { argError(it, "필수 필드예요") }

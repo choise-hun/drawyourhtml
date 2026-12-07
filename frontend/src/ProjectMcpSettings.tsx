@@ -22,6 +22,10 @@ const TITLES: Record<Screen, string> = {
   revoked: '연결을 폐기했어요',
 };
 
+function projectMcpAlias(connectionId: string) {
+  return 'dyh-' + connectionId.slice(0, 8).toLowerCase();
+}
+
 function issueError(err: unknown) {
   if (err instanceof CloudError) {
     if (err.code === 'RATE_LIMITED') return '발급 요청이 많아요. 잠시 뒤 다시 시도하세요.';
@@ -239,8 +243,9 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
       const ticket = await api.createProjectMcpTicket(request, signal);
       if (signal.aborted) return;
       const id = ticket.connectionId;
+      const alias = projectMcpAlias(id);
       const prompt = `drawyourhtml 프로젝트 MCP를 ${client}에 연결해 줘. 절차는 ${ticket.skillUrl}을 따라. ` +
-        `${target ? "프로젝트 ID는 " + target.id : "첫 게시 때 프로젝트를 생성하고"}, 연결 ID는 ${id}, 연결 티켓은 ${ticket.ticket}(5분 안에 1회만 유효)이야. ` +
+        `서버 별칭은 ${alias}, ${target ? "프로젝트 ID는 " + target.id : "첫 게시 때 프로젝트를 생성하고"}, 연결 ID는 ${id}, 연결 티켓은 ${ticket.ticket}(5분 안에 1회만 유효)이야. ` +
         (target ? 'get_project_context에서 연결 ID와 프로젝트 ID가 일치하는지 확인해 줘.' : 'get_project_context에서 연결 ID가 일치하는지 확인해 줘.');
       pendingSecret.current = id;
       setWaiting('pending');
