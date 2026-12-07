@@ -31,6 +31,13 @@ internal class RenderOutput(raw: JsonObject, val documentId: UUID, payload: Json
         if (body.toString().toByteArray().size > 24 * 1024 * 1024)
             throw payloadTooLarge(24L * 1024 * 1024)
         val req = Requests.document(body)
+        if ("expectedKind" in payload && Fields.str(payload, "expectedKind") != req.kind) {
+            val reason = if (req.kind == "single")
+                "표준 시안에는 body의 data-dyh-spec=\"1\", A·B·C 후보와 정적 상태 프레임이 필요합니다. /SKILL.md를 확인하세요."
+            else
+                "단일 시안에는 표준 시안 표시가 없는 화면 한 장이 필요합니다. /SKILL.md를 확인하세요."
+            rule("html", reason)
+        }
         for (frame in req.frames) if (frame.content.toString().toByteArray().size > 8 * 1024 * 1024)
             throw payloadTooLarge(8L * 1024 * 1024)
         document = FrameContent.prepareDocument(req)

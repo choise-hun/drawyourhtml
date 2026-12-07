@@ -96,6 +96,34 @@ class PublishQueueTest {
         }
 
     @Test
+    fun `a requested spec cannot provision a project from a single render`() = runBlocking {
+        val expected = "expectedKind" to JsonPrimitive("spec")
+        val request = JsonObject(input("comparison") + expected)
+        assertEquals("queued", Fields.str(call("publish_design", request), "status"))
+        val job = assertNotNull(queue.acquire())
+        assertEquals("spec", Fields.str(job.payload, "expectedKind"))
+
+        val error = assertFailsWith<ApiException> { commit(job) }
+        queue.fail(job, error)
+        val status = call("get_publish_status", id(request))
+        val failure = status.getValue("error").jsonObject
+        assertEquals("failed", Fields.str(status, "status"))
+        assertEquals("INVALID_INPUT", Fields.str(failure, "code"))
+        assertEquals("html", Fields.str(failure.getValue("detail").jsonObject, "path"))
+        assertEquals(JsonNull, status["openUrl"])
+        assertEquals(0L, count("projects"))
+        assertEquals(0L, count("documents"))
+        assertEquals(0L, count("project_assets"))
+        assertEquals(status, call("publish_design", request))
+
+        val corrected = JsonObject(input("comparison") + ("expectedKind" to JsonPrimitive("single")))
+        call("publish_design", corrected)
+        commit(assertNotNull(queue.acquire()))
+        assertEquals("succeeded", Fields.str(call("get_publish_status", id(corrected)), "status"))
+        assertEquals(1L, count("documents"))
+    }
+
+    @Test
     fun `P2 concurrent first commits replay limits and single binding`() = runBlocking {
         val a = input("a")
         val b = input("b")

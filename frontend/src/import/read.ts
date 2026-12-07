@@ -40,6 +40,56 @@ const svgUrl = (s: string) =>
   'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s);
 const actionLink = 'a[data-dyh-goto], a[data-dyh-toast]';
 
+function horizontalButtonText(el: Element, css: CSSStyleDeclaration, content: string, viewportWidth: number) {
+  if (
+    !content.includes('\n') ||
+    (css.display !== 'flex' && css.display !== 'inline-flex') ||
+    css.flexDirection !== 'row' ||
+    css.writingMode !== 'horizontal-tb' ||
+    css.direction !== 'ltr' ||
+    el.querySelector('br')
+  )
+    return content;
+
+  // innerText inserts line breaks between flex items even when their text shares a row.
+  const doc = el.ownerDocument;
+  const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = doc.createRange();
+  const lines = content.split('\n').map((line) => line.trim()).filter(Boolean);
+  const rects: DOMRect[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent?.trim() || !node.parentElement) continue;
+    const style = doc.defaultView?.getComputedStyle(node.parentElement);
+    if (style?.visibility === 'hidden') continue;
+    if (/[\r\n]/.test(node.textContent) && style?.whiteSpace !== 'normal' && style?.whiteSpace !== 'nowrap')
+      return content;
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) {
+      if (!rect.width || !rect.height) continue;
+      const previous = rects.at(-1);
+      if (previous && (Math.abs(rect.top - previous.top) > 0.5 || rect.left < previous.right - 0.5))
+        return content;
+      rects.push(rect);
+      if (rects.length > lines.length) return content;
+    }
+  }
+  if (rects.length < 2 || rects.length !== lines.length) return content;
+
+  const measure = doc.createElement('canvas').getContext('2d');
+  if (!measure) return content;
+  measure.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+  const space = measure.measureText(' ').width + (parseFloat(css.letterSpacing) || 0);
+  if (space < 0.5) return content;
+  // Button labels are one editable string. Approximate the measured gap with spaces.
+  let text = lines[0];
+  for (let i = 1; i < lines.length; i++) {
+    const gap = rects[i].left - rects[i - 1].right;
+    if (gap > viewportWidth) return content;
+    text += ' '.repeat(Math.max(0, Math.round(gap / space))) + lines[i];
+  }
+  return text;
+}
+
 type Source = {
   fileName: string;
   sha256: string;
@@ -327,13 +377,16 @@ async function renderBoard(
         overflow = true;
         return;
       }
-      const content = run
+      const rawText = run
         ? run.toString().trim()
         : input
           ? tag === 'select'
             ? (el as HTMLSelectElement).selectedOptions[0]?.text
             : field.value || field.placeholder
           : ((el as HTMLElement).innerText ?? el.textContent)?.trim();
+      const content = button && !input && !run && rawText
+        ? horizontalButtonText(el, css, rawText, width)
+        : rawText;
       const kind = media
         ? 'image'
         : button

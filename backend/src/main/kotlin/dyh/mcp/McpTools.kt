@@ -138,12 +138,17 @@ class McpTools(
                 }
             }))
         ),
-        ToolDef("publish_design", "HTML 시안 게시", "HTML을 새 파일로 게시하거나 지정 프레임을 다시 게시한다.",
+        ToolDef("publish_design", "HTML 시안 게시",
+            "후보·상태 시안은 expectedKind=spec, 한 장은 expectedKind=single로 게시한다. /SKILL.md의 정적 HTML 예시를 따른다. " +
+                "기존 시안은 원본을 보존하고 실제 앱 보드와 비교한 뒤 게시한다. succeeded 뒤 get_design_file의 프레임과 게시 보드를 확인한다.",
             JsonObject(schema(listOf("operationId","html","intent")) {
                 prop("operationId","string","멱등 작업 UUID")
                 prop("intent","string","create 또는 revise")
-                prop("html","string","시안 HTML")
+                prop("html","string","정적 화면 HTML. 표준 시안은 body의 data-dyh-spec=\"1\" 아래 A·B·C 후보와 상태별 프레임이 필요하다. 스크립트와 인라인 이벤트는 사용하지 않는다.")
                 prop("viewportWidth","integer","일반 HTML 폭") { put("minimum",320); put("maximum",1920) }
+                prop("expectedKind", "string", "게시하려는 문서 종류. 실제 렌더 결과와 다르면 저장 전에 실패한다.") {
+                    putJsonArray("enum") { add("spec"); add("single") }
+                }
                 prop("fileKey","string","새 파일 키")
                 prop("title","string","새 파일 이름")
                 prop("documentId","string","재게시 문서 UUID")
@@ -156,7 +161,7 @@ class McpTools(
             } + ("oneOf" to buildJsonArray {
                 for ((intent,fields) in mapOf("create" to listOf("fileKey","title"), "revise" to listOf("documentId","baseDocumentRevision","frames"))) {
                     add(schema(listOf("operationId","html","intent") + fields) {
-                        for (field in fields + listOf("operationId","html","viewportWidth")) putJsonObject(field) {}
+                        for (field in fields + listOf("operationId","html","viewportWidth","expectedKind")) putJsonObject(field) {}
                         putJsonObject("intent") { put("const",intent) }
                     })
                 }
