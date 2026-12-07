@@ -146,7 +146,9 @@ internal class PublishProcessor(
 fun main() = runBlocking {
     val (pool, db) =
         DatabaseFactory.init(
-            checkNotNull(DatabaseFactory.fromEnvOrNull()).copy(runMigrations = false)
+            // This processor runs one job at a time and releases each transaction before rendering.
+            checkNotNull(DatabaseFactory.fromEnvOrNull())
+                .copy(maximumPoolSize = 1, runMigrations = false)
         )
     pool.use {
         val ws = WorkspaceService(db)
