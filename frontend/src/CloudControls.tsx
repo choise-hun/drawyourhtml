@@ -112,6 +112,7 @@ export function AccountControl({
               <button
                 ref={first}
                 role="menuitem"
+                data-align-group="accountMenuRow:left,width,height"
                 aria-disabled={state.status === 'expired' || undefined}
                 title={state.status === 'expired' ? '로그인이 만료됐어요. 다시 로그인하면 쓸 수 있어요' : undefined}
                 onKeyDown={menuKeys}
@@ -127,6 +128,7 @@ export function AccountControl({
             <li role="none">
               <button
                 role="menuitem"
+                data-align-group="accountMenuRow:left,width,height"
                 onKeyDown={menuKeys}
                 onClick={() => {
                   setMenu(false);
