@@ -6,6 +6,7 @@ build/
 .gradle/
 test-results/
 playwright-report/
+/.firebase/
 # 개인 참고 프로필은 규칙 근거가 아니다
 DESIGN.md
 
