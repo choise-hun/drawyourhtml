@@ -11,8 +11,8 @@ const sample =
   '<style>*{box-sizing:border-box}body{margin:0;background:#abcdee;height:400px}button{position:absolute;left:30px;top:20px;width:120px;height:48px;background:#fafafa}p{position:absolute;top:100px;left:30px}</style><button>담기</button><p>설명</p>';
 const hook = (p, name, ...args) => p.evaluate(([n, a]) => window.__DYH_TEST__[n](...a), [name, args]);
 
-async function loginAndUpload(page) {
-  await page.goto('/');
+async function loginAndUpload(page, path = '/') {
+  await page.goto(path);
   await page.waitForFunction(() => window.__DYH_TEST__);
   await hook(page, 'projectsIdle');
   await page.locator('input[type=file]').setInputFiles({ name: 'demo.html', mimeType: 'text/html', buffer: Buffer.from(sample) });
@@ -24,6 +24,54 @@ async function loginAndUpload(page) {
   await page.getByRole('dialog').getByRole('button', { name: '닫기' }).click();
   await expect(page.locator('.save-state')).toHaveText('저장됨 · 동기화됨');
   return hook(page, 'projectsIdle');
+}
+
+// 프로필 메뉴는 아바타 오른쪽에 맞춘 한 열. 시안 파일 줄과 겹치는 영역에서도 메뉴가 위에 온다.
+// 390·768px는 데스크톱 안내, 1150·1280px는 테두리 없는 메뉴 행과 호버 표시를 검증한다.
+for (const width of [390, 768, 1150, 1280]) {
+  test('프로필 메뉴 레이어와 행 배치 ' + width, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 800 });
+    if (width < 1150) {
+      await page.goto('/');
+      await expect(page.getByText('데스크톱(폭 1150px 이상)에서 열어 주세요')).toBeVisible();
+    } else {
+      await installFakeCloud(page);
+      await loginAndUpload(page, '/?deviceFiles=1');
+      const fileBar = page.locator('.design-bar');
+      await expect(fileBar).toBeVisible();
+      const avatar = page.getByRole('button', { name: /^계정:/ });
+      await avatar.click();
+      const menu = page.getByRole('menu', { name: '계정' });
+      const account = await avatar.boundingBox();
+      const popup = await menu.boundingBox();
+      expect(popup.x + popup.width).toBeCloseTo(account.x + account.width, 0);
+      const files = await fileBar.boundingBox();
+      const overlapTop = Math.max(popup.y, files.y);
+      const overlapBottom = Math.min(popup.y + popup.height, files.y + files.height);
+      expect(overlapBottom).toBeGreaterThan(overlapTop);
+      const hit = await menu.evaluate((element, { x, y }) => element.contains(document.elementFromPoint(x, y)),
+        { x: popup.x + popup.width / 2, y: (overlapTop + overlapBottom) / 2 });
+      expect(hit).toBe(true);
+
+      const settings = menu.getByRole('menuitem', { name: 'MCP AI 설정' });
+      const logout = menu.getByRole('menuitem', { name: '로그아웃' });
+      await expect(settings).toHaveCSS('border-top-width', '0px');
+      await expect(logout).toHaveCSS('border-top-width', '0px');
+      await expect(logout).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await logout.hover();
+      await expect(logout).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(settings).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      expect((await checkLayout(page, { width })).fails).toEqual([]);
+      if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: info.outputPath('account-menu.png') });
+      await settings.press('ArrowDown');
+      await expect(logout).toBeFocused();
+      await logout.press('Escape');
+      await expect(menu).toBeHidden();
+      await expect(avatar).toBeFocused();
+      return;
+    }
+    if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: info.outputPath('account-menu-desktop-notice.png') });
+  });
 }
 
 async function centered(page, dialog, width) {

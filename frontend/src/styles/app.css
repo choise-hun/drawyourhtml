@@ -655,6 +655,7 @@ nav svg {
   gap: 6px;
 }
 .account-menu {
+  z-index: 7; /* 시안 파일 줄과 프로젝트 메뉴 위, 대화상자 아래 */
   min-width: 200px;
   margin: 0;
   padding: 6px;
@@ -663,7 +664,7 @@ nav svg {
 .account-who {
   display: grid;
   gap: 2px;
-  padding: 6px 8px 8px;
+  padding: 6px 12px 8px;
   font-size: 12px;
   border-bottom: 1px solid var(--seam);
   margin-bottom: 6px;
@@ -672,9 +673,9 @@ nav svg {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.account-menu [role='menuitem'] {
-  width: 100%;
-  text-align: left;
+.account-menu [role='menuitem']:focus-visible {
+  outline: 2px solid var(--strong);
+  outline-offset: -2px;
 }
 .save-state.conflict {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--paper));
@@ -972,7 +973,8 @@ header.tabbar {
   border: 1px solid var(--seam);
   border-radius: var(--radius-card);
 }
-.menu-item {
+.menu-item,
+.account-menu [role='menuitem'] {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -992,7 +994,11 @@ header.tabbar {
   background: var(--panel);
   outline: none;
 }
-.menu-item[aria-disabled='true'] {
+.account-menu [role='menuitem']:hover:not([aria-disabled='true']) {
+  background: var(--panel);
+}
+.menu-item[aria-disabled='true'],
+.account-menu [role='menuitem'][aria-disabled='true'] {
   color: var(--muted);
   cursor: default;
 }
