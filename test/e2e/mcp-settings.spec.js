@@ -79,9 +79,14 @@ test('A11 계정 메뉴 → 설정 → 복사(만료·연타) → 연결 확인 
   await copyBtn.click();
   expect(cloud.log.filter(isT4)).toHaveLength(2);
   expect(await clip(page)).toContain(second);
-  // OPEN IN → Codex: 같은 티켓 + 대상 클라이언트 한 줄
+  // OPEN IN → Codex / Gemini: 같은 티켓 + 대상 클라이언트 한 줄
   await dialog.getByRole('button', { name: 'OPEN IN ▾' }).click();
-  await expect(dialog.getByRole('menuitem')).toHaveText(['Claude Code', 'Codex', 'Cursor', 'View SKILL.md']);
+  await expect(dialog.getByRole('menuitem')).toHaveText(['Claude Code', 'Codex', 'Cursor', 'Gemini', 'View SKILL.md']);
+  await dialog.getByRole('menuitem', { name: 'Gemini' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: 'Gemini에 붙여넣으세요' })).toBeVisible();
+  expect(await clip(page)).toContain(second);
+  expect(await clip(page)).toContain('대상 클라이언트는 Gemini야.');
+  await dialog.getByRole('button', { name: 'OPEN IN ▾' }).click();
   await dialog.getByRole('menuitem', { name: 'Codex' }).click();
   await expect(dialog.getByRole('status').filter({ hasText: 'Codex에 붙여넣으세요' })).toBeVisible();
   expect(await clip(page)).toContain(second);
@@ -274,6 +279,7 @@ test('F9-1 A안은 정확한 연결 ID만 확인하고 선택한 연결만 폐�
   const select = setup.getByLabel('AI 클라이언트');
   await expect(select).toHaveValue('Codex');
   await select.selectOption('Claude Code');
+  await select.selectOption('Gemini');
   await select.selectOption('Cursor');
 
   const issuePath = '/mcp/project-setup-tickets';

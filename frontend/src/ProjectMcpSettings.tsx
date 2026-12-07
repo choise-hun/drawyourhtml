@@ -4,7 +4,7 @@ import {
 } from './cloud/api';
 import { absoluteTime } from './HistoryPanel';
 
-const CLIENTS = ['Codex', 'Claude Code', 'Cursor'] as const;
+const CLIENTS = ['Codex', 'Claude Code', 'Cursor', 'Gemini'] as const;
 type Client = (typeof CLIENTS)[number];
 type Screen = 'choose' | 'setup' | 'waiting' | 'connections' | 'expired' | 'unavailable' | 'revoke' | 'revoked';
 const BODY = 'projectMcpBody:left,right';
