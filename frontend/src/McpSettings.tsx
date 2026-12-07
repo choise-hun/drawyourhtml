@@ -9,8 +9,8 @@ import { absoluteTime, relativeTime } from './HistoryPanel';
 import { ProjectMcpSettings } from './ProjectMcpSettings';
 
 const POLL_MS = 10_000;
-type Client = 'Claude Code' | 'Codex' | 'Cursor';
-const CLIENTS: Client[] = ['Claude Code', 'Codex', 'Cursor'];
+type Client = 'Claude Code' | 'Codex' | 'Cursor' | 'Gemini';
+const CLIENTS: Client[] = ['Claude Code', 'Codex', 'Cursor', 'Gemini'];
 
 /** 앱이 복사하는 셋업 프롬프트(명세 §3.5). [client]가 있으면 그 클라이언트에 등록하도록 한 줄 덧붙인다 */
 export function setupPrompt(t: Pick<McpTicket, 'ticket' | 'skillUrl'>, client?: Client) {
@@ -308,7 +308,7 @@ function AccountMcpSettings({
               AI와 연결해 볼까요?
             </h2>
             <p data-align-group="mcpBody:left">
-              이 PC에는 아직 연결된 AI가 없어요. 프롬프트를 복사해 Claude Code·Codex·Cursor에 붙여넣으면 스스로 설정해요.
+              이 PC에는 아직 연결된 AI가 없어요. 프롬프트를 복사해 Claude Code·Codex·Cursor·Gemini에 붙여넣으면 스스로 설정해요.
             </p>
             {splitAt('mcpBody:left')}
             {status}

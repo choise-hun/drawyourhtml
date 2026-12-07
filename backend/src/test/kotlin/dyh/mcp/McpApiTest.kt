@@ -571,7 +571,7 @@ class McpApiTest {
         assertTrue(text.contains("http://localhost/mcp"))
         assertFalse(text.contains("{{BASE_URL}}"))
         assertFalse(Regex("dyh_(pat|tkt)_[A-Za-z0-9_-]{43}").containsMatchIn(text), "실제 토큰·티켓 모양이 없어야 한다")
-        for (step in listOf("claude mcp add --transport http", "bearer_token_env_var", "list_projects", "<연결 티켓>")) {
+        for (step in listOf("claude mcp add --transport http", "bearer_token_env_var", "gemini mcp add --transport http", "list_projects", "<연결 티켓>")) {
             assertTrue(text.contains(step), step)
         }
     }
