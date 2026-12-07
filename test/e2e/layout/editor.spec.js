@@ -189,6 +189,32 @@ for (const width of [1150, 1280]) {
   });
 }
 
+// 계정 팝오버는 칩 아래에서 시안 파일 줄 위에 그려져야 한다.
+for (const width of [1150, 1280]) {
+  test('로그인 팝오버가 시안 파일 줄에 가려지지 않는다 ' + width, async ({ page }, info) => {
+    await installFakeCloud(page);
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/?deviceFiles=1');
+    const designBar = page.locator('.design-bar');
+    await expect(designBar).toBeVisible();
+    await page.getByRole('button', { name: '이 기기에만 저장 ▾' }).click();
+    const popover = page.getByRole('dialog', { name: '로컬 모드' });
+    await expect(popover).toBeVisible();
+    const heading = popover.getByText('로컬 모드', { exact: true });
+    const bar = await designBar.boundingBox();
+    const title = await heading.boundingBox();
+    const x = title.x + title.width / 2;
+    const y = title.y + title.height / 2;
+    expect(y).toBeGreaterThan(bar.y);
+    expect(y).toBeLessThan(bar.y + bar.height);
+    expect(await popover.evaluate((element, point) =>
+      element.contains(document.elementFromPoint(point.x, point.y)), { x, y })).toBe(true);
+    await page.screenshot({ path: info.outputPath('cloud-popover-design-bar.png') });
+    await popover.getByRole('button', { name: 'Google로 계속' }).click();
+    await expect(page.getByRole('button', { name: /^계정:/ })).toBeVisible();
+  });
+}
+
 // F5-3 L1: 칩·아바타·팝오버·올리기 창 4폭 검사(390·768·1150·1280), 1150에서 상단 바 한 줄
 for (const width of [390, 768, 1150, 1280]) {
   test('클라우드 계정·팝오버·올리기 창 배치 ' + width, async ({ page }, info) => {
