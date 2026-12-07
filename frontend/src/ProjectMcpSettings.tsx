@@ -50,6 +50,8 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
   const [trace, setTrace] = useState<{ id: string; projectId: string | null } | null>(null);
   const [waiting, setWaiting] = useState<ProjectMcpStatus['state']>('pending');
   const [fallback, setFallback] = useState('');
+  const [privateTicket, setPrivateTicket] = useState('');
+  const [codexSetup, setCodexSetup] = useState<{ id: string; mcpUrl: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
@@ -71,6 +73,8 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
     pendingSecret.current = null;
     setTrace(null);
     setFallback('');
+    setPrivateTicket('');
+    setCodexSetup(null);
     setBusy(false);
     setError('');
     return next;
@@ -139,7 +143,8 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
         setError('');
         if (status.state === 'pending') return;
         pendingSecret.current = null;
-        setFallback('');
+        setPrivateTicket('');
+        if (client !== 'Codex') setFallback('');
         if (status.state === 'awaiting_client') {
           setWaiting('awaiting_client');
           return;
@@ -184,7 +189,7 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
       clearTimeout(timer);
       checkNow.current = null;
     };
-  }, [api, trace]);
+  }, [api, trace, client]);
 
   function choose() {
     renew();
@@ -244,9 +249,19 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
       if (signal.aborted) return;
       const id = ticket.connectionId;
       const alias = projectMcpAlias(id);
-      const prompt = `drawyourhtml 프로젝트 MCP를 ${client}에 연결해 줘. 절차는 ${ticket.skillUrl}을 따라. ` +
-        `서버 별칭은 ${alias}, ${target ? "프로젝트 ID는 " + target.id : "첫 게시 때 프로젝트를 생성하고"}, 연결 ID는 ${id}, 연결 티켓은 ${ticket.ticket}(5분 안에 1회만 유효)이야. ` +
-        (target ? 'get_project_context에서 연결 ID와 프로젝트 ID가 일치하는지 확인해 줘.' : 'get_project_context에서 연결 ID가 일치하는지 확인해 줘.');
+      const check = target
+        ? `연결 ID가 ${id}, 프로젝트 ID가 ${target.id}, state가 bound인지 확인해 줘.`
+        : `연결 ID가 ${id}이고 state가 unprovisioned인지 확인해 줘.`;
+      const prompt = client === 'Codex'
+        ? `drawyourhtml 프로젝트 MCP(${ticket.mcpUrl}, 서버 별칭은 ${alias})의 get_project_context({})를 호출해 ${check} ` +
+          '등록 시 12자리 별칭을 사용했다면 그 별칭으로 확인해 줘.'
+        : `drawyourhtml 프로젝트 MCP를 ${client}에 연결해 줘. 절차는 ${ticket.skillUrl}을 따라. ` +
+          `서버 별칭은 ${alias}, ${target ? "프로젝트 ID는 " + target.id : "첫 게시 때 프로젝트를 생성하고"}, 연결 ID는 ${id}, 연결 티켓은 ${ticket.ticket}(5분 안에 1회만 유효)이야. ` +
+          (target ? 'get_project_context에서 연결 ID와 프로젝트 ID가 일치하는지 확인해 줘.' : 'get_project_context에서 연결 ID가 일치하는지 확인해 줘.');
+      if (client === 'Codex') {
+        setCodexSetup({ id, mcpUrl: ticket.mcpUrl });
+        setPrivateTicket(ticket.ticket);
+      }
       pendingSecret.current = id;
       setWaiting('pending');
       setTrace({ id, projectId: target?.id ?? null });
@@ -325,7 +340,9 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
       else onClose();
     }
     if (event.key !== 'Tab') return;
-    const items = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea') ?? [])];
+    const items = [...(dialog.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea, details > summary:first-of-type',
+    ) ?? [])];
     const at = items.indexOf(document.activeElement as HTMLElement);
     event.preventDefault();
     if (items.length) items[event.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at + 1) % items.length].focus();
@@ -443,9 +460,23 @@ export function ProjectMcpSettings({ api, onClose, onAccount }: {
               <>
                 <div className="project-mcp-info" role="status" data-align-group={BODY}>
                   <strong>클라이언트 연결 대기</strong>
-                  <p>{waiting === 'awaiting_client' ? '클라이언트 연결을 확인하고 있어요.' :
+                  <p>{client === 'Codex'
+                    ? waiting === 'awaiting_client'
+                      ? '티켓을 교환했어요. 기존 토큰으로 등록한 뒤 Codex를 완전히 종료하고 다시 시작하세요.'
+                      : '로컬 터미널에서 티켓을 교환하세요. 복사된 프롬프트는 재시작 후 새 대화에서 사용하세요.'
+                    : waiting === 'awaiting_client' ? '클라이언트 연결을 확인하고 있어요.' :
                     `복사한 프롬프트를 ${client}에 5분 안에 붙여넣으세요. 프롬프트는 한 번 사용할 수 있어요.`}</p>
                 </div>
+                {codexSetup && <div className="project-mcp-info" data-align-group={BODY}>
+                  <p>연결 ID <code>{codexSetup.id}</code></p>
+                  <p>서버 주소 <code>{codexSetup.mcpUrl}</code></p>
+                  <p>저장소의 <code>scripts/codex-project-mcp.swift</code>와 <code>개발산출물/명세/MCP-1_구현명세.md</code>의 절차를 사용하세요.</p>
+                  {privateTicket && <details>
+                    <summary>로컬 터미널에 입력할 티켓 보기</summary>
+                    <p>터미널의 숨김 입력에 티켓만 붙여넣으세요. 티켓은 5분 동안 한 번 사용할 수 있어요.</p>
+                    <code>{privateTicket}</code>
+                  </details>}
+                </div>}
                 {fallback && <label className="mcp-fallback" data-align-group={BODY}>
                   <span>복사가 막혀 있어요. 아래 글을 직접 복사해 AI 클라이언트에 붙여넣으세요.</span>
                   <textarea rows={3} readOnly value={fallback} onFocus={(event) => event.currentTarget.select()} />

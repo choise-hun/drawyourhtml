@@ -159,6 +159,9 @@ for (const width of [390, 768, 1150, 1280]) {
     const ticket = await (await response).json();
     const waiting = page.getByRole('dialog', { name: '클라이언트에서 연결하기' });
     await expect(waiting.getByRole('heading')).toBeFocused();
+    await expect(waiting.getByText('로컬 터미널에 입력할 티켓 보기')).toBeVisible();
+    expect((await checkLayout(page, { width })).fails).toEqual([]);
+    if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: info.outputPath('codex-project-mcp-waiting.png') });
     const clientName = '긴 클라이언트 표시 이름 · '.repeat(4).trim();
     cloud.bindProject(ticket.connectionId, clientName, true);
     await waiting.getByRole('button', { name: '연결 확인' }).click();
