@@ -290,7 +290,12 @@ test('F9-1 A안은 정확한 연결 ID만 확인하고 선택한 연결만 폐�
   const waiting = page.getByRole('dialog', { name: '클라이언트에서 연결하기' });
   const fallback = waiting.getByRole('textbox');
   await expect(fallback).toHaveValue(/Cursor/);
-  expect(await fallback.inputValue()).toContain(ticket.connectionId);
+  const promptText = await fallback.inputValue();
+  const shortAlias = 'dyh-' + ticket.connectionId.slice(0, 8).toLowerCase();
+  expect(promptText).toContain(ticket.connectionId);
+  expect(promptText).toContain(`서버 별칭은 ${shortAlias},`);
+  expect(promptText).not.toContain(`drawyourhtml-${ticket.connectionId}`);
+  expect(`mcp__${shortAlias}__get_project_context`.length).toBeLessThanOrEqual(64);
   expect(cloud.projectTickets).toHaveLength(1);
 
   // 다른 탭에서 같은 프로젝트에 발급한 별개의 연결을 먼저 확인한다.

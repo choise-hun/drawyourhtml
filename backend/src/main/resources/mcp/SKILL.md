@@ -22,11 +22,14 @@ description: drawyourhtml 연결 티켓으로 원격 MCP를 등록하고, 프로
 ## 절차 (상태 머신)
 
 ### ① 대상 에이전트 확인
-이 문서를 읽는 **클라이언트 앱**을 확인한다. `Claude Code`, `Codex`, `Cursor`, `Gemini CLI`, `Antigravity IDE` 중 실제 실행 환경을 따른다. 모델 이름 `Gemini`만으로 클라이언트를 판단할 수 없으면 티켓 교환 전에 사용자에게 묻는다.
+이 문서를 읽는 **클라이언트 앱**을 확인한다. `Claude Code`, `Codex`, `Cursor`, `Gemini CLI`, `Antigravity IDE` 중 실제 실행 환경을 따른다. 프롬프트에 `Gemini`로 적혀 있으면 먼저 현재 에이전트의 실행 환경(`Antigravity IDE`인지 `Gemini CLI`인지)을 스스로 판별해 해당 설정 경로를 쓰고, 실행 환경으로도 둘을 구분할 수 없을 때만 티켓 교환 전에 사용자에게 묻는다.
 
 ### ② 기존 등록 확인 또는 티켓 교환
 1. 계정용 별칭 `drawyourhtml`이 이미 등록돼 있으면 ④로 간다. 도구가 없으면 ③ 끝의 재개 절차를 따르고 기존 등록을 덮어쓰지 않는다.
-2. 프로젝트용 티켓은 연결마다 `drawyourhtml-<connectionId>` 별칭을 사용한다. 기존 계정용 서버와 다른 연결의 별칭에 프로젝트 토큰을 덮어쓰지 않는다. 해당 별칭이 이미 등록되어 있으면 ④에서 ID를 확인한다. 등록돼 있는데 도구가 없으면 ③ 끝의 재개 절차를 따른다. 티켓을 다시 교환하지 않는다.
+2. 프로젝트용 연결은 **반드시 짧은 별칭 `dyh-<connectionId 첫 8자>`**(소문자 8자리, 예: `dyh-cd845667`, 12자; 앞 8자리가 다른 연결과 우연히 겹칠 때만 하이픈을 뺀 앞 12자 `dyh-<12자>`)를 사용한다.
+   - **긴 별칭(`drawyourhtml-<전체 UUID>`, 49자) 사용 금지**: 클라이언트가 `mcp_<별칭>_get_project_context` 또는 `mcp__<별칭>__get_project_context`로 도구 이름을 조합할 때 LLM 함수명 상한(`^[a-zA-Z0-9_-]{1,64}$`, 64자)을 초과하여 `read_frame`(10자)만 남고 `get_project_context`를 포함한 나머지 7개 도구가 잘린다.
+   - **기존 긴 별칭 자동 치유**: 설정 파일에 같은 `connectionId`(또는 앞 8자리가 일치하는 항목)가 과거 `drawyourhtml-<connectionId>`로 등록돼 있어 `read_frame`만 보이거나 `get_project_context`가 누락됐다면, **티켓을 다시 교환하지 말고** 기존 토큰을 그대로 유지한 채 설정 키만 `dyh-<connectionId 첫 8자>`로 바꾼 뒤 ③ 끝의 새로고침·재개 절차를 따른다.
+   - 기존 계정용 서버(`drawyourhtml`)나 다른 연결의 별칭을 덮어쓰지 않는다. 해당 짧은 별칭이 이미 등록돼 있고 도구가 보이면 ④에서 ID를 확인한다. 등록돼 있는데 도구가 없으면 ③ 끝의 재개 절차를 따른다(티켓 재교환 금지).
 3. 대상 별칭에 새 등록이 필요할 때만 티켓을 교환한다. `clientName`은 클라이언트 이름(1~60자)이다. 응답의 `token`은 변수에만 담고 화면에 출력하지 않는다. 프로젝트용 응답은 `connectionId`를 추가로 반환한다. 프롬프트의 연결 ID와 일치하는지 확인한 뒤 계속한다. 티켓을 도구 호출 기록에 남기지 않고 전달할 방법이 없으면, 사용자에게 로컬 셸에서 `<연결 티켓>`을 비공개로 입력해 아래 교환·등록 절차를 실행하도록 안내한다.
 
 ```bash
@@ -54,8 +57,8 @@ $dyhToken = $dyhResult.token
 
 ### ③ 클라이언트별 원격 MCP 등록
 
-아래 예시의 `drawyourhtml`은 계정용 등록 이름이다. 프로젝트 연결에는 ②의 연결별 별칭을 쓴다.
-Codex 프로젝트 연결은 `DYH_MCP_TOKEN_<대문자 연결 ID의 하이픈을 제거한 값>`처럼 연결마다 별도 환경 변수 이름을 정하고,
+아래 예시의 `drawyourhtml`은 계정용 등록 이름이다. 프로젝트 연결에는 ②의 짧은 별칭 `dyh-<connectionId 첫 8자>`(예: `dyh-cd845667`)를 쓴다.
+Codex 프로젝트 연결은 `DYH_MCP_TOKEN_<대문자 첫 8자>`(충돌 시 앞 12자)처럼 연결마다 별도 환경 변수 이름을 정하고,
 `bearer_token_env_var`에도 그 이름을 적는다. 교환 응답의 토큰은 해당 환경 변수에만 담는다.
 
 **Claude Code** (사용자 범위 — 저장소 파일에 남지 않음):
@@ -83,13 +86,13 @@ gemini mcp add --transport http --scope user \
 ```
 `--scope user`를 빠뜨리면 저장소의 `.gemini/settings.json`에 기록되므로 반드시 지정한다.
 
-**Antigravity IDE** (사용자 범위 `~/.gemini/config/mcp_config.json`): 에이전트 패널의 **MCP Servers → Manage MCP Servers → View raw config**에서 실제 설정 경로를 확인한다. 기존 JSON의 `mcpServers`에 이 별칭만 추가하고 다른 설정은 보존한다. 사용자 홈 아래 설정을 쓰고 저장소의 `.agents/mcp_config.json`에는 토큰을 넣지 않는다. [Google Antigravity MCP 문서](https://antigravity.google/docs/mcp/?tab=ide)
+**Antigravity IDE** (사용자 범위 `~/.gemini/config/mcp_config.json`): 에이전트 패널의 **MCP Servers → Manage MCP Servers → View raw config**에서 실제 설정 경로를 확인한다. 기존 JSON의 `mcpServers`에 짧은 별칭 `dyh-<connectionId 첫 8자>`만 추가(또는 과거 `drawyourhtml-<connectionId>` 키를 짧은 별칭으로 이름 변경)하고 다른 설정은 보존한다. 표준 키는 `"url"`이다(레거시 `"serverUrl"`도 호환). 사용자 홈 아래 설정을 쓰고 저장소의 `.agents/mcp_config.json`에는 토큰을 넣지 않는다. [Google Antigravity MCP 문서](https://antigravity.google/docs/mcp/?tab=ide)
 
 ```json
 {
   "mcpServers": {
-    "drawyourhtml-<connectionId>": {
-      "serverUrl": "{{BASE_URL}}/mcp",
+    "dyh-<connectionId 첫 8자>": {
+      "url": "{{BASE_URL}}/mcp",
       "headers": {
         "Authorization": "Bearer <교환한 개인 토큰>"
       }
@@ -99,10 +102,15 @@ gemini mcp add --transport http --scope user \
 ```
 
 위 JSON은 프로젝트 연결 예시다. 계정 연결이면 별칭은 `drawyourhtml`이다.
+Antigravity IDE에서 `mcp_config.json`에 등록된 서버 도구는 시스템 프롬프트 `<mcp_servers>`의 `Lazy:` 목록으로 노출되므로, Eager 도구 목록만 찾지 말고 `<mcp_servers>`에 대상 별칭과 `get_project_context`가 보이면 `call_mcp_tool(ServerName="dyh-<connectionId 첫 8자>", ToolName="get_project_context", Arguments={})`로 호출한다.
 
-**그 밖**: Streamable HTTP 원격 서버로 URL과 `Authorization` 헤더를 등록한다.
+**그 밖**: Streamable HTTP 원격 서버로 URL과 `Authorization` 헤더를 등록하되, 서버 별칭은 반드시 `dyh-<connectionId 첫 8자>`(최대 16자 이내)로 둔다.
 
-**등록 후 도구가 없으면 여기서 멈춘다.** 대상 별칭의 `list_projects`(계정) 또는 `get_project_context`(프로젝트)가 현재 세션에 노출됐는지 확인한다. 없으면 MCP 서버 새로고침 또는 새 대화 시작을 안내한다. 여전히 없으면 클라이언트의 MCP 설정 화면에서 해당 별칭의 연결 상태를 확인한다. 등록 완료와 연결 확인을 구분하고, 새 대화에는 별칭·연결 ID·기존 프로젝트 ID와 하던 작업을 전달한다. 접수한 게시가 있으면 작업 ID도 전달한다. 티켓·토큰을 다시 전달하지 않는다. 도구가 보이면 ④로 돌아간다.
+**등록 후 도구가 없으면 여기서 멈춘다.** 대상 별칭의 `list_projects`(계정) 또는 `get_project_context`(프로젝트 — Antigravity IDE는 `<mcp_servers>`의 `Lazy:` 목록 포함)가 현재 세션에 노출됐는지 확인한다. 같은 세션에서 설정 파일을 방금 수정했다면 클라이언트가 새 서버를 아직 로드하지 않은 상태이므로 셸 HTTP로 `/mcp`를 우회 호출하지 말고 아래 두 가지를 함께 안내한다:
+1. **클라이언트별 MCP 새로고침 방법**: Antigravity IDE는 **MCP Servers → Manage MCP Servers → Refresh** 클릭 후 새 대화 시작, Claude Code는 `/mcp` 확인 또는 새 대화, Gemini CLI는 `/mcp refresh` 또는 새 대화, Codex·Cursor는 MCP 새로고침 또는 새 대화 시작.
+2. **새 대화에 그대로 붙여 넣을 1줄 연결 확인 프롬프트**(티켓·토큰 원문 절대 제외):
+   `drawyourhtml 프로젝트 MCP(별칭 dyh-<앞 8자>, 연결 ID <connectionId>[, 프로젝트 ID <projectId>])의 get_project_context를 호출해 연결을 완료해 줘.` (이어서 진행할 작업이나 접수한 게시 작업 ID가 있으면 그 뒤에 덧붙인다.)
+새로고침 후에도 도구가 안 보이면 설정 파일의 별칭 길이가 16자 이하(`dyh-<앞 8자>`)인지와 클라이언트의 MCP 연결 상태를 확인한다. 도구가 보이면 ④로 돌아간다.
 
 ### ④ 연결 확인
 - 계정용은 `list_projects`를 호출한다.

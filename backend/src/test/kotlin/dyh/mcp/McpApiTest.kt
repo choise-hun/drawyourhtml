@@ -571,8 +571,99 @@ class McpApiTest {
         assertTrue(text.contains("http://localhost/mcp"))
         assertFalse(text.contains("{{BASE_URL}}"))
         assertFalse(Regex("dyh_(pat|tkt)_[A-Za-z0-9_-]{43}").containsMatchIn(text), "실제 토큰·티켓 모양이 없어야 한다")
-        for (step in listOf("claude mcp add --transport http", "bearer_token_env_var", "gemini mcp add --transport http", "list_projects", "<연결 티켓>")) {
+        for (step in listOf(
+            "claude mcp add --transport http",
+            "bearer_token_env_var",
+            "gemini mcp add --transport http",
+            "list_projects",
+            "<연결 티켓>",
+            "\"dyh-<connectionId 첫 8자>\"",
+            "\"url\": \"http://localhost/mcp\"",
+            "call_mcp_tool"
+        )) {
             assertTrue(text.contains(step), step)
+        }
+        assertFalse(text.contains("\"drawyourhtml-<connectionId>\":"), "64자 상한을 넘는 긴 별칭 예시를 두지 않는다")
+    }
+
+    @Test
+    fun `DEF-045 DEF-046 MCP 도구 조합 이름 64자 상한과 LLM 공급자 공통 JSON Schema 가드레일`() = testApplication {
+        configureApiTestApp()
+        val owner = TestUser.create("guard")
+        val s = client.setup(owner)
+        val accountPat = TestPat.insert(owner.id)
+        val issued = Ws.body(client.call(HttpMethod.Post, "/api/v1/mcp/project-setup-tickets", owner, buildJsonObject {
+            put("projectId", s.pid.toString()); put("mode", "existing")
+        }).bodyAsText())
+        val connectionId = issued.getValue("connectionId").jsonPrimitive.content
+        val projectPat = Ws.body(client.call(HttpMethod.Post, "/api/v1/mcp/setup-tickets/redeem", null, buildJsonObject {
+            put("ticket", issued.getValue("ticket")); put("clientName", "Antigravity IDE")
+        }).bodyAsText()).getValue("token").jsonPrimitive.content
+
+        val fnNameRule = Regex("^[a-zA-Z0-9_-]{1,64}$")
+        val forbiddenTop = setOf("oneOf", "anyOf", "allOf", "not")
+        val forbiddenAnywhere = setOf("oneOf", "anyOf", "allOf", "not", "const", "\$ref")
+
+        fun checkNode(node: JsonObject, path: String) {
+            for (bad in forbiddenAnywhere) {
+                assertFalse(bad in node, "$path: LLM 공급자 비호환 키워드 금지 ($bad)")
+            }
+            val type = (node["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            assertNotNull(type, "$path: 명시적 문자열 type 필수")
+            if ("required" in node) {
+                val req = node.getValue("required").jsonArray.map { it.jsonPrimitive.content }
+                assertTrue(req.isNotEmpty(), "$path: 빈 required 배열 금지")
+                val props = node.getValue("properties").jsonObject
+                req.forEach { assertTrue(it in props, "$path: required 키($it)가 properties에 있어야 한다") }
+            }
+            node["properties"]?.jsonObject?.forEach { (k, v) ->
+                checkNode(v.jsonObject, "$path.properties.$k")
+            }
+            if (type == "array") {
+                val items = node["items"] as? JsonObject
+                assertNotNull(items, "$path: array는 items 객체 스키마가 필요하다")
+                checkNode(items, "$path.items")
+            }
+        }
+
+        suspend fun listTools(pat: String): List<JsonObject> {
+            val res = client.mcp(pat, Mcp.request("tools/list"))
+            assertEquals(HttpStatusCode.OK, res.status)
+            return Ws.body(res.bodyAsText()).getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject }
+        }
+
+        val accountTools = listTools(accountPat)
+        val projectTools = listTools(projectPat)
+        assertEquals(4, accountTools.size)
+        assertEquals(8, projectTools.size)
+
+        val shortAlias = "dyh-" + connectionId.substring(0, 8).lowercase()
+        val fallbackAlias = "dyh-" + connectionId.replace("-", "").substring(0, 12).lowercase()
+        assertEquals(12, shortAlias.length)
+        assertEquals(16, fallbackAlias.length)
+
+        // 과거 drawyourhtml-<36자 UUID>(49자) 별칭은 read_frame(64자) 외 7개 도구가 모두 64자 상한을 초과했음을 증명
+        val legacyLongAlias = "drawyourhtml-$connectionId"
+        val legacySurvived = projectTools.map { it.getValue("name").jsonPrimitive.content }
+            .filter { fnNameRule.matches("mcp_${legacyLongAlias}_$it") }
+        assertEquals(listOf("read_frame"), legacySurvived)
+
+        for ((aliases, defs) in listOf(listOf("drawyourhtml") to accountTools, listOf(shortAlias, fallbackAlias) to projectTools)) {
+            for (tool in defs) {
+                val name = tool.getValue("name").jsonPrimitive.content
+                assertTrue(Regex("^[a-z0-9_]{1,24}$").matches(name), "도구 이름 길이·형식 상한 위반: $name")
+                for (alias in aliases) {
+                    for (combined in listOf("mcp_${alias}_$name", "mcp__${alias}__$name")) {
+                        assertTrue(fnNameRule.matches(combined), "조합 도구명 64자 초과: $combined (${combined.length})")
+                    }
+                }
+                val schema = tool.getValue("inputSchema").jsonObject
+                assertEquals("object", schema.getValue("type").jsonPrimitive.content, name)
+                assertTrue("properties" in schema && schema["properties"] is JsonObject, "$name: 최상위 properties 필수")
+                assertEquals(false, schema.getValue("additionalProperties").jsonPrimitive.boolean, name)
+                forbiddenTop.forEach { assertFalse(it in schema, "$name: 최상위 $it 금지") }
+                checkNode(schema, name)
+            }
         }
     }
 
