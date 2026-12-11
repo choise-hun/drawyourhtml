@@ -202,6 +202,99 @@ test('E5 가짜 서버 TOKEN_LIMIT 시 제한 문구 표시', async ({ page }) =
   await expect(dialog.getByRole('alert')).toHaveText('토큰은 10개까지 만들 수 있어요. 안 쓰는 토큰을 폐기해 주세요.');
 });
 
+test('발급 중과 발급 직후에도 키보드 포커스가 설정 창에 남는다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  await loginAndUpload(page);
+  const dialog = await openSettings(page);
+  let entered;
+  let release;
+  const pending = new Promise((resolve) => { entered = resolve; });
+  const held = new Promise((resolve) => { release = resolve; });
+  cloud.beforeResponse = async (entry) => {
+    if (!isT1(entry)) return;
+    entered();
+    await held;
+  };
+
+  const input = dialog.getByRole('textbox', { name: '토큰 이름' });
+  await input.fill('키보드 발급');
+  await input.press('Enter');
+  await pending;
+  try {
+    await expect(dialog.locator(':focus')).toHaveCount(1);
+  } finally {
+    release();
+  }
+  await expect(dialog.getByRole('tablist')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+test('폐기 확인은 포커스를 가두고 폐기 뒤 늦은 클립보드 실패를 버린다', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      value: () => new Promise((_, reject) => {
+        window.rejectMcpCopy = () => reject(new DOMException('Denied', 'NotAllowedError'));
+      }),
+    });
+  });
+  await installFakeCloud(page);
+  await loginAndUpload(page);
+  const dialog = await openSettings(page);
+  await dialog.getByRole('textbox', { name: '토큰 이름' }).fill('폐기할 토큰');
+  await dialog.getByRole('button', { name: '토큰 만들기' }).click();
+  await dialog.getByRole('button', { name: '토큰만 따로 복사' }).click();
+  await dialog.getByRole('button', { name: '폐기할 토큰 토큰 폐기' }).click();
+  const confirm = dialog.getByRole('alertdialog');
+  await expect(confirm).toBeVisible();
+  // 한 바퀴를 돌면 확인창 밖 요소도 포커스 순서에 끼어드는지 알 수 있다.
+  const focused = [];
+  for (let step = 0; step < 3; step++) {
+    await page.keyboard.press('Tab');
+    focused.push(await confirm.locator(':focus').count());
+  }
+  await confirm.getByRole('button', { name: '폐기' }).click();
+  await expect(dialog.getByText('발급한 토큰이 없어요')).toBeVisible();
+  await page.evaluate(async () => {
+    window.rejectMcpCopy();
+    // 복사 실패 처리와 React 렌더가 끝난 다음 화면을 읽는다.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  expect(await dialog.getByRole('textbox', { name: '직접 복사할 내용' }).count(), '폐기한 원문이 다시 나타남').toBe(0);
+  expect(focused, '확인창의 Tab 포커스 범위').toEqual([1, 1, 1]);
+});
+
+test('창 복귀 T2가 앞선 조회를 취소하고 최신 상태만 표시한다', async ({ page }) => {
+  const cloud = await installFakeCloud(page);
+  await loginAndUpload(page);
+  let entered;
+  let release;
+  const pending = new Promise((resolve) => { entered = resolve; });
+  const held = new Promise((resolve) => { release = resolve; });
+  let first = true;
+  cloud.beforeResponse = async (entry) => {
+    if (!isT2(entry) || !first) return;
+    first = false;
+    entered();
+    await held;
+  };
+  const cancelled = page.waitForEvent('requestfailed', { predicate: request =>
+    request.method() === 'GET' && request.url().endsWith('/mcp/tokens'),
+    timeout: 2500,
+  });
+  const dialog = await openSettings(page);
+  await pending;
+  try {
+    cloud.connect('u1', '최신 클라이언트');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(dialog.getByText(/^연결됨 · 최신 클라이언트/)).toBeVisible();
+    expect((await cancelled).failure()?.errorText).toBe('net::ERR_ABORTED');
+    await expect(dialog.getByText(/^연결됨 · 최신 클라이언트/)).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
 test('E7 T2 응답 붙잡기 → 창 닫기 → 응답 풀기 시 오류·상태 변화 없음 + 비로그인 안내', async ({ page }) => {
   const cloud = await installFakeCloud(page);
   await loginAndUpload(page);
@@ -225,12 +318,15 @@ test('E7 T2 응답 붙잡기 → 창 닫기 → 응답 풀기 시 오류·상태
   const dialog = await openSettings(page);
   await received;
   await expect(dialog.getByText('불러오는 중…')).toBeVisible();
+  const cancelled = page.waitForEvent('requestfailed', { predicate: request =>
+    request.method() === 'GET' && request.url().endsWith('/mcp/tokens'),
+  });
   await dialog.getByRole('button', { name: '닫기' }).click();
   await expect(dialog).toHaveCount(0);
 
   cloud.beforeResponse = null;
   release();
-  await expect.poll(() => cloud.log.filter(isT2).length).toBeGreaterThanOrEqual(1);
+  expect((await cancelled).failure()?.errorText).toBe('net::ERR_ABORTED');
   expect(errors).toEqual([]);
   await expect(page.getByRole('dialog', { name: 'MCP AI 설정' })).toHaveCount(0);
 

@@ -1668,6 +1668,10 @@ aside.history {
   align-items: center;
   justify-content: center;
 }
+.mcp-rail-btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
 .mcp-panel {
   display: flex;
   flex-direction: column;
@@ -1775,6 +1779,9 @@ aside.history {
   width: 100%;
   font-size: 12px;
   resize: none;
+}
+.mcp-content {
+  display: contents;
 }
 .mcp-confirm {
   position: sticky;

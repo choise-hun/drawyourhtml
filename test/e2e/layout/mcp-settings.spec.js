@@ -105,6 +105,23 @@ for (const width of [390, 768, 1150, 1280]) {
     await centered(dialog, width);
     expect((await checkLayout(page, { width })).fails).toEqual([]);
     if (process.env.LAYOUT_SHOTS) await page.screenshot({ path: info.outputPath(`mcp-created-${width}.png`) });
+    if (width === 390) {
+      const next = dialog.getByRole('button', { name: '다음 클라이언트' });
+      await next.focus();
+      await page.keyboard.press('Enter');
+      await expect(next).toHaveAttribute('aria-disabled', 'true');
+      await expect(next).toBeFocused();
+      const tabs = dialog.getByRole('tablist');
+      const cursor = tabs.getByRole('tab', { name: 'Cursor' });
+      const rail = await tabs.boundingBox();
+      const tab = await cursor.boundingBox();
+      expect(tab.x + tab.width).toBeLessThanOrEqual(rail.x + rail.width + 1);
+      const previous = dialog.getByRole('button', { name: '이전 클라이언트' });
+      await previous.focus();
+      await page.keyboard.press('Enter');
+      await expect(previous).toHaveAttribute('aria-disabled', 'true');
+      await expect(previous).toBeFocused();
+    }
 
     // 3. 발급 전 · 목록 10개
     for (let i = 2; i <= 10; i++) cloud.connect('u1', `AI 클라이언트 토큰 ${i}`);

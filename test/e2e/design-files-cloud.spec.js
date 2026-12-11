@@ -331,7 +331,8 @@ if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용�
     // 실제 컨테이너를 렌더 중 멈춰 취소/커밋 경계의 순서를 고정한다.
     const docker = (...args) => require('node:child_process').execFileSync('docker',args,{encoding:'utf8'}).trim();
     const cancelId = randomUUID();
-    await tool(sdk,'publish_design',{intent:'create',operationId:cancelId,projectName:'F9 취소 프로젝트',fileKey:'cancel',title:'취소',
+    const cancelledProject = 'F9 취소 프로젝트 ' + cancelId;
+    await tool(sdk,'publish_design',{intent:'create',operationId:cancelId,projectName:cancelledProject,fileKey:'cancel',title:'취소',
       html: '<p>취소 검사</p>'.repeat(10000)});
     let container;
     try {
@@ -354,6 +355,7 @@ if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용�
       expect(config.Config.Env.some(e => /^(DB_PASSWORD|SUPABASE_|DYH_MCP_TOKEN|AUTHORIZATION)/i.test(e))).toBe(false);
       expect((await tool(sdk,'cancel_publish',{operationId:cancelId})).status).toBe('cancelled');
       await expect.poll(() => docker('ps','-aq','--filter','label=dyh.publish.operation=' + cancelId)).toBe('');
+      expect((await tool(sdk,'list_projects',{})).projects.map(p => p.name)).not.toContain(cancelledProject);
     } finally {
       if (container && docker('ps','-aq','--filter','id='+container)) docker('rm','-f',container);
     }

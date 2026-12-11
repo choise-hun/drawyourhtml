@@ -58,38 +58,46 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
   const [client, setClient] = useState<McpClient>('Claude Code');
   const [revoking, setRevoking] = useState<McpToken | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
+  const [railOverflow, setRailOverflow] = useState(false);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
 
   const heading = useRef<HTMLHeadingElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  const confirmBox = useRef<HTMLDivElement>(null);
+  const confirmHeading = useRef<HTMLParagraphElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const fallbackRef = useRef<HTMLTextAreaElement>(null);
   const createLock = useRef(false);
-  const listSeq = useRef(0);
+  const listRequest = useRef<AbortController | null>(null);
+  const copySeq = useRef(0);
   const alive = useRef(true);
 
   useEffect(() => {
     alive.current = true;
-    heading.current?.focus();
     return () => {
       alive.current = false;
-      listSeq.current++;
     };
   }, []);
 
-  /** T2 재조회: 늦게 온 응답·창 닫힌 뒤 응답은 버린다(불변식 2) */
+  useEffect(() => {
+    if (!revoking) heading.current?.focus();
+  }, [revoking]);
+
+  /** 새 조회가 시작되거나 창이 닫히면 이전 T2와 인증 재시도를 취소한다. */
   const load = useCallback(async () => {
     if (!api) return;
-    const seq = ++listSeq.current;
+    listRequest.current?.abort();
+    const request = new AbortController();
+    listRequest.current = request;
     try {
-      const list = await api.listTokens();
-      if (!alive.current || seq !== listSeq.current) return;
+      const list = await api.listTokens(request.signal);
+      if (request.signal.aborted) return;
       setTokens(list);
       setListError('');
       setNow(Date.now());
     } catch (err) {
-      if (!alive.current || seq !== listSeq.current) return;
+      if (request.signal.aborted) return;
       setListError(failText(err));
     }
   }, [api]);
@@ -99,25 +107,30 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
     void load();
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      listRequest.current?.abort();
+    };
   }, [api, load]);
 
   useEffect(() => {
-    if (fallback && fallbackRef.current) {
+    if (fallback && !revoking && fallbackRef.current) {
       fallbackRef.current.focus();
       fallbackRef.current.select();
     }
-  }, [fallback]);
+  }, [fallback, revoking]);
 
   const updateRail = useCallback(() => {
     const el = tabsRef.current;
-    if (!el) return;
+    if (!el?.parentElement) return;
+    setRailOverflow(el.scrollWidth > el.parentElement.clientWidth + 1);
     setCanLeft(el.scrollLeft > 1);
     setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
   }, []);
 
   useEffect(() => {
     if (!created) {
+      setRailOverflow(false);
       setCanLeft(false);
       setCanRight(false);
       return;
@@ -149,13 +162,14 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
           : '연결된 AI 클라이언트가 없어요';
 
   async function copyText(text: string, done: string) {
+    const seq = ++copySeq.current;
     try {
       await navigator.clipboard.writeText(text);
-      if (!alive.current) return;
+      if (!alive.current || seq !== copySeq.current) return;
       setFallback('');
       setToast(done);
     } catch {
-      if (!alive.current) return;
+      if (!alive.current || seq !== copySeq.current) return;
       setFallback(text);
       setToast('');
     }
@@ -170,6 +184,7 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
       return;
     }
     createLock.current = true;
+    heading.current?.focus();
     setCreating(true);
     setError('');
     setToast('');
@@ -192,6 +207,7 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
 
   async function revoke() {
     if (!api || !revoking || revokeBusy) return;
+    confirmHeading.current?.focus();
     setRevokeBusy(true);
     setError('');
     try {
@@ -200,12 +216,12 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
       if (!alive.current) return;
       setRevoking(null);
       if (created?.id === targetId) {
+        copySeq.current++;
         setCreated(null);
         setFallback('');
       }
       setToast('토큰을 폐기했어요');
-      heading.current?.focus();
-      await load();
+      void load();
     } catch (err) {
       if (alive.current) setError(failText(err));
     } finally {
@@ -221,7 +237,7 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
   const cancelRevoke = () => {
     if (revokeBusy) return;
     setRevoking(null);
-    heading.current?.focus();
+    setError('');
   };
 
   const onDialogKeyDown = (ev: React.KeyboardEvent) => {
@@ -231,8 +247,9 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
       return close();
     }
     if (ev.key !== 'Tab') return;
-    const selector = 'button:not(:disabled):not([tabindex="-1"]), a[href], input:not(:disabled), textarea:not(:disabled)';
-    const items = [...box.current!.querySelectorAll<HTMLElement>(selector)];
+    const selector = 'button:not(:disabled):not([tabindex="-1"]), a[href], input:not(:disabled), textarea:not(:disabled), pre[tabindex="0"]';
+    const scope = confirmBox.current ?? box.current!;
+    const items = [...scope.querySelectorAll<HTMLElement>(selector)];
     if (!items.length) return ev.preventDefault();
     const at = items.indexOf(document.activeElement as HTMLElement);
     const next = ev.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at + 1) % items.length;
@@ -259,7 +276,7 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
   const scrollTabs = (dir: -1 | 1) => {
     const el = tabsRef.current;
     if (!el) return;
-    el.scrollBy({ left: dir * 140, behavior: 'smooth' });
+    el.scrollBy({ left: dir * el.clientWidth, behavior: 'smooth' });
   };
 
   const activeIdx = MCP_CLIENTS.indexOf(client);
@@ -276,270 +293,279 @@ export function McpSettings({ api, mcpUrl, skillUrl, onClose }: SettingsProps) {
         aria-labelledby="mcp-title"
         onKeyDown={onDialogKeyDown}
       >
-        <div className="mcp-head" data-align-group="mcpBody:left;mcpWide:left,right">
-          <h2 id="mcp-title" tabIndex={-1} ref={heading}>
-            MCP AI 설정
-          </h2>
-          <button type="button" className="mcp-x" aria-label="닫기" onClick={close}>
-            ✕
-          </button>
-        </div>
+        <div className="mcp-content" inert={!!revoking}>
+          <div className="mcp-head" data-align-group="mcpBody:left;mcpWide:left,right">
+            <h2 id="mcp-title" tabIndex={-1} ref={heading}>
+              MCP AI 설정
+            </h2>
+            <button type="button" className="mcp-x" aria-label="닫기" onClick={close}>
+              ✕
+            </button>
+          </div>
 
-        {!api ? (
-          <div className="mcp-signed-out" data-align-group="mcpBody:left;mcpWide:left,right">
-            <p className="mcp-muted">로그인하면 AI 클라이언트를 연결할 수 있어요</p>
+          {!api ? (
+            <div className="mcp-signed-out" data-align-group="mcpBody:left;mcpWide:left,right">
+              <p className="mcp-muted">로그인하면 AI 클라이언트를 연결할 수 있어요</p>
+              <div className="mcp-row">
+                <button type="button" className="primary" onClick={close}>
+                  닫기
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="mcp-subhead" data-align-group="mcpBody:left;mcpWide:left,right">
+                <p className="mcp-state">{stateLine}</p>
+                <a className="mcp-skill-link" href={skillUrl} target="_blank" rel="noopener noreferrer">
+                  SKILL.md 보기
+                </a>
+              </div>
+
+              {!created ? (
+                <section className="mcp-section" aria-label="토큰 발급" data-align-group="mcpBody:left;mcpWide:left,right">
+                  <form
+                    className="mcp-create-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void createToken();
+                    }}
+                  >
+                    <input
+                      aria-label="토큰 이름"
+                      placeholder="예: Claude Code · 노트북"
+                      maxLength={60}
+                      value={name}
+                      disabled={creating}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                    <button className="primary" type="submit" disabled={creating}>
+                      {creating ? '만드는 중…' : '토큰 만들기'}
+                    </button>
+                  </form>
+                </section>
+              ) : (
+                <section className="mcp-created" aria-label="클라이언트 등록" data-align-group="mcpBody:left;mcpWide:left,right">
+                  <p className="mcp-created-warn" role="note">
+                    <b>{created.name}</b> 토큰은 지금 한 번만 보여요. 창을 닫으면 다시 볼 수 없어요. 채팅·저장소에 붙여넣지 말고 아래 클라이언트 설정에만 넣으세요.
+                  </p>
+
+                  <div className="mcp-tabs-wrap">
+                    {railOverflow && (
+                      <button
+                        type="button"
+                        className="mcp-rail-btn"
+                        aria-label="이전 클라이언트"
+                        aria-disabled={!canLeft}
+                        onClick={() => canLeft && scrollTabs(-1)}
+                      >
+                        ‹
+                      </button>
+                    )}
+                    <div
+                      ref={tabsRef}
+                      className="mcp-tabs"
+                      role="tablist"
+                      aria-label="AI 클라이언트"
+                      onScroll={updateRail}
+                    >
+                      {MCP_CLIENTS.map((c, idx) => (
+                        <button
+                          key={c}
+                          id={`mcp-tab-${idx}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={client === c}
+                          aria-controls={`mcp-panel-${idx}`}
+                          tabIndex={client === c ? 0 : -1}
+                          className={client === c ? 'mcp-tab is-active' : 'mcp-tab'}
+                          onClick={() => setClient(c)}
+                          onKeyDown={(e) => onTabKeyDown(e, idx)}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+                    {railOverflow && (
+                      <button
+                        type="button"
+                        className="mcp-rail-btn"
+                        aria-label="다음 클라이언트"
+                        aria-disabled={!canRight}
+                        onClick={() => canRight && scrollTabs(1)}
+                      >
+                        ›
+                      </button>
+                    )}
+                  </div>
+
+                  <div
+                    id={`mcp-panel-${activeIdx}`}
+                    role="tabpanel"
+                    aria-labelledby={`mcp-tab-${activeIdx}`}
+                    className="mcp-panel"
+                  >
+                    {client === 'Claude Code' && (
+                      <p className="mcp-hint">터미널에서 아래 명령을 실행하세요.</p>
+                    )}
+                    {client === 'Codex' && (
+                      <p className="mcp-hint">
+                        <code>~/.codex/config.toml</code>에 추가하고 앱·CLI를 재실행하세요. 같은 이름 표가 이미 있으면 그 표를 교체하세요.
+                      </p>
+                    )}
+                    {client === 'Antigravity' && (
+                      <p className="mcp-hint">터미널에서 아래 명령을 실행하세요.</p>
+                    )}
+                    {client === 'Cursor' && (
+                      <p className="mcp-hint">
+                        <code>~/.cursor/mcp.json</code>의 <code>mcpServers</code>에 추가하세요.
+                      </p>
+                    )}
+
+                    <pre className="mcp-code" tabIndex={0}>
+                      <code>{snippet}</code>
+                    </pre>
+
+                    <div className="mcp-actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => void copyText(snippet, `${client} 설정을 복사했어요`)}
+                      >
+                        복사
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void copyText(created.token, '토큰을 복사했어요')}
+                      >
+                        토큰만 따로 복사
+                      </button>
+                    </div>
+
+                    {client === 'Antigravity' && (
+                      <div className="mcp-alt">
+                        <p className="mcp-hint">
+                          또는 <code>~/.gemini/config/mcp_config.json</code>의 <code>mcpServers</code>에 아래 JSON을 추가하세요.
+                        </p>
+                        <pre className="mcp-code" tabIndex={0}>
+                          <code>{agyJson}</code>
+                        </pre>
+                        <div className="mcp-actions">
+                          <button
+                            type="button"
+                            onClick={() => void copyText(agyJson, 'Antigravity JSON을 복사했어요')}
+                          >
+                            JSON 복사
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <p className="mcp-verify">
+                      등록한 뒤 AI 클라이언트에서 &ldquo;drawyourhtml 프로젝트 목록 보여줘&rdquo;라고 물어 연결을 확인하세요.
+                    </p>
+                  </div>
+                </section>
+              )}
+
+              {toast && (
+                <p className="mcp-toast" role="status" data-align-group="mcpBody:left">
+                  {toast}
+                </p>
+              )}
+              {fallback && (
+                <label className="mcp-fallback" data-align-group="mcpBody:left;mcpWide:left,right">
+                  <span>복사가 막혀 있어요. 아래 내용을 직접 복사해 주세요.</span>
+                  <textarea
+                    ref={fallbackRef}
+                    readOnly
+                    aria-label="직접 복사할 내용"
+                    value={fallback}
+                    rows={4}
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                </label>
+              )}
+              {error && !revoking && (
+                <p className="cloud-dialog-error" role="alert" data-align-group="mcpBody:left">
+                  {error}
+                </p>
+              )}
+
+              <h3 className="mcp-sec" data-align-group="mcpBody:left">
+                발급한 토큰
+              </h3>
+              {listError ? (
+                <div className="mcp-row" role="alert" data-align-group="mcpBody:left">
+                  <span className="mcp-muted">{listError}</span>
+                  <button type="button" onClick={() => void load()}>
+                    다시 시도
+                  </button>
+                </div>
+              ) : tokens === null ? (
+                <p className="mcp-muted" data-align-group="mcpBody:left">
+                  불러오는 중…
+                </p>
+              ) : tokens.length === 0 ? (
+                <p className="mcp-muted" data-align-group="mcpBody:left">
+                  발급한 토큰이 없어요
+                </p>
+              ) : (
+                <ul className="mcp-tokens" aria-label="발급한 토큰" data-align-group="mcpBody:left;mcpWide:left,right">
+                  {tokens.map((t) => (
+                    <li key={t.id} className="mcp-token">
+                      <div className="mcp-token-info">
+                        <span className="mcp-token-name">{t.name}</span>
+                        <span className="mcp-token-meta">
+                          <code>dyh_pat_{t.tokenHint}…</code> · 생성 {absoluteTime(t.createdAt)} ·{' '}
+                          {t.lastUsedAt ? `최근 사용 ${relativeTime(t.lastUsedAt, now)}` : '아직 사용 안 함'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError('');
+                          setRevoking(t);
+                        }}
+                        aria-label={`${t.name} 토큰 폐기`}
+                      >
+                        폐기
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+            </>
+          )}
+        </div>
+        {revoking && (
+          <div
+            ref={confirmBox}
+            className="mcp-confirm"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="mcp-revoke-title"
+            aria-describedby="mcp-revoke-body"
+          >
+            <p id="mcp-revoke-title" className="mcp-confirm-title" tabIndex={-1} ref={confirmHeading}>
+              {revoking.name} 토큰을 폐기할까요?
+            </p>
+            <p id="mcp-revoke-body">이 토큰으로 등록한 AI는 바로 연결이 끊겨요.</p>
+            {error && <p className="cloud-dialog-error" role="alert">{error}</p>}
             <div className="mcp-row">
-              <button type="button" className="primary" onClick={close}>
-                닫기
+              <button type="button" autoFocus disabled={revokeBusy} onClick={cancelRevoke}>
+                취소
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={revokeBusy}
+                onClick={() => void revoke()}
+              >
+                {revokeBusy ? '폐기 중…' : '폐기'}
               </button>
             </div>
           </div>
-        ) : (
-          <>
-            <div className="mcp-subhead" data-align-group="mcpBody:left;mcpWide:left,right">
-              <p className="mcp-state">{stateLine}</p>
-              <a className="mcp-skill-link" href={skillUrl} target="_blank" rel="noopener noreferrer">
-                SKILL.md 보기
-              </a>
-            </div>
-
-            {!created ? (
-              <section className="mcp-section" aria-label="토큰 발급" data-align-group="mcpBody:left;mcpWide:left,right">
-                <form
-                  className="mcp-create-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void createToken();
-                  }}
-                >
-                  <input
-                    aria-label="토큰 이름"
-                    placeholder="예: Claude Code · 노트북"
-                    maxLength={60}
-                    value={name}
-                    disabled={creating}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                  <button className="primary" type="submit" disabled={creating}>
-                    {creating ? '만드는 중…' : '토큰 만들기'}
-                  </button>
-                </form>
-              </section>
-            ) : (
-              <section className="mcp-created" aria-label="클라이언트 등록" data-align-group="mcpBody:left;mcpWide:left,right">
-                <p className="mcp-created-warn" role="note">
-                  <b>{created.name}</b> 토큰은 지금 한 번만 보여요. 창을 닫으면 다시 볼 수 없어요. 채팅·저장소에 붙여넣지 말고 아래 클라이언트 설정에만 넣으세요.
-                </p>
-
-                <div className="mcp-tabs-wrap">
-                  {canLeft && (
-                    <button
-                      type="button"
-                      className="mcp-rail-btn"
-                      aria-label="이전 클라이언트"
-                      onClick={() => scrollTabs(-1)}
-                    >
-                      ‹
-                    </button>
-                  )}
-                  <div
-                    ref={tabsRef}
-                    className="mcp-tabs"
-                    role="tablist"
-                    aria-label="AI 클라이언트"
-                    onScroll={updateRail}
-                  >
-                    {MCP_CLIENTS.map((c, idx) => (
-                      <button
-                        key={c}
-                        id={`mcp-tab-${idx}`}
-                        type="button"
-                        role="tab"
-                        aria-selected={client === c}
-                        aria-controls={`mcp-panel-${idx}`}
-                        tabIndex={client === c ? 0 : -1}
-                        className={client === c ? 'mcp-tab is-active' : 'mcp-tab'}
-                        onClick={() => setClient(c)}
-                        onKeyDown={(e) => onTabKeyDown(e, idx)}
-                      >
-                        {c}
-                      </button>
-                    ))}
-                  </div>
-                  {canRight && (
-                    <button
-                      type="button"
-                      className="mcp-rail-btn"
-                      aria-label="다음 클라이언트"
-                      onClick={() => scrollTabs(1)}
-                    >
-                      ›
-                    </button>
-                  )}
-                </div>
-
-                <div
-                  id={`mcp-panel-${activeIdx}`}
-                  role="tabpanel"
-                  aria-labelledby={`mcp-tab-${activeIdx}`}
-                  className="mcp-panel"
-                >
-                  {client === 'Claude Code' && (
-                    <p className="mcp-hint">터미널에서 아래 명령을 실행하세요.</p>
-                  )}
-                  {client === 'Codex' && (
-                    <p className="mcp-hint">
-                      <code>~/.codex/config.toml</code>에 추가하고 앱·CLI를 재실행하세요. 같은 이름 표가 이미 있으면 그 표를 교체하세요.
-                    </p>
-                  )}
-                  {client === 'Antigravity' && (
-                    <p className="mcp-hint">터미널에서 아래 명령을 실행하세요.</p>
-                  )}
-                  {client === 'Cursor' && (
-                    <p className="mcp-hint">
-                      <code>~/.cursor/mcp.json</code>의 <code>mcpServers</code>에 추가하세요.
-                    </p>
-                  )}
-
-                  <pre className="mcp-code" tabIndex={0}>
-                    <code>{snippet}</code>
-                  </pre>
-
-                  <div className="mcp-actions">
-                    <button
-                      type="button"
-                      className="primary"
-                      onClick={() => void copyText(snippet, `${client} 설정을 복사했어요`)}
-                    >
-                      복사
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void copyText(created.token, '토큰을 복사했어요')}
-                    >
-                      토큰만 따로 복사
-                    </button>
-                  </div>
-
-                  {client === 'Antigravity' && (
-                    <div className="mcp-alt">
-                      <p className="mcp-hint">
-                        또는 <code>~/.gemini/config/mcp_config.json</code>의 <code>mcpServers</code>에 아래 JSON을 추가하세요.
-                      </p>
-                      <pre className="mcp-code" tabIndex={0}>
-                        <code>{agyJson}</code>
-                      </pre>
-                      <div className="mcp-actions">
-                        <button
-                          type="button"
-                          onClick={() => void copyText(agyJson, 'Antigravity JSON을 복사했어요')}
-                        >
-                          JSON 복사
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <p className="mcp-verify">
-                    등록한 뒤 AI 클라이언트에서 &ldquo;drawyourhtml 프로젝트 목록 보여줘&rdquo;라고 물어 연결을 확인하세요.
-                  </p>
-                </div>
-              </section>
-            )}
-
-            {toast && (
-              <p className="mcp-toast" role="status" data-align-group="mcpBody:left">
-                {toast}
-              </p>
-            )}
-            {fallback && (
-              <label className="mcp-fallback" data-align-group="mcpBody:left;mcpWide:left,right">
-                <span>복사가 막혀 있어요. 아래 내용을 직접 복사해 주세요.</span>
-                <textarea
-                  ref={fallbackRef}
-                  readOnly
-                  aria-label="직접 복사할 내용"
-                  value={fallback}
-                  rows={4}
-                  onFocus={(e) => e.currentTarget.select()}
-                />
-              </label>
-            )}
-            {error && (
-              <p className="cloud-dialog-error" role="alert" data-align-group="mcpBody:left">
-                {error}
-              </p>
-            )}
-
-            <h3 className="mcp-sec" data-align-group="mcpBody:left">
-              발급한 토큰
-            </h3>
-            {listError ? (
-              <div className="mcp-row" role="alert" data-align-group="mcpBody:left">
-                <span className="mcp-muted">{listError}</span>
-                <button type="button" onClick={() => void load()}>
-                  다시 시도
-                </button>
-              </div>
-            ) : tokens === null ? (
-              <p className="mcp-muted" data-align-group="mcpBody:left">
-                불러오는 중…
-              </p>
-            ) : tokens.length === 0 ? (
-              <p className="mcp-muted" data-align-group="mcpBody:left">
-                발급한 토큰이 없어요
-              </p>
-            ) : (
-              <ul className="mcp-tokens" aria-label="발급한 토큰" data-align-group="mcpBody:left;mcpWide:left,right">
-                {tokens.map((t) => (
-                  <li key={t.id} className="mcp-token">
-                    <div className="mcp-token-info">
-                      <span className="mcp-token-name">{t.name}</span>
-                      <span className="mcp-token-meta">
-                        <code>dyh_pat_{t.tokenHint}…</code> · 생성 {absoluteTime(t.createdAt)} ·{' '}
-                        {t.lastUsedAt ? `최근 사용 ${relativeTime(t.lastUsedAt, now)}` : '아직 사용 안 함'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setRevoking(t)}
-                      aria-label={`${t.name} 토큰 폐기`}
-                    >
-                      폐기
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {revoking && (
-              <div
-                className="mcp-confirm"
-                role="alertdialog"
-                aria-labelledby="mcp-revoke-title"
-                aria-describedby="mcp-revoke-body"
-              >
-                <p id="mcp-revoke-title" className="mcp-confirm-title">
-                  {revoking.name} 토큰을 폐기할까요?
-                </p>
-                <p id="mcp-revoke-body">이 토큰으로 등록한 AI는 바로 연결이 끊겨요.</p>
-                <div className="mcp-row">
-                  <button type="button" disabled={revokeBusy} onClick={cancelRevoke}>
-                    취소
-                  </button>
-                  <button
-                    type="button"
-                    className="primary"
-                    autoFocus
-                    disabled={revokeBusy}
-                    onClick={() => void revoke()}
-                  >
-                    {revokeBusy ? '폐기 중…' : '폐기'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
         )}
       </div>
     </div>
