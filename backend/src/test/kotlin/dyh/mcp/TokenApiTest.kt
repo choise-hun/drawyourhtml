@@ -1,4 +1,4 @@
-// F6-2 명세 §7 A1~A4 — 토큰 T1~T3·티켓 T4~T5·인증 범위·로그 누출
+// F6-2 명세 §7 A1~A4 — 토큰 T1~T3·인증 범위·로그 누출, MCP-2 §7.1 B2·B3·B4·B16 — 단일 서버 전환
 package dyh.mcp
 
 import ch.qos.logback.classic.Logger
@@ -48,17 +48,6 @@ class TokenApiTest {
 
     private suspend fun HttpClient.createToken(user: TestUser, name: String = "Claude Code"): HttpResponse =
         call(HttpMethod.Post, "/api/v1/mcp/tokens", user, buildJsonObject { put("name", name) })
-
-    private suspend fun HttpClient.ticket(user: TestUser): HttpResponse =
-        call(HttpMethod.Post, "/api/v1/mcp/setup-tickets", user, buildJsonObject {})
-
-    private suspend fun HttpClient.redeem(ticket: String, clientName: String = "Codex"): HttpResponse =
-        post("/api/v1/mcp/setup-tickets/redeem") {
-            setBody(TextContent(buildJsonObject {
-                put("ticket", ticket)
-                put("clientName", clientName)
-            }.toString(), ContentType.Application.Json))
-        }
 
     private suspend fun HttpClient.listProjectsWith(pat: String): HttpResponse =
         mcp(pat, Mcp.request("tools/call", buildJsonObject {
@@ -161,7 +150,7 @@ class TokenApiTest {
                         VALUES ('$oldConnection','$oldUser','$oldToken','existing',now())""")
                     sql.execute("""INSERT INTO setup_tickets(ticket_hash,user_id,connection_id,expires_at)
                         VALUES (decode(repeat('cd',32),'hex'),'$oldUser','$oldConnection',now())""")
-                    assertEquals(3, DatabaseFactory.migrate(ds).migrationsExecuted) // V7~V9
+                    assertEquals(3, Flyway.configure().dataSource(ds).schemas(DatabaseFactory.SCHEMA).target("9").load().migrate().migrationsExecuted) // V7~V9
                     sql.executeQuery("SELECT version FROM project_members WHERE project_id='$pid' AND user_id='${owner.id}'").use { rs ->
                         assertTrue(rs.next())
                         assertNotNull(rs.getObject(1, UUID::class.java))
@@ -173,7 +162,7 @@ class TokenApiTest {
                         assertEquals("existing",rs.getString("project_mode"))
                         assertNull(rs.getObject("project_id"))
                     }
-
+                    assertEquals(1, DatabaseFactory.migrate(ds).migrationsExecuted) // V10: 계정 PAT만 남는다
                 }
             }
         }
@@ -182,317 +171,76 @@ class TokenApiTest {
         val (isError, result) = client.tool(legacyPat, "list_projects", buildJsonObject {})
         assertFalse(isError)
         assertEquals(pid.toString(), result.getValue("projects").jsonArray.single().jsonObject.string("id"))
-        val redeemed = client.redeem(legacyTicket).json(HttpStatusCode.Created)
-        assertEquals(setOf("token", "tokenId", "name", "mcpUrl"), redeemed.keys)
-        assertEquals(HttpStatusCode.OK, client.listProjectsWith(redeemed.string("token")).status)
-        assertEquals(HttpStatusCode.Unauthorized, client.redeem(legacyTicket).status)
         val accountTokens = client.call(HttpMethod.Get, "/api/v1/mcp/tokens", owner).json().getValue("tokens").jsonArray
-        assertEquals(setOf(tokenId.toString(), redeemed.string("tokenId")), accountTokens.map { it.jsonObject.string("id") }.toSet())
+        assertEquals(setOf(tokenId.toString()), accountTokens.map { it.jsonObject.string("id") }.toSet())
         assertEquals(setOf("id", "name", "tokenHint", "createdAt", "lastUsedAt"), accountTokens.first().jsonObject.keys)
         assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "/api/v1/mcp/tokens/$tokenId", owner).status)
         assertEquals(HttpStatusCode.Unauthorized, client.listProjectsWith(legacyPat).status)
     }
 
     @Test
-    fun `F9-1a project ticket lifecycle isolates accounts and atomically consumes and revokes`() {
-        verifyProjectConnectionLifecycle()
-        testApplication {
-            configureApiTestApp(dbConfig = null)
-            val owner = TestUser(UUID.randomUUID(), "owner")
-            val project = client.call(HttpMethod.Get, "/api/v1/mcp/project-connections", owner)
-            assertEquals(HttpStatusCode.ServiceUnavailable, project.status)
-            assertEquals("no-store", project.headers[HttpHeaders.CacheControl])
-            assertStandardError(project.bodyAsText(), "SERVICE_UNAVAILABLE")
-            val redeem = client.redeem("dyh_ptkt_" + "A".repeat(43))
-            assertEquals(HttpStatusCode.ServiceUnavailable, redeem.status)
-            assertStandardError(redeem.bodyAsText(), "SERVICE_UNAVAILABLE")
-            val legacy = client.call(HttpMethod.Get, "/api/v1/mcp/tokens", owner)
-            assertEquals(HttpStatusCode.ServiceUnavailable, legacy.status)
-            assertStandardError(legacy.bodyAsText(), "SERVER_MISCONFIGURED")
+    fun `B4 V9 상태의 프로젝트 토큰·연결·티켓·게시 작업은 V10에서 지워지고 계정 토큰은 남는다`() {
+        val base = TestDb.config
+        val dbName = "dyh_v10_" + UUID.randomUUID().toString().replace("-", "")
+        DriverManager.getConnection(base.jdbcUrl, base.username, base.password).use { conn ->
+            conn.createStatement().use { it.execute("CREATE DATABASE $dbName") }
         }
-    }
+        val config = base.copy(jdbcUrl = base.jdbcUrl.substringBeforeLast('/') + "/" + dbName)
+        val user = UUID.randomUUID()
+        val pid = UUID.randomUUID()
+        val accountToken = UUID.randomUUID()
+        val projectToken = UUID.randomUUID()
+        val connection = UUID.randomUUID()
+        val usedAt = "2026-12-01T00:00:00Z"
+        DatabaseFactory.createDataSource(config).use { ds ->
+            Flyway.configure().dataSource(ds).schemas(DatabaseFactory.SCHEMA).target("9").load().migrate()
+            DriverManager.getConnection(config.jdbcUrl, config.username, config.password).use { conn ->
+                conn.createStatement().use { sql ->
+                    sql.execute("SET search_path TO dyh")
+                    sql.execute("INSERT INTO users(id,display_name) VALUES ('$user','v9')")
+                    sql.execute("INSERT INTO projects(id,name) VALUES ('$pid','기존')")
+                    sql.execute("INSERT INTO project_members(project_id,user_id,role) VALUES ('$pid','$user','owner')")
+                    sql.execute("""INSERT INTO personal_access_tokens(id,user_id,name,token_hash,token_hint,scope,last_used_at)
+                        VALUES ('$accountToken','$user','계정',decode(repeat('aa',32),'hex'),'AAAA','mcp','$usedAt')""")
+                    sql.execute("""INSERT INTO personal_access_tokens(id,user_id,name,token_hash,token_hint,scope)
+                        VALUES ('$projectToken','$user','프로젝트',decode(repeat('bb',32),'hex'),'BBBB','mcp_project')""")
+                    sql.execute("""INSERT INTO agent_connections(id,user_id,token_id,mode,project_id,bound_at,created_at)
+                        VALUES ('$connection','$user','$projectToken','existing','$pid',now(),now())""")
+                    sql.execute("""INSERT INTO setup_tickets(ticket_hash,user_id,expires_at)
+                        VALUES (decode(repeat('cc',32),'hex'),'$user',now())""")
+                    sql.execute("""INSERT INTO setup_tickets(ticket_hash,user_id,expires_at,connection_id,project_id,project_mode)
+                        VALUES (decode(repeat('dd',32),'hex'),'$user',now(),'$connection','$pid','existing')""")
+                    sql.execute("""INSERT INTO agent_publish_jobs(connection_id,operation_id,user_id,request_hash,state,payload)
+                        VALUES ('$connection','${UUID.randomUUID()}','$user',decode(repeat('ee',32),'hex'),'queued','{}'::jsonb)""")
 
-    @Test
-    fun `F9-2 new connection confirms without creating a project and can be revoked`() = testApplication {
-        configureApiTestApp()
-        val owner = TestUser.create("owner")
-        val stranger = TestUser.create("other")
-        val tickets = "/api/v1/mcp/project-setup-tickets"
-        val issued = client.call(HttpMethod.Post, tickets, owner, buildJsonObject {
-            put("mode", "new")
-            put("projectName", "첫 시안")
-        }).json(HttpStatusCode.Created)
-        val id = issued.string("connectionId")
-        suspend fun status() = client.call(HttpMethod.Get, "$tickets/$id", owner).json()
-        assertEquals("pending", status().string("state"))
-        val token = client.redeem(issued.string("ticket")).json(HttpStatusCode.Created)
-        assertEquals("awaiting_client", status().string("state"))
-        val pat = token.string("token")
-        val (failed, context) = client.tool(pat, "get_project_context", buildJsonObject {})
-        assertFalse(failed)
-        assertEquals("unprovisioned", context.string("state"))
-        assertEquals(id, context.string("connectionId"))
-        assertEquals("첫 시안", context.string("projectName"))
-        assertEquals(JsonNull, context.getValue("projectId"))
-        val connected = status()
-        assertEquals("connected", connected.string("state"))
-        assertEquals(JsonNull, connected.getValue("connection").jsonObject.getValue("boundAt"))
-        assertEquals(JsonNull, connected.getValue("connection").jsonObject.getValue("role"))
-        val files = client.tool(pat, "list_design_files", buildJsonObject {})
-        assertEquals(JsonArray(emptyList()), files.second.getValue("documents"))
-        assertEquals(0L, Ws.count("SELECT count(*) FROM projects"))
-        assertEquals(HttpStatusCode.NotFound, client.call(HttpMethod.Get, "$tickets/$id", stranger).status)
-        assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "/api/v1/mcp/tokens/" + token.string("tokenId"), owner).status)
-        assertEquals("revoked", status().string("state"))
-    }
+                    assertEquals(1, DatabaseFactory.migrate(ds).migrationsExecuted) // V10
 
-    @Test
-    fun `DEF-039 A3 활성 9개 상태에서 다른 프로젝트 티켓 2건 병렬 교환 상한 직렬화와 삽입 실패 롤백`() = testApplication {
-        configureApiTestApp()
-        val a = TestUser.create("owner")
-        val pid = client.createProject(a, name = "상한·롤백 검증")
-        val tickets = "/api/v1/mcp/project-setup-tickets"
-        suspend fun issue() = client.call(HttpMethod.Post, tickets, a, buildJsonObject {
-            put("mode", "existing")
-            put("projectId", pid.toString())
-        }).json(HttpStatusCode.Created)
-
-        repeat(9) { assertEquals(HttpStatusCode.Created, client.createToken(a, "acc-$it").status) }
-        val first = issue()
-        val second = issue()
-        val race = coroutineScope {
-            listOf(first, second).map { t -> async { t to client.redeem(t.string("ticket"), "Codex") } }.awaitAll()
-        }
-        assertEquals(1, race.count { it.second.status == HttpStatusCode.Created })
-        assertEquals(1, race.count { it.second.status == HttpStatusCode.Conflict })
-        val loser = race.single { it.second.status == HttpStatusCode.Conflict }
-        val limitErr = assertStandardError(loser.second.bodyAsText(), "TOKEN_LIMIT")
-        assertEquals(10, limitErr.getValue("detail").jsonObject.getValue("limit").jsonPrimitive.int)
-        assertEquals(10, activeTokens(a.id))
-        assertEquals(1L, Ws.count("SELECT count(*) FROM agent_connections WHERE user_id = '${a.id}'"))
-        val loserId = loser.first.string("connectionId")
-        assertEquals(1L, Ws.count("SELECT count(*) FROM setup_tickets WHERE connection_id = '$loserId' AND used_at IS NULL"))
-
-        // 계정용 토큰 2개를 폐기해 8개로 줄인 뒤, 아까 막힌 티켓은 아직 소비되지 않아 정상 교환(9개)된다
-        val listed = client.call(HttpMethod.Get, "/api/v1/mcp/tokens", a).json().getValue("tokens").jsonArray
-        for (idx in 0..1) {
-            val id = listed[idx].jsonObject.string("id")
-            assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "/api/v1/mcp/tokens/$id", a).status)
-        }
-        assertEquals(HttpStatusCode.Created, client.redeem(loser.first.string("ticket"), "Cursor").status)
-        assertEquals(9, activeTokens(a.id))
-        assertEquals(2L, Ws.count("SELECT count(*) FROM agent_connections WHERE user_id = '${a.id}'"))
-
-        // agent_connections INSERT 강제 실패 시 setup_tickets 소비와 PAT 삽입까지 원자적으로 롤백된다
-        val third = issue()
-        val thirdId = third.string("connectionId")
-        val thirdRaw = third.string("ticket")
-        transaction(TestDb.database) {
-            exec("CREATE FUNCTION fail_conn_insert() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''forced connection failure''; END'")
-            exec("CREATE TRIGGER trg_fail_conn BEFORE INSERT ON agent_connections FOR EACH ROW EXECUTE FUNCTION fail_conn_insert()")
-        }
-        try {
-            val failed = client.redeem(thirdRaw, "Claude Code")
-            assertEquals(HttpStatusCode.InternalServerError, failed.status)
-            val errText = failed.bodyAsText()
-            assertStandardError(errText, "INTERNAL_ERROR")
-            assertFalse(thirdRaw in errText)
-            assertEquals(9, activeTokens(a.id))
-            assertEquals(2L, Ws.count("SELECT count(*) FROM agent_connections WHERE user_id = '${a.id}'"))
-            assertEquals(1L, Ws.count("SELECT count(*) FROM setup_tickets WHERE connection_id = '$thirdId' AND used_at IS NULL"))
-        } finally {
-            transaction(TestDb.database) { exec("DROP FUNCTION fail_conn_insert() CASCADE") }
-        }
-        val retried = client.redeem(thirdRaw, "Claude Code").json(HttpStatusCode.Created)
-        assertEquals(thirdId, retried.string("connectionId"))
-        assertEquals(10, activeTokens(a.id))
-        assertEquals(3L, Ws.count("SELECT count(*) FROM agent_connections WHERE user_id = '${a.id}'"))
-    }
-
-    private fun verifyProjectConnectionLifecycle() = testApplication {
-        val clock = MutableClock()
-        configureApiTestApp(clock = clock)
-        val a = TestUser.create("owner")
-        val b = TestUser.create("editor")
-        val viewer = TestUser.create("viewer")
-        val outsider = TestUser.create("outsider")
-        val pid = client.createProject(a, name = "연결 대상")
-        TestMember.insert(pid, b.id, "editor")
-        TestMember.insert(pid, viewer.id, "viewer")
-        val root = "/api/v1/mcp"
-        val tickets = "$root/project-setup-tickets"
-        val list = "$root/project-connections"
-        fun payload(id: UUID) = buildJsonObject { put("mode", "existing"); put("projectId", id.toString()) }
-        suspend fun issue(user: TestUser = a, id: UUID = pid) = client.call(HttpMethod.Post, tickets, user, payload(id))
-        suspend fun status(id: String, user: TestUser = a) = client.call(HttpMethod.Get, "$tickets/$id", user)
-        suspend fun connections(user: TestUser = a) =
-            client.call(HttpMethod.Get, list, user).json().getValue("connections").jsonArray
-        fun execute(sql: String) = transaction(TestDb.database) { exec(sql) }
-        suspend fun HttpResponse.error(status: HttpStatusCode, code: String): String {
-            val body = bodyAsText()
-            assertEquals(status, this.status)
-            assertEquals("no-store", headers[HttpHeaders.CacheControl])
-            assertStandardError(body, code)
-            return body
-        }
-
-        val bad = JsonObject(payload(pid) + ("userId" to JsonPrimitive(b.id.toString())))
-        client.call(HttpMethod.Post, tickets, a, bad).error(HttpStatusCode.BadRequest, "INVALID_INPUT")
-        status("not-a-uuid").error(HttpStatusCode.BadRequest, "INVALID_INPUT")
-        issue(viewer).error(HttpStatusCode.Forbidden, "READ_ONLY")
-        assertEquals(
-            issue(a, UUID.randomUUID()).error(HttpStatusCode.NotFound, "NOT_FOUND"),
-            issue(outsider).error(HttpStatusCode.NotFound, "NOT_FOUND")
-        )
-        assertEquals(0L, Ws.count("SELECT count(*) FROM setup_tickets"))
-
-        val issued = issue().json(HttpStatusCode.Created)
-        assertEquals(setOf("ticket", "expiresAt", "mcpUrl", "skillUrl", "connectionId"), issued.keys)
-        val raw = issued.string("ticket")
-        val id = issued.string("connectionId")
-        assertTrue(Regex("dyh_ptkt_[A-Za-z0-9_-]{43}").matches(raw))
-        assertEquals("http://localhost/mcp", issued.string("mcpUrl"))
-        assertEquals("http://localhost/SKILL.md", issued.string("skillUrl"))
-        assertEquals(clock.now.plusSeconds(300).toString(), issued.string("expiresAt"))
-        val invalidRedeem = client.post("$root/setup-tickets/redeem") {
-            val body = buildJsonObject {
-                put("ticket", raw)
-                put("clientName", "Codex")
-                put(raw, "extra")
+                    fun one(query: String): String = sql.executeQuery(query).use { rs ->
+                        assertTrue(rs.next(), query)
+                        rs.getString(1).also { assertFalse(rs.next(), query) }
+                    }
+                    assertEquals("$accountToken|mcp|true", one(
+                        "SELECT id || '|' || scope || '|' || (last_used_at = '$usedAt') FROM personal_access_tokens"
+                    ))
+                    for (gone in listOf("agent_connections", "setup_tickets")) {
+                        assertEquals("", one("SELECT coalesce(to_regclass('dyh.$gone')::text, '')"), gone)
+                    }
+                    assertEquals("0", one("SELECT count(*) FROM agent_publish_jobs"))
+                    assertEquals(
+                        "user_id,operation_id",
+                        one("""SELECT string_agg(a.attname, ',' ORDER BY k.ord) FROM pg_constraint c
+                            CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+                            JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+                            WHERE c.conrelid = 'dyh.agent_publish_jobs'::regclass AND c.contype = 'p'""")
+                    )
+                    val rejected = assertFailsWith<java.sql.SQLException> {
+                        sql.execute("""INSERT INTO personal_access_tokens(id,user_id,name,token_hash,token_hint,scope)
+                            VALUES ('${UUID.randomUUID()}','$user','x',decode(repeat('ff',32),'hex'),'FFFF','mcp_project')""")
+                    }
+                    assertEquals("23514", rejected.sqlState, "scope CHECK 위반")
+                }
             }
-            setBody(TextContent(body.toString(), ContentType.Application.Json))
-        }.error(HttpStatusCode.BadRequest, "INVALID_INPUT")
-        assertFalse(raw in invalidRedeem)
-        val hashHex = HexFormat.of().formatHex(PatTokens.hash(raw))
-        assertEquals(1L, Ws.count("""
-            SELECT count(*) FROM setup_tickets
-            WHERE connection_id = '$id' AND ticket_hash = decode('$hashHex', 'hex') AND used_at IS NULL
-        """.trimIndent()))
-        val pending = status(id).json()
-        assertEquals("pending", pending.string("state"))
-        assertEquals(JsonNull, pending.getValue("connection"))
-        assertEquals(0, activeTokens(a.id))
-        assertTrue(connections().isEmpty())
-        assertEquals(
-            status(UUID.randomUUID().toString(), b).error(HttpStatusCode.NotFound, "NOT_FOUND"),
-            status(id, b).error(HttpStatusCode.NotFound, "NOT_FOUND")
-        )
-
-        val editorTicket = issue(b).json(HttpStatusCode.Created)
-        val editorId = editorTicket.string("connectionId")
-        assertNotEquals(id, editorId)
-        execute("UPDATE project_members SET role = 'viewer' WHERE project_id = '$pid' AND user_id = '${b.id}'")
-        assertEquals("unavailable", status(editorId, b).json().string("state"))
-        client.redeem(editorTicket.string("ticket")).error(HttpStatusCode.Forbidden, "READ_ONLY")
-        assertEquals(1L, Ws.count("SELECT count(*) FROM setup_tickets WHERE connection_id = '$editorId' AND used_at IS NULL"))
-        assertEquals(0, activeTokens(b.id))
-        execute("UPDATE project_members SET role = 'editor' WHERE project_id = '$pid' AND user_id = '${b.id}'")
-        val editorToken = client.redeem(editorTicket.string("ticket")).json(HttpStatusCode.Created)
-        assertEquals(editorId, editorToken.string("connectionId"))
-        execute("UPDATE project_members SET role = 'viewer' WHERE project_id = '$pid' AND user_id = '${b.id}'")
-        assertEquals("awaiting_client", status(editorId, b).json().string("state"))
-        execute("DELETE FROM personal_access_tokens WHERE id = '${editorToken.string("tokenId")}'")
-        assertTrue(connections(b).isEmpty())
-        assertEquals("revoked", status(editorId, b).json().string("state"))
-
-        repeat(9) { assertEquals(HttpStatusCode.Created, client.createToken(a, "account-$it").status) }
-        val race = coroutineScope { List(4) { async { client.redeem(raw, "  Codex  ") } }.awaitAll() }
-        val winner = race.single { it.status == HttpStatusCode.Created }.json(HttpStatusCode.Created)
-        for (loser in race.filter { it.status != HttpStatusCode.Created }) {
-            loser.error(HttpStatusCode.Unauthorized, "INVALID_TICKET")
         }
-        assertEquals(setOf("token", "tokenId", "name", "mcpUrl", "connectionId"), winner.keys)
-        val pat = winner.string("token")
-        val tokenId = winner.string("tokenId")
-        assertEquals(id, winner.string("connectionId"))
-        assertTrue(Regex("dyh_ppat_[A-Za-z0-9_-]{43}").matches(pat))
-        assertFalse(TokenService.isWellFormedTicket(raw))
-        assertFalse(PatTokens.isWellFormed(pat))
-        val patHash = HexFormat.of().formatHex(PatTokens.hash(pat))
-        assertEquals(1L, Ws.count("SELECT count(*) FROM personal_access_tokens WHERE id = '$tokenId' AND scope = 'mcp_project' AND token_hash = decode('$patHash', 'hex')"))
-        assertEquals(10, activeTokens(a.id))
-        assertEquals(1L, Ws.count("SELECT count(*) FROM agent_connections"))
-        for (path in listOf("/api/v1/me", tickets, list, "$root/tokens")) {
-            val result = client.request(path) {
-                method = if (path == tickets) HttpMethod.Post else HttpMethod.Get
-                header(HttpHeaders.Authorization, "Bearer $pat")
-                if (method == HttpMethod.Post) setBody(TextContent(payload(pid).toString(), ContentType.Application.Json))
-            }
-            result.error(HttpStatusCode.Unauthorized, "UNAUTHORIZED")
-        }
-        val accountList = client.call(HttpMethod.Get, "$root/tokens", a).json().getValue("tokens").jsonArray
-        assertEquals(9, accountList.size)
-        assertTrue(accountList.none { it.jsonObject.string("id") == tokenId })
-
-        val blocked = issue().json(HttpStatusCode.Created)
-        val blockedId = blocked.string("connectionId")
-        client.redeem(blocked.string("ticket")).error(HttpStatusCode.Conflict, "TOKEN_LIMIT")
-        assertEquals(1L, Ws.count("SELECT count(*) FROM setup_tickets WHERE connection_id = '$blockedId' AND used_at IS NULL"))
-        assertEquals(1L, Ws.count("SELECT count(*) FROM agent_connections"))
-
-        val awaiting = status(id).json()
-        assertEquals("awaiting_client", awaiting.string("state"))
-        val connection = awaiting.getValue("connection").jsonObject
-        assertEquals(buildJsonObject {
-            put("connectionId", id)
-            put("tokenId", tokenId)
-            put("name", "Codex")
-            put("state", "bound")
-            put("projectId", pid.toString())
-            put("projectName", "연결 대상")
-            put("role", "owner")
-            put("createdAt", clock.now.toString())
-            put("boundAt", clock.now.toString())
-            put("connectedAt", JsonNull)
-            put("lastUsedAt", JsonNull)
-        }, connection)
-        assertEquals(connection, connections().single())
-        val oldTool = client.listProjectsWith(pat).json()
-        assertEquals(-32602, oldTool.getValue("error").jsonObject.getValue("code").jsonPrimitive.int)
-
-        assertTrue(connections(b).isEmpty())
-        assertTrue(listOf(raw, pat, hashHex, patHash).none { it in awaiting.toString() })
-        assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "$root/tokens/$tokenId", b).status)
-        assertEquals("awaiting_client", status(id).json().string("state"))
-
-        repeat(8) { assertEquals(HttpStatusCode.Created, client.ticket(a).status) }
-        issue().error(HttpStatusCode.TooManyRequests, "RATE_LIMITED")
-        client.ticket(a).error(HttpStatusCode.TooManyRequests, "RATE_LIMITED")
-        assertEquals(10L, Ws.count("SELECT count(*) FROM setup_tickets WHERE user_id = '${a.id}'"))
-
-        clock.now = clock.now.plusSeconds(300)
-        assertEquals("expired", status(blockedId).json().string("state"))
-        client.redeem(blocked.string("ticket")).error(HttpStatusCode.Unauthorized, "INVALID_TICKET")
-        assertEquals("awaiting_client", status(id).json().string("state"))
-        val (contextError, context) = client.tool(pat, "get_project_context", buildJsonObject {})
-        assertFalse(contextError)
-        assertEquals(id, context.string("connectionId"))
-        assertEquals("connected", status(id).json().string("state"))
-        assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "/api/v1/projects/$pid", a).status)
-        val unavailable = status(id).json()
-        assertEquals("unavailable", unavailable.string("state"))
-        assertEquals(JsonNull, unavailable.getValue("connection").jsonObject.getValue("projectId"))
-        assertEquals(JsonNull, unavailable.getValue("connection").jsonObject.getValue("projectName"))
-        assertEquals(unavailable.getValue("connection"), connections().single())
-
-        assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "$root/tokens/$tokenId", a).status)
-        val revokedAt = clock.now
-        val revokedWithTicket = status(id).json()
-        assertEquals("revoked", revokedWithTicket.string("state"))
-        assertEquals(issued.string("expiresAt"), revokedWithTicket.string("expiresAt"))
-        clock.now = clock.now.plusSeconds(86_401)
-        assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "$root/tokens/$tokenId", a).status)
-        assertEquals(1L, Ws.count("""
-            SELECT count(*) FROM agent_connections c JOIN personal_access_tokens t ON c.token_id = t.id
-            WHERE c.id = '$id' AND c.revoked_at = '$revokedAt' AND t.revoked_at = c.revoked_at
-        """.trimIndent()))
-        assertTrue(connections().isEmpty())
-        assertEquals(HttpStatusCode.Created, client.ticket(a).status)
-        val revoked = status(id).json()
-        assertEquals("revoked", revoked.string("state"))
-        assertEquals(JsonNull, revoked.getValue("expiresAt"))
-        assertEquals(JsonNull, revoked.getValue("connection"))
-        status(blockedId).error(HttpStatusCode.NotFound, "NOT_FOUND")
     }
 
     @Test
@@ -542,7 +290,7 @@ class TokenApiTest {
     }
 
     @Test
-    fun `A1 활성 토큰 10개 상한은 409, 상한에서 막힌 티켓 교환은 티켓을 소비하지 않는다`() = testApplication {
+    fun `A1 활성 토큰 10개 상한은 409`() = testApplication {
         configureApiTestApp()
         val a = TestUser.create("에이")
         repeat(10) { assertEquals(HttpStatusCode.Created, client.createToken(a, "t$it").status) }
@@ -550,91 +298,55 @@ class TokenApiTest {
         assertEquals(HttpStatusCode.Conflict, over.status)
         assertEquals(10, assertStandardError(over.bodyAsText(), "TOKEN_LIMIT").getValue("detail").jsonObject.getValue("limit").jsonPrimitive.int)
 
-        val ticket = Ws.body(client.ticket(a).bodyAsText()).getValue("ticket").jsonPrimitive.content
-        val blocked = client.redeem(ticket)
-        assertEquals(HttpStatusCode.Conflict, blocked.status)
-        assertStandardError(blocked.bodyAsText(), "TOKEN_LIMIT")
-
         val one = Ws.body(client.call(HttpMethod.Get, "/api/v1/mcp/tokens", a).bodyAsText()).getValue("tokens").jsonArray[0]
         client.call(HttpMethod.Delete, "/api/v1/mcp/tokens/" + one.jsonObject.getValue("id").jsonPrimitive.content, a)
-        assertEquals(HttpStatusCode.Created, client.redeem(ticket).status, "롤백된 티켓은 아직 쓸 수 있다")
+        assertEquals(HttpStatusCode.Created, client.createToken(a, "빈자리").status, "폐기하면 다시 만들 수 있다")
         assertEquals(10, activeTokens(a.id))
     }
 
     @Test
-    fun `A2 티켓 정상 교환·재사용 401·6분 뒤 401·병렬 교환은 정확히 하나`() = testApplication {
-        val clock = MutableClock()
-        configureApiTestApp(clock = clock)
+    fun `B3 삭제한 티켓·프로젝트 연결 경로는 JWT로도 404`() = testApplication {
+        configureApiTestApp()
         val a = TestUser.create("에이")
-
-        val res = client.ticket(a)
-        assertEquals(HttpStatusCode.Created, res.status, res.bodyAsText())
-        val t = Ws.body(res.bodyAsText())
-        assertEquals(setOf("ticket", "expiresAt", "mcpUrl", "skillUrl"), t.keys)
-        val ticket = t.getValue("ticket").jsonPrimitive.content
-        assertTrue(ticket.startsWith("dyh_tkt_") && ticket.length == 51)
-        assertEquals("http://localhost/mcp", t.getValue("mcpUrl").jsonPrimitive.content)
-        assertEquals("http://localhost/SKILL.md", t.getValue("skillUrl").jsonPrimitive.content)
-        assertEquals(clock.now.plus(Duration.ofMinutes(5)).toString(), t.getValue("expiresAt").jsonPrimitive.content)
-        // 저장은 SHA-256 해시만
-        val hashHex = dyh.auth.PatTokens.hash(ticket).joinToString("") { "%02x".format(it) }
-        assertEquals(1L, Ws.count("SELECT count(*) FROM setup_tickets WHERE ticket_hash = decode('$hashHex', 'hex')"))
-
-        val ok = client.redeem(ticket, "Codex")
-        assertEquals(HttpStatusCode.Created, ok.status, ok.bodyAsText())
-        val redeemed = Ws.body(ok.bodyAsText())
-        assertEquals(setOf("token", "tokenId", "name", "mcpUrl"), redeemed.keys)
-        assertEquals("Codex", redeemed.getValue("name").jsonPrimitive.content)
-        val pat = redeemed.getValue("token").jsonPrimitive.content
-        assertEquals(HttpStatusCode.OK, client.listProjectsWith(pat).status)
-
-        val again = client.redeem(ticket)
-        assertEquals(HttpStatusCode.Unauthorized, again.status)
-        val err = assertStandardError(again.bodyAsText(), "INVALID_TICKET")
-        assertEquals(JsonNull, err.getValue("detail"))
-
-        // 만료: 6분 뒤
-        val late = Ws.body(client.ticket(a).bodyAsText()).getValue("ticket").jsonPrimitive.content
-        clock.now = clock.now.plus(Duration.ofMinutes(6))
-        val expired = client.redeem(late)
-        assertEquals(HttpStatusCode.Unauthorized, expired.status)
-        // 없음·형식 틀림도 같은 본문
-        val unknown = client.redeem("dyh_tkt_" + "A".repeat(43))
-        val malformed = client.redeem("nope")
-        assertEquals(expired.bodyAsText(), unknown.bodyAsText())
-        assertEquals(expired.bodyAsText(), malformed.bodyAsText())
-
-        // 병렬 10회
-        val race = Ws.body(client.ticket(a).bodyAsText()).getValue("ticket").jsonPrimitive.content
-        val before = activeTokens(a.id)
-        val statuses = coroutineScope { (1..10).map { async { client.redeem(race, "c$it").status } }.awaitAll() }
-        assertEquals(1, statuses.count { it == HttpStatusCode.Created }, statuses.toString())
-        assertEquals(9, statuses.count { it == HttpStatusCode.Unauthorized }, statuses.toString())
-        assertEquals(before + 1, activeTokens(a.id))
+        val id = UUID.randomUUID()
+        for ((method, path) in listOf(
+            HttpMethod.Post to "/api/v1/mcp/setup-tickets",
+            HttpMethod.Post to "/api/v1/mcp/setup-tickets/redeem",
+            HttpMethod.Post to "/api/v1/mcp/project-setup-tickets",
+            HttpMethod.Get to "/api/v1/mcp/project-setup-tickets/$id",
+            HttpMethod.Get to "/api/v1/mcp/project-connections"
+        )) {
+            val body = if (method == HttpMethod.Post) buildJsonObject { put("mode", "new"); put("projectName", "x") } else null
+            val res = client.call(method, path, a, body)
+            assertEquals(HttpStatusCode.NotFound, res.status, "$method $path")
+        }
+        assertEquals(0, activeTokens(a.id), "삭제 경로로 토큰이 생기지 않았다")
     }
 
     @Test
-    fun `A2 티켓 발급은 사용자당 1분 10개, 넘으면 429`() = testApplication {
-        val clock = MutableClock()
-        configureApiTestApp(clock = clock)
+    fun `B2 B16 이전 프로젝트 토큰 형식과 폐기·만료한 계정 토큰은 mcp에서 401 공통 에러`() = testApplication {
+        configureApiTestApp()
         val a = TestUser.create("에이")
-        repeat(10) { assertEquals(HttpStatusCode.Created, client.ticket(a).status) }
-        val over = client.ticket(a)
-        assertEquals(HttpStatusCode.TooManyRequests, over.status)
-        assertStandardError(over.bodyAsText(), "RATE_LIMITED")
-        clock.now = clock.now.plus(Duration.ofSeconds(61))
-        assertEquals(HttpStatusCode.Created, client.ticket(a).status)
+        val legacyProject = "dyh_ppat_" + PatTokens.generate().first.removePrefix(PatTokens.PREFIX)
+        assertEquals(52, legacyProject.length)
+        val revoked = TestPat.insert(a.id, revokedAt = java.time.Instant.now().minusSeconds(1))
+        val expired = TestPat.insert(a.id, expiresAt = java.time.Instant.parse("2000-01-01T00:00:00Z"))
+        for (pat in listOf(legacyProject, revoked, expired)) {
+            val res = client.listProjectsWith(pat)
+            assertEquals(HttpStatusCode.Unauthorized, res.status, pat.take(9))
+            assertStandardError(res.bodyAsText(), "UNAUTHORIZED")
+        }
+        assertEquals(HttpStatusCode.OK, client.listProjectsWith(TestPat.insert(a.id)).status, "유효한 계정 PAT는 통과")
     }
 
     @Test
-    fun `A3 PAT로 T1·T2·T4·작업공간은 401, JWT로 mcp는 401`() = testApplication {
+    fun `A3 PAT로 T1·T2·작업공간은 401, JWT로 mcp는 401`() = testApplication {
         configureApiTestApp()
         val a = TestUser.create("에이")
         val pat = TestPat.insert(a.id)
         for ((method, path) in listOf(
             HttpMethod.Post to "/api/v1/mcp/tokens",
             HttpMethod.Get to "/api/v1/mcp/tokens",
-            HttpMethod.Post to "/api/v1/mcp/setup-tickets",
             HttpMethod.Get to "/api/v1/projects"
         )) {
             val res = client.request(path) {
@@ -658,7 +370,7 @@ class TokenApiTest {
     }
 
     @Test
-    fun `A4 토큰·티켓 원문은 로그에 남지 않는다`() = testApplication {
+    fun `A4 토큰 원문은 로그에 남지 않는다`() = testApplication {
         val root = LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         root.addAppender(appender)
@@ -666,16 +378,12 @@ class TokenApiTest {
             configureApiTestApp()
             val a = TestUser.create("에이")
             val created = Ws.body(client.createToken(a).bodyAsText()).getValue("token").jsonPrimitive.content
-            val ticket = Ws.body(client.ticket(a).bodyAsText()).getValue("ticket").jsonPrimitive.content
-            val redeemed = Ws.body(client.redeem(ticket).bodyAsText()).getValue("token").jsonPrimitive.content
-            client.redeem(ticket) // 재사용 401
             client.listProjectsWith(created)
-            client.listProjectsWith(redeemed)
             client.listProjectsWith("dyh_pat_" + "Z".repeat(43)) // 없는 토큰 401
 
             val logs = appender.list.joinToString("\n") { it.formattedMessage + (it.throwableProxy?.message ?: "") }
             assertTrue(logs.contains("/mcp"), "요청 줄 로그는 있어야 검사가 의미 있다")
-            for (secret in listOf(created, ticket, redeemed)) {
+            for (secret in listOf(created)) {
                 assertFalse(logs.contains(secret), "로그에 원문: ${secret.take(12)}…")
                 assertFalse(logs.contains(secret.substring(8)), "로그에 원문 본체: ${secret.take(12)}…")
             }

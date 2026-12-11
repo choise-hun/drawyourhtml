@@ -7,14 +7,6 @@ import kotlinx.serialization.json.*
 import java.util.UUID
 
 /** 프로젝트 역할. DB·JSON 값은 소문자 */
-data class ProjectConnectionContext(
-    val connectionId: UUID,
-    val state: String,
-    val projectId: UUID?,
-    val projectName: String?,
-    val role: Role?
-)
-
 enum class Role(val db: String) {
     OWNER("owner"),
     EDITOR("editor"),

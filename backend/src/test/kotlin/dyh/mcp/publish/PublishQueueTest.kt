@@ -5,7 +5,6 @@ import dyh.db.first
 import dyh.api.ApiException
 import dyh.api.Conflict
 import dyh.api.ServiceUnavailableException
-import dyh.mcp.TokenService
 import dyh.support.TestDb
 import dyh.support.TestUser
 import dyh.support.Ws
@@ -26,34 +25,38 @@ class PublishQueueTest {
     private val queue
         get() = PublishQueue(db, ws, "https://test.invalid")
 
-    private val tokens by lazy { TokenService(db) }
     private lateinit var user: UUID
-    private lateinit var token: UUID
 
     @BeforeEach
     fun setup() = runBlocking {
         TestDb.reset()
         user = TestUser.create("publisher").id
-        val ticket = tokens.issueNewProjectTicket(user, "첫 시안")
-        token = UUID.fromString(tokens.redeemProject(ticket.ticket, "SDK").token.id)
     }
 
-    private suspend fun call(tool: String, args: JsonObject) = queue.call(user, token, tool, args)
+    private suspend fun call(tool: String, args: JsonObject, by: UUID = user) = queue.call(by, tool, args)
 
-    private fun input(key: String, id: UUID = UUID.randomUUID()) = buildJsonObject {
+    /** 대상 기본값 = 새 프로젝트 `projectName`. [project]를 주면 기존 프로젝트 `projectId` */
+    private fun input(key: String, id: UUID = UUID.randomUUID(), project: UUID? = null) = buildJsonObject {
         put("operationId", id.toString())
         put("intent", "create")
         put("html", "<p>hello</p>")
         put("fileKey", key)
         put("title", key)
+        if (project != null) put("projectId", project.toString()) else put("projectName", "첫 시안")
     }
 
     private fun id(args: JsonObject) = JsonObject(args.filterKeys { it == "operationId" })
 
-    private suspend fun submit(key: String): Lease {
-        call("publish_design", input(key))
+    private suspend fun submit(key: String, project: UUID? = null): Lease {
+        call("publish_design", input(key, project = project))
         return assertNotNull(queue.acquire())
     }
+
+    private fun ownedProjects(of: UUID = user) =
+        Ws.count("SELECT count(*) FROM project_members WHERE user_id='$of' AND role='owner'")
+
+    private suspend fun existing(name: String = "기존"): UUID =
+        UUID.randomUUID().also { ws.createProject(user, ProjectCreateRequest(it, name)) }
 
     private fun prepared(lease: Lease): RenderOutput {
         val bytes = Ws.png("shared")
@@ -124,9 +127,10 @@ class PublishQueueTest {
     }
 
     @Test
-    fun `P2 concurrent first commits replay limits and single binding`() = runBlocking {
-        val a = input("a")
-        val b = input("b")
+    fun `P2 B13 concurrent commits into one existing project replay and per-user limit`() = runBlocking {
+        val pid = existing()
+        val a = input("a", project = pid)
+        val b = input("b", project = pid)
         coroutineScope { (1..6).map { async { call("publish_design", a) } }.awaitAll() }
         assertEquals(1L, count("agent_publish_jobs"))
         val defaults =
@@ -135,7 +139,7 @@ class PublishQueueTest {
         call("publish_design", b)
         assertEquals(
             "RATE_LIMITED",
-            assertFailsWith<ApiException> { call("publish_design", input("c")) }.code,
+            assertFailsWith<ApiException> { call("publish_design", input("c", project = pid)) }.code,
         )
         val jobs = listOf(assertNotNull(queue.acquire()), assertNotNull(queue.acquire()))
         val start = CompletableDeferred<Unit>()
@@ -162,7 +166,7 @@ class PublishQueueTest {
             "OPERATION_CONFLICT",
             assertFailsWith<Conflict> { call("publish_design", conflict) }.code,
         )
-        val duplicate = submit("a")
+        val duplicate = submit("a", pid)
         val error = assertFailsWith<Conflict> { commit(duplicate) }
         assertEquals("FILE_KEY_EXISTS", error.code)
         queue.fail(duplicate, error)
@@ -224,7 +228,7 @@ class PublishQueueTest {
     }
 
     @Test
-    fun `P2 forced frame insertion failure rolls back first binding and preserves existing shared bytes`() =
+    fun `B14 forced frame insertion failure rolls back the new project and a retry creates exactly one`() =
         runBlocking {
             val other = TestUser.create("other").id
             val pid = UUID.randomUUID()
@@ -242,50 +246,128 @@ class PublishQueueTest {
                     "CREATE TRIGGER fail_publish BEFORE INSERT ON frames FOR EACH ROW EXECUTE FUNCTION fail_publish_frame()"
                 )
                 assertFailsWith<java.sql.SQLException> { commit(job) }
-                queue.fail(job, ServiceUnavailableException(code = "RENDER_UNAVAILABLE"))
             } finally {
                 sql("DROP FUNCTION fail_publish_frame() CASCADE")
             }
+            // 실패한 쓰기와 함께 새 프로젝트도 롤백 — 빈 프로젝트가 남지 않는다
+            assertEquals(0L, ownedProjects())
             assertEquals(1L, count("projects"))
             assertEquals(0L, count("documents"))
             assertEquals(0L, count("frames"))
-            assertEquals(0L, count("agent_publish_assets"))
             assertEquals(1L, count("project_assets"))
             assertContentEquals(bytes, AssetService(db).get(other, pid, hash).second)
-            assertEquals("unprovisioned", ws.projectConnectionContext(user, token).state)
+
+            // 작업자 재시도(리스 만료 → 다음 attempt)는 프로젝트를 정확히 하나 만든다
+            sql("UPDATE agent_publish_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE state='rendering'")
+            val retry = assertNotNull(queue.acquire())
+            assertEquals(job.operation, retry.operation)
+            assertEquals(2, retry.attempt)
+            commit(retry)
+            val done = call("get_publish_status", id(job.payload))
+            assertEquals("succeeded", Fields.str(done, "status"))
+            assertEquals(1L, ownedProjects())
+            val owned = transaction(db) { first("SELECT project_id::text FROM project_members WHERE user_id=?", user) { it.getString(1) } }
+            assertEquals(Fields.str(done, "projectId"), owned)
+            assertEquals(0L, count("agent_publish_assets"))
+            assertEquals(done, call("publish_design", input("rollback", job.operation)))
+            assertEquals(1L, ownedProjects())
         }
 
     @Test
-    fun `P2 permission loss deletion and revocation before commit`() = runBlocking {
+    fun `P2 B11 permission loss and deletion before commit`() = runBlocking {
         val first = submit("first")
         commit(first)
-        val pid = assertNotNull(ws.projectConnectionContext(user, token).projectId)
-        val denied = submit("denied")
+        val pid = UUID.fromString(Fields.str(call("get_publish_status", id(first.payload)), "projectId"))
+        val denied = submit("denied", pid)
         sql("UPDATE project_members SET role='viewer' WHERE project_id='$pid' AND user_id='$user'")
         val readOnly = assertFailsWith<ApiException> { commit(denied) }
         assertEquals("READ_ONLY", readOnly.code)
         queue.fail(denied, readOnly)
         assertEquals("failed", Fields.str(call("get_publish_status", id(denied.payload)), "status"))
+        // B11: viewer는 접수 단계에서 403
+        assertEquals("READ_ONLY", assertFailsWith<ApiException> { call("publish_design", input("viewer", project = pid)) }.code)
         sql("UPDATE project_members SET role='owner' WHERE project_id='$pid' AND user_id='$user'")
-        val deleted = submit("deleted")
+        val deleted = submit("deleted", pid)
         ws.deleteProject(user, pid)
         val missing = assertFailsWith<ApiException> { commit(deleted) }
         assertEquals("NOT_FOUND", missing.code)
         queue.fail(deleted, missing)
-        assertEquals("unavailable", ws.projectConnectionContext(user, token).state)
-        val ticket = tokens.issueNewProjectTicket(user, "다른 준비 연결")
-        token = UUID.fromString(tokens.redeemProject(ticket.ticket, "SDK").token.id)
-        val revoked = submit("revoked")
-        tokens.revoke(user, token)
-        val unauthorized = assertFailsWith<ApiException> { commit(revoked) }
-        assertEquals("UNAUTHORIZED", unauthorized.code)
-        queue.fail(revoked, unauthorized)
         assertEquals(0L, count("projects"))
         assertEquals(0L, count("agent_publish_assets"))
     }
 
     @Test
-    fun `P2 final commit serializes both orders against cancellation revocation deletion and downgrade`() =
+    fun `B8 B9 projectName create publishes into exactly one new project and replays by operationId`() = runBlocking {
+        val request = input("hello")
+        assertEquals("queued", Fields.str(call("publish_design", request), "status"))
+        commit(assertNotNull(queue.acquire()))
+        val done = call("get_publish_status", id(request))
+        assertEquals("succeeded", Fields.str(done, "status"))
+        val pid = UUID.fromString(Fields.str(done, "projectId"))
+        val did = UUID.fromString(Fields.str(done, "documentId"))
+        assertEquals(1L, ownedProjects())
+        assertEquals(1L, count("documents"))
+        assertEquals("첫 시안", ws.getProject(user, pid).name)
+        assertEquals(did.toString(), ws.getDesignFile(user, pid, did).file.documentId)
+        assertEquals("https://test.invalid/?projectId=$pid&documentId=$did", Fields.str(done, "openUrl"))
+
+        // B9: 같은 operationId·같은 본문은 저장 결과, 다른 본문은 409. 프로젝트 수 변화 없음
+        assertEquals(done, call("publish_design", request))
+        assertEquals(
+            "OPERATION_CONFLICT",
+            assertFailsWith<Conflict> { call("publish_design", JsonObject(request + ("projectName" to JsonPrimitive("다른 이름")))) }.code,
+        )
+        assertNull(queue.acquire())
+        assertEquals(1L, ownedProjects())
+
+        // 같은 이름이어도 새 operationId면 새 프로젝트(이름은 유일 키가 아님)
+        call("publish_design", input("hello"))
+        commit(assertNotNull(queue.acquire()))
+        assertEquals(2L, ownedProjects())
+    }
+
+    @Test
+    fun `B10 B12 target validation and per-user operation isolation`() = runBlocking {
+        val pid = existing()
+        fun path(e: ApiException) = e.detail?.get("path")?.jsonPrimitive?.content
+        val both = JsonObject(input("x", project = pid) + ("projectName" to JsonPrimitive("둘 다")))
+        val neither = JsonObject(input("x") - "projectName")
+        val revise = buildJsonObject {
+            put("operationId", UUID.randomUUID().toString())
+            put("intent", "revise")
+            put("html", "<p>x</p>")
+            put("projectName", "새")
+            put("documentId", UUID.randomUUID().toString())
+            put("baseDocumentRevision", 1)
+            putJsonArray("frames") { addJsonObject { put("variantId", "single"); put("stateId", "default") } }
+        }
+        val blank = JsonObject(input("x") + ("projectName" to JsonPrimitive("   ")))
+        for ((args, expected) in listOf(both to "projectId", neither to "projectId", revise to "projectName", blank to "projectName")) {
+            val e = assertFailsWith<ApiException> { call("publish_design", args) }
+            assertEquals("INVALID_INPUT", e.code, args.toString())
+            assertEquals(expected, path(e), args.toString())
+        }
+        assertEquals(0L, count("agent_publish_jobs"))
+
+        // 비멤버 프로젝트는 없는 프로젝트와 같은 404
+        val stranger = TestUser.create("stranger").id
+        assertEquals("NOT_FOUND", assertFailsWith<ApiException> { call("publish_design", input("x", project = pid), stranger) }.code)
+        assertEquals("NOT_FOUND", assertFailsWith<ApiException> { call("publish_design", input("x", project = UUID.randomUUID())) }.code)
+
+        // B12: 다른 사용자는 같은 operationId 작업을 보거나 취소할 수 없고, 같은 id로 자기 작업을 따로 접수한다
+        val mine = input("mine", project = pid)
+        call("publish_design", mine)
+        for (tool in listOf("get_publish_status", "cancel_publish")) {
+            assertEquals("NOT_FOUND", assertFailsWith<ApiException> { call(tool, id(mine), stranger) }.code)
+        }
+        val theirs = JsonObject(mine - "projectId" + ("projectName" to JsonPrimitive("남의 것")))
+        assertEquals("queued", Fields.str(call("publish_design", theirs, stranger), "status"))
+        assertEquals(2L, count("agent_publish_jobs"))
+        assertEquals("queued", Fields.str(call("get_publish_status", id(mine)), "status"))
+    }
+
+    @Test
+    fun `P2 final commit serializes both orders against cancellation deletion and downgrade`() =
         runBlocking {
             val config = TestDb.config
             suspend fun waitForDatabaseLock(fragment: String) =
@@ -298,11 +380,12 @@ class PublishQueueTest {
                     ) delay(10)
                 }
             for (commitFirst in listOf(false, true)) for (action in
-                listOf("cancel", "revoke", "delete", "demote")) {
+                listOf("cancel", "delete", "demote")) {
                 setup()
-                commit(submit("base"))
-                val pid = assertNotNull(ws.projectConnectionContext(user, token).projectId)
-                val job = submit("race")
+                val base = submit("base")
+                commit(base)
+                val pid = UUID.fromString(Fields.str(call("get_publish_status", id(base.payload)), "projectId"))
+                val job = submit("race", pid)
                 val gateKey = 92002
                 java.sql.DriverManager.getConnection(
                         config.jdbcUrl,
@@ -347,7 +430,6 @@ class PublishQueueTest {
                                         async(Dispatchers.IO) {
                                             when (action) {
                                                 "cancel" -> call("cancel_publish", id(job.payload))
-                                                "revoke" -> tokens.revoke(user, token)
                                                 "delete" ->
                                                     if (commitFirst) ws.deleteProject(user, pid)
                                                     else
@@ -369,7 +451,6 @@ class PublishQueueTest {
                                         val fragment =
                                             when (action) {
                                                 "cancel" -> "agent_publish_jobs%FOR UPDATE"
-                                                "revoke" -> "agent_connections%FOR NO KEY UPDATE"
                                                 "delete" -> "projects%FOR NO KEY UPDATE"
                                                 else -> "update project_members"
                                             }
@@ -382,7 +463,6 @@ class PublishQueueTest {
                                         else
                                             when (action) {
                                                 "cancel" -> "cancelled"
-                                                "revoke" -> "UNAUTHORIZED"
                                                 "delete" -> "NOT_FOUND"
                                                 else -> "READ_ONLY"
                                             }

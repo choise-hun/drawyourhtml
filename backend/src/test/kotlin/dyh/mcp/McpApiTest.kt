@@ -1,4 +1,5 @@
 // F6-2 명세 §7 A5~A10 — MCP 프로토콜·도구(read_frame·update_frame)·AI 쓰기 검증·SKILL.md
+// MCP-2 §7.1 B1·B5·B6·B7·B15 — 계정 PAT 하나로 9개 도구·모든 시안 파일
 package dyh.mcp
 
 import dyh.mcp.Mcp.mcp
@@ -66,7 +67,7 @@ class McpApiTest {
     }
 
     @Test
-    fun `F9-1b project credential edits non-pointer file and is confined to its project`() = testApplication {
+    fun `B5 B6 B7 계정 PAT는 대표가 아닌 파일도 읽고 쓰며 남의 프로젝트는 404, 같은 saveId 다른 본문은 409`() = testApplication {
         configureApiTestApp()
         val a = TestUser.create("owner")
         val b = TestUser.create("other")
@@ -89,20 +90,10 @@ class McpApiTest {
         val move = s.fill(s.cases.getValue("valid").jsonArray[1].jsonObject.getValue("content"))
         assertEquals(HttpStatusCode.OK, saveHuman(1, move).status)
 
-        val issue = client.call(HttpMethod.Post, "/api/v1/mcp/project-setup-tickets", a, buildJsonObject {
-            put("projectId", s.pid.toString()); put("mode", "existing")
-        })
-        assertEquals(HttpStatusCode.Created, issue.status)
-        val ticket = Ws.body(issue.bodyAsText())
-        val redeemed = client.call(HttpMethod.Post, "/api/v1/mcp/setup-tickets/redeem", null, buildJsonObject {
-            put("ticket", ticket.getValue("ticket")); put("clientName", "Codex")
-        })
-        assertEquals(HttpStatusCode.Created, redeemed.status)
-        val credentials = Ws.body(redeemed.bodyAsText())
+        val created = client.call(HttpMethod.Post, "/api/v1/mcp/tokens", a, buildJsonObject { put("name", "Codex") })
+        assertEquals(HttpStatusCode.Created, created.status)
+        val credentials = Ws.body(created.bodyAsText())
         val pat = credentials.getValue("token").jsonPrimitive.content
-        val connectionId = ticket.getValue("connectionId")
-        val tracePath = "/api/v1/mcp/project-setup-tickets/${connectionId.jsonPrimitive.content}"
-        suspend fun state(user: TestUser) = client.call(HttpMethod.Get, tracePath, user)
         suspend fun toolOk(name: String, args: JsonObject = buildJsonObject {}): JsonObject {
             val (error, result) = client.tool(pat, name, args)
             assertFalse(error, result.toString())
@@ -115,45 +106,52 @@ class McpApiTest {
             return Ws.body(response.bodyAsText())
         }
 
-        assertEquals("awaiting_client", Ws.body(state(a).bodyAsText()).getValue("state").jsonPrimitive.content)
-        assertEquals(HttpStatusCode.NotFound, state(b).status)
-        val context = toolOk("get_project_context")
-        assertEquals(connectionId, context.getValue("connectionId"))
-        assertEquals(credentials.getValue("connectionId"), context.getValue("connectionId"))
-        assertEquals(s.pid.toString(), context.getValue("projectId").jsonPrimitive.content)
-        assertEquals("connected", Ws.body(state(a).bodyAsText()).getValue("state").jsonPrimitive.content)
-        val first = toolOk("list_design_files", buildJsonObject { put("limit", 1) })
-        val second = toolOk("list_design_files", buildJsonObject { put("cursor", first.getValue("nextCursor")) })
+        val projectArg = buildJsonObject { put("projectId", s.pid.toString()) }
+        val first = toolOk("list_design_files", JsonObject(projectArg + ("limit" to JsonPrimitive(1))))
+        val second = toolOk("list_design_files", JsonObject(projectArg + ("cursor" to first.getValue("nextCursor"))))
         assertEquals(setOf(s.did.toString(), did.toString()), listOf(first, second).map {
             it.getValue("documents").jsonArray.single().jsonObject.getValue("documentId").jsonPrimitive.content
         }.toSet())
         assertEquals(
             Ws.body(client.call(HttpMethod.Get, "$files/$did", a).bodyAsText()),
-            toolOk("get_design_file", buildJsonObject { put("fileKey", "target") })
+            toolOk("get_design_file", JsonObject(projectArg + ("fileKey" to JsonPrimitive("target"))))
         )
         suspend fun code(name: String, args: JsonObject) = client.tool(pat, name, args).let { (error, result) ->
             assertTrue(error)
             Mcp.errorCode(result)
         }
-        assertEquals("INVALID_INPUT", code("get_design_file", buildJsonObject {
-            put("fileKey", "target"); put("documentId", did.toString())
-        }))
+        // get_design_file: documentId·fileKey 둘 다 / 둘 다 없음 → 400 path=documentId
+        for (args in listOf(
+            JsonObject(projectArg + mapOf("fileKey" to JsonPrimitive("target"), "documentId" to JsonPrimitive(did.toString()))),
+            projectArg
+        )) {
+            val (error, result) = client.tool(pat, "get_design_file", args)
+            assertTrue(error)
+            assertEquals("INVALID_INPUT", Mcp.errorCode(result))
+            assertEquals("documentId", Mcp.errorPath(result))
+        }
+        // 스키마 밖 필드·필수 누락은 모든 도구에서 400
+        assertEquals("arguments", Mcp.errorPath(client.tool(pat, "list_projects", buildJsonObject { put("x", 1) }).second))
+        assertEquals("projectId", Mcp.errorPath(client.tool(pat, "list_design_files", buildJsonObject {}).second))
         val tools = rpc("tools/list").getValue("result").jsonObject
-        assertFalse("ttlMs" in tools)
-        assertEquals(setOf("publish_design", "get_publish_status", "cancel_publish", "get_project_context", "list_design_files", "get_design_file", "read_frame", "update_frame"),
-            tools.getValue("tools").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content }.toSet())
-        assertEquals(-32602, rpc("tools/call", "name", "list_projects").getValue("error").jsonObject.getValue("code").jsonPrimitive.int)
-        assertTrue(rpc("prompts/list").getValue("result").jsonObject.getValue("prompts").jsonArray.isEmpty())
-        assertEquals(-32602, rpc("prompts/get", "name", "make_spec_html").getValue("error").jsonObject.getValue("code").jsonPrimitive.int)
+        assertEquals(60_000, tools.getValue("ttlMs").jsonPrimitive.int)
+        assertEquals(9, tools.getValue("tools").jsonArray.size)
+        assertFalse(rpc("prompts/list").getValue("result").jsonObject.getValue("prompts").jsonArray.isEmpty())
         val template = rpc("resources/templates/list").getValue("result").jsonObject.getValue("resourceTemplates")
-        assertEquals("dyh://projects/${s.pid}/assets/{sha256}", template.jsonArray.single().jsonObject.getValue("uriTemplate").jsonPrimitive.content)
+        assertEquals("dyh://projects/{projectId}/assets/{sha256}", template.jsonArray.single().jsonObject.getValue("uriTemplate").jsonPrimitive.content)
         val image = rpc("resources/read", "uri", "dyh://projects/${s.pid}/assets/${s.bg}").getValue("result")
         assertNotNull(image.jsonObject.getValue("contents").jsonArray.single().jsonObject["blob"])
-        for (out in listOf(other, foreign)) {
-            assertEquals("NOT_FOUND", code("read_frame", Mcp.frameArgs(out.pid, out.did)))
-            assertEquals(-32602, rpc("resources/read", "uri", "dyh://projects/${out.pid}/assets/${s.bg}")
-                .getValue("error").jsonObject.getValue("code").jsonPrimitive.int)
-        }
+        // 같은 사용자의 다른 프로젝트는 연결 범위 제한 없이 읽는다
+        assertEquals(other.base, toolOk("read_frame", Mcp.frameArgs(other.pid, other.did))["content"])
+        // B6: 남의 프로젝트·없는 프로젝트는 같은 404(불변식 7)
+        val missing = UUID.randomUUID()
+        assertEquals("NOT_FOUND", code("read_frame", Mcp.frameArgs(foreign.pid, foreign.did)))
+        assertEquals(
+            client.tool(pat, "read_frame", Mcp.frameArgs(missing, foreign.did)).second,
+            client.tool(pat, "read_frame", Mcp.frameArgs(foreign.pid, foreign.did)).second
+        )
+        assertEquals(-32602, rpc("resources/read", "uri", "dyh://projects/${foreign.pid}/assets/${s.bg}")
+            .getValue("error").jsonObject.getValue("code").jsonPrimitive.int)
         assertEquals("NOT_FOUND", code("read_frame", Mcp.frameArgs(s.pid, other.did)))
 
         fun key(extra: JsonObject = buildJsonObject {}) =
@@ -194,38 +192,9 @@ class McpApiTest {
         else assertEquals(HttpStatusCode.Conflict, race.first)
         assertEquals(4, Ws.frameRevision(s.pid, did, "A"))
 
-        val tokenId = credentials.getValue("tokenId").jsonPrimitive.content
-        val config = TestDb.config
-        val beforeRevoke = Ws.snapshot(s.pid)
-        coroutineScope {
-            val result = DriverManager.getConnection(config.jdbcUrl, config.username, config.password).use { gate ->
-                gate.autoCommit = false
-                gate.prepareStatement("SELECT id FROM dyh.projects WHERE id = ? FOR SHARE").use { statement ->
-                    statement.setObject(1, s.pid)
-                    statement.executeQuery().use { assertTrue(it.next()) }
-                }
-                // FOR SHARE는 쓰기 전 읽기를 통과시키고 R9의 FOR NO KEY UPDATE만 잠시 멈춘다.
-                val write = async { client.tool(pat, "update_frame", key(Ws.saveBody(4, UUID.randomUUID(), edited))) }
-                try {
-                    withTimeout(5000) {
-                        while (Ws.count("""
-                            SELECT count(*) FROM pg_stat_activity
-                            WHERE datname = current_database() AND wait_event_type = 'Lock'
-                              AND query ILIKE '%projects%FOR NO KEY UPDATE%'
-                        """.trimIndent()) == 0L) delay(25)
-                    }
-                    assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "/api/v1/mcp/tokens/$tokenId", a).status)
-                } finally {
-                    gate.rollback()
-                }
-                write
-            }
-            val (error, rejected) = result.await()
-            assertTrue(error)
-            assertEquals("UNAUTHORIZED", Mcp.errorCode(rejected))
-        }
-        assertEquals(beforeRevoke, Ws.snapshot(s.pid))
-        assertEquals(4, Ws.frameRevision(s.pid, did, "A"))
+        // B16: 폐기한 계정 PAT는 다음 요청부터 401
+        val tokenId = credentials.getValue("id").jsonPrimitive.content
+        assertEquals(HttpStatusCode.NoContent, client.call(HttpMethod.Delete, "/api/v1/mcp/tokens/$tokenId", a).status)
         assertEquals(HttpStatusCode.Unauthorized, client.mcp(pat, Mcp.request("tools/list")).status)
     }
 
@@ -234,16 +203,7 @@ class McpApiTest {
         configureApiTestApp()
         val a = TestUser.create("owner")
         val s = client.setup(a)
-        val issue = client.call(HttpMethod.Post, "/api/v1/mcp/project-setup-tickets", a, buildJsonObject {
-            put("projectId", s.pid.toString()); put("mode", "existing")
-        })
-        assertEquals(HttpStatusCode.Created, issue.status)
-        val ticket = Ws.body(issue.bodyAsText())
-        val redeemed = client.call(HttpMethod.Post, "/api/v1/mcp/setup-tickets/redeem", null, buildJsonObject {
-            put("ticket", ticket.getValue("ticket")); put("clientName", "Codex")
-        })
-        assertEquals(HttpStatusCode.Created, redeemed.status)
-        val pat = Ws.body(redeemed.bodyAsText()).getValue("token").jsonPrimitive.content
+        val pat = TestPat.insert(a.id)
         val move = s.fill(s.cases.getValue("valid").jsonArray[1].jsonObject.getValue("content"))
         val config = TestDb.config
 
@@ -458,7 +418,13 @@ class McpApiTest {
         assertEquals("private", d.getValue("cacheScope").jsonPrimitive.content)
 
         val tools = result(rpc("tools/list").bodyAsText()).getValue("tools").jsonArray.map { it.jsonObject }
-        assertEquals(listOf("list_projects", "get_document", "read_frame", "update_frame"), tools.map { it.getValue("name").jsonPrimitive.content })
+        assertEquals(
+            listOf(
+                "list_projects", "get_document", "list_design_files", "get_design_file", "read_frame", "update_frame",
+                "publish_design", "get_publish_status", "cancel_publish"
+            ),
+            tools.map { it.getValue("name").jsonPrimitive.content }
+        )
         tools.forEach { assertEquals("object", it.getValue("inputSchema").jsonObject.getValue("type").jsonPrimitive.content) }
         val resources = result(rpc("resources/list").bodyAsText()).getValue("resources").jsonArray.map { it.jsonObject.getValue("uri").jsonPrimitive.content }
         assertEquals(listOf("dyh://rules/spec-v1", "dyh://schema/scene-v1", "dyh://schema/frame-content"), resources)
@@ -552,7 +518,7 @@ class McpApiTest {
             setBody(TextContent("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", ContentType.Application.Json))
         }
         assertEquals(HttpStatusCode.OK, legacyList.status, legacyList.bodyAsText())
-        assertEquals(4, result(legacyList.bodyAsText()).getValue("tools").jsonArray.size)
+        assertEquals(9, result(legacyList.bodyAsText()).getValue("tools").jsonArray.size)
 
         // GET 스트림 없음, 낯선 Origin 403
         val get = client.get("/mcp") { header(HttpHeaders.Authorization, "Bearer $pat") }
@@ -562,7 +528,7 @@ class McpApiTest {
     }
 
     @Test
-    fun `A10 SKILL-md는 인증 없이 markdown, 주소만 채우고 비밀은 자리표시자`() = testApplication {
+    fun `A10 B15 SKILL-md는 인증 없이 markdown, 주소만 채우고 이전 연결 절차 문자열이 없다`() = testApplication {
         configureApiTestApp()
         val res = client.get("/SKILL.md")
         assertEquals(HttpStatusCode.OK, res.status)
@@ -570,20 +536,32 @@ class McpApiTest {
         val text = res.bodyAsText()
         assertTrue(text.contains("http://localhost/mcp"))
         assertFalse(text.contains("{{BASE_URL}}"))
-        assertFalse(Regex("dyh_(pat|tkt)_[A-Za-z0-9_-]{43}").containsMatchIn(text), "실제 토큰·티켓 모양이 없어야 한다")
+        assertFalse(Regex("dyh_pat_[A-Za-z0-9_-]{43}").containsMatchIn(text), "실제 토큰 모양이 없어야 한다")
         for (step in listOf(
-            "claude mcp add --transport http",
-            "bearer_token_env_var",
-            "gemini mcp add --transport http",
-            "list_projects",
-            "<연결 티켓>",
-            "\"dyh-<connectionId 첫 8자>\"",
-            "\"url\": \"http://localhost/mcp\"",
-            "call_mcp_tool"
+            "list_projects({})",
+            "list_design_files",
+            "get_design_file",
+            "read_frame",
+            "update_frame",
+            "publish_design",
+            "projectName",
+            "get_publish_status",
+            "call_mcp_tool(ServerName=\"drawyourhtml\", ToolName=\"list_projects\", Arguments={})",
+            "MCP AI 설정"
         )) {
             assertTrue(text.contains(step), step)
         }
-        assertFalse(text.contains("\"drawyourhtml-<connectionId>\":"), "64자 상한을 넘는 긴 별칭 예시를 두지 않는다")
+        // B15: 이전 방식(티켓·프로젝트 별칭·설정 파일 편집) 회귀 금지
+        for (banned in listOf(
+            "dyh_tkt_", "dyh_ptkt_", "dyh_ppat_", "redeem", "setup-tickets", "config.toml", "mcp_config.json", "dyh-<",
+            "DOCUMENT_REPLACED", "get_project_context"
+        )) {
+            assertFalse(text.contains(banned), "금지 문자열: $banned")
+        }
+        // curl은 가드레일 문장("우회하지 않는다")에만 있고 명령 블록 안에는 없다
+        val fences = Regex("```[^\n]*\n(.*?)```", RegexOption.DOT_MATCHES_ALL).findAll(text).map { it.groupValues[1] }.toList()
+        assertTrue(fences.isNotEmpty())
+        fences.forEach { assertFalse(it.contains("curl"), "명령 블록 안 curl") }
     }
 
     @Test
@@ -592,13 +570,6 @@ class McpApiTest {
         val owner = TestUser.create("guard")
         val s = client.setup(owner)
         val accountPat = TestPat.insert(owner.id)
-        val issued = Ws.body(client.call(HttpMethod.Post, "/api/v1/mcp/project-setup-tickets", owner, buildJsonObject {
-            put("projectId", s.pid.toString()); put("mode", "existing")
-        }).bodyAsText())
-        val connectionId = issued.getValue("connectionId").jsonPrimitive.content
-        val projectPat = Ws.body(client.call(HttpMethod.Post, "/api/v1/mcp/setup-tickets/redeem", null, buildJsonObject {
-            put("ticket", issued.getValue("ticket")); put("clientName", "Antigravity IDE")
-        }).bodyAsText()).getValue("token").jsonPrimitive.content
 
         val fnNameRule = Regex("^[a-zA-Z0-9_-]{1,64}$")
         val forbiddenTop = setOf("oneOf", "anyOf", "allOf", "not")
@@ -632,30 +603,18 @@ class McpApiTest {
             return Ws.body(res.bodyAsText()).getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject }
         }
 
+        // B1: 모든 계정 PAT에 같은 9개 도구, 별칭은 drawyourhtml 하나(H-ARCH-10)
         val accountTools = listTools(accountPat)
-        val projectTools = listTools(projectPat)
-        assertEquals(4, accountTools.size)
-        assertEquals(8, projectTools.size)
+        assertEquals(9, accountTools.size)
+        assertEquals(accountTools, listTools(TestPat.insert(owner.id)), "토큰마다 같은 목록")
 
-        val shortAlias = "dyh-" + connectionId.substring(0, 8).lowercase()
-        val fallbackAlias = "dyh-" + connectionId.replace("-", "").substring(0, 12).lowercase()
-        assertEquals(12, shortAlias.length)
-        assertEquals(16, fallbackAlias.length)
-
-        // 과거 drawyourhtml-<36자 UUID>(49자) 별칭은 read_frame(64자) 외 7개 도구가 모두 64자 상한을 초과했음을 증명
-        val legacyLongAlias = "drawyourhtml-$connectionId"
-        val legacySurvived = projectTools.map { it.getValue("name").jsonPrimitive.content }
-            .filter { fnNameRule.matches("mcp_${legacyLongAlias}_$it") }
-        assertEquals(listOf("read_frame"), legacySurvived)
-
-        for ((aliases, defs) in listOf(listOf("drawyourhtml") to accountTools, listOf(shortAlias, fallbackAlias) to projectTools)) {
-            for (tool in defs) {
+        val alias = "drawyourhtml"
+        for (tool in accountTools) {
+            run {
                 val name = tool.getValue("name").jsonPrimitive.content
                 assertTrue(Regex("^[a-z0-9_]{1,24}$").matches(name), "도구 이름 길이·형식 상한 위반: $name")
-                for (alias in aliases) {
-                    for (combined in listOf("mcp_${alias}_$name", "mcp__${alias}__$name")) {
-                        assertTrue(fnNameRule.matches(combined), "조합 도구명 64자 초과: $combined (${combined.length})")
-                    }
+                for (combined in listOf("mcp_${alias}_$name", "mcp__${alias}__$name")) {
+                    assertTrue(fnNameRule.matches(combined), "조합 도구명 64자 초과: $combined (${combined.length})")
                 }
                 val schema = tool.getValue("inputSchema").jsonObject
                 assertEquals("object", schema.getValue("type").jsonPrimitive.content, name)
