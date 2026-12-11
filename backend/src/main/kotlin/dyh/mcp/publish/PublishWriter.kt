@@ -5,7 +5,6 @@ import dyh.db.first
 import dyh.db.statement
 import dyh.api.Conflict
 import dyh.api.payloadTooLarge
-import dyh.db.AgentConnectionsTable as Connections
 import dyh.db.DatabaseFactory.dbQuery
 import dyh.db.ProjectsTable
 import dyh.workspace.*
@@ -81,9 +80,9 @@ internal class PublishWriter(
         dbQuery(db) {
             lockLease(job)
             for (asset in output.images) change(
-                """INSERT INTO agent_publish_assets(connection_id,operation_id,attempt,sha256,mime,bytes)
+                """INSERT INTO agent_publish_assets(user_id,operation_id,attempt,sha256,mime,bytes)
                 VALUES(?,?,?,?,?,?)""",
-                job.connection,
+                job.user,
                 job.operation,
                 job.attempt,
                 asset.hash,
@@ -92,9 +91,7 @@ internal class PublishWriter(
             )
             lockLease(job)
         }
-        while (!dbQuery(db) { write(job, output) }) {
-            /* 최초 귀속 경합 후 프로젝트 잠금 순서로 다시 진입한다. */
-        }
+        dbQuery(db) { write(job, output) }
     }
 
     private fun lockLease(job: Lease) {
@@ -102,7 +99,7 @@ internal class PublishWriter(
         if (
             first(
                 "SELECT 1 FROM agent_publish_jobs WHERE $OWNED FOR UPDATE",
-                job.connection,
+                job.user,
                 job.operation,
                 job.attempt,
             ) {
@@ -117,7 +114,7 @@ internal class PublishWriter(
             first(
                 """SELECT floor(extract(epoch FROM (lease_until-clock_timestamp()))*1000)::int
             FROM agent_publish_jobs WHERE $OWNED""",
-                job.connection,
+                job.user,
                 job.operation,
                 job.attempt,
             ) {
@@ -133,53 +130,40 @@ internal class PublishWriter(
         }
     }
 
-    private fun write(job: Lease, out: RenderOutput): Boolean {
+    /**
+     * 렌더 뒤 쓰기 트랜잭션 하나(MCP-2 §3.4·§6). 잠금 순서: 프로젝트(기존) 또는 사용자 행(새 프로젝트) → 작업 행.
+     * 새 프로젝트는 이 트랜잭션 안에서 만들므로, 어느 단계든 실패하면 빈 프로젝트 없이 함께 롤백된다.
+     */
+    private fun write(job: Lease, out: RenderOutput) {
         setRemainingTimeout(job)
-        val token =
-            first(
-                "SELECT token_id FROM agent_connections WHERE id=? AND user_id=?",
-                job.connection,
-                job.user,
-            ) {
-                it.getObject(1, UUID::class.java)
-            } ?: throw projectNotFound()
-        val initial = ws.projectConnection(job.user, token)
-        val oldProject = initial[Connections.projectId]
-        val project = oldProject?.let(::lockProject)
-        if (oldProject == null)
-            first("SELECT id FROM users WHERE id=? FOR NO KEY UPDATE", job.user) { true }
-        if (oldProject != null)
+        val target = job.targetProject()
+        val project = target?.let(::lockProject)
+        if (target != null) {
             first(
                 """SELECT role FROM project_members WHERE project_id=? AND user_id=? FOR SHARE""",
-                oldProject,
+                target,
                 job.user,
             ) {
                 true
             }
-        setRemainingTimeout(job)
-        val c = ws.projectConnection(job.user, token, lock = true)
-        if (c[Connections.projectId] != oldProject) return false
+            requireWriter(target, job.user)
+        } else {
+            // 프로젝트 수 상한 직렬화(createProjectLocked와 같은 잠금)
+            first("SELECT id FROM users WHERE id=? FOR NO KEY UPDATE", job.user) { true }
+                ?: throw projectNotFound()
+        }
         lockLease(job)
         val creating = Fields.str(job.payload, "intent") == "create"
         val pid =
-            if (oldProject != null) {
-                requireWriter(oldProject, job.user)
-                oldProject
-            } else {
-                if (!creating || c[Connections.boundAt] != null || c[Connections.mode] != "new")
-                    throw projectNotFound()
-                val id = UUID.randomUUID()
-                ws.createProjectLocked(
-                    job.user,
-                    ProjectCreateRequest(id, checkNotNull(c[Connections.proposedName])),
-                )
-                change(
-                    "UPDATE agent_connections SET project_id=?,bound_at=clock_timestamp() WHERE id=?",
-                    id,
-                    job.connection,
-                )
-                id
-            }
+            target
+                ?: UUID.randomUUID().also { id ->
+                    // normalize가 projectName + revise를 막는다. 저장된 작업이 어긋났으면 쓰지 않는다
+                    if (!creating) throw projectNotFound()
+                    ws.createProjectLocked(
+                        job.user,
+                        ProjectCreateRequest(id, Fields.str(job.payload, "projectName")),
+                    )
+                }
         val missing = missingAssets(pid, out.images.map { it.hash }).toSet()
         quotaCheck(
             pid,
@@ -189,10 +173,10 @@ internal class PublishWriter(
         change(
             """INSERT INTO project_assets(project_id,sha256,mime,size_bytes,bytes,created_by,created_at)
             SELECT ?,sha256,mime,octet_length(bytes),bytes,?,clock_timestamp() FROM agent_publish_assets
-            WHERE connection_id=? AND operation_id=? AND attempt=? ON CONFLICT DO NOTHING""",
+            WHERE user_id=? AND operation_id=? AND attempt=? ON CONFLICT DO NOTHING""",
             pid,
             job.user,
-            job.connection,
+            job.user,
             job.operation,
             job.attempt,
         )
@@ -214,7 +198,6 @@ internal class PublishWriter(
             job,
             response(job.operation, "succeeded", pid, out.documentId, revision, link, out.warnings),
         )
-        return true
     }
 
     private fun revise(pid: UUID, job: Lease, out: RenderOutput): Long {

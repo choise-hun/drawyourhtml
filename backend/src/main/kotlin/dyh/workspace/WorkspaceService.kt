@@ -6,11 +6,6 @@ import dyh.api.InvalidInputException
 import dyh.api.NotFoundException
 import dyh.api.PayloadTooLarge
 import dyh.api.ServiceUnavailableException
-import dyh.api.UnauthorizedException
-import dyh.auth.PatTokens
-import dyh.db.AgentConnectionsTable as Connections
-import dyh.db.PersonalAccessTokensTable as Tokens
-import dyh.user.UserService
 import dyh.db.DatabaseFactory.dbQuery
 import dyh.db.DocumentsTable as Files
 import dyh.db.DocumentOperationsTable as Operations
@@ -488,50 +483,6 @@ class WorkspaceService(
         readFile(projectId, fileIdForKey(projectId, fileKey) ?: throw projectNotFound())
     }
 
-    internal fun projectConnection(userId: UUID, tokenId: UUID, lock: Boolean = false): ResultRow {
-        val query = Connections.selectAll().where {
-            (Connections.userId eq userId) and (Connections.tokenId eq tokenId)
-        }
-        val connection = (if (lock) query.forUpdate(ForUpdateOption.PostgreSQL.ForNoKeyUpdate()) else query)
-            .singleOrNull()
-        val now = ts(clock.nowMicros())
-        if (connection == null || connection[Connections.revokedAt] != null ||
-            Tokens.select(Tokens.id).where {
-                (Tokens.userId eq userId) and (Tokens.id eq tokenId) and
-                    (Tokens.scope eq PatTokens.PROJECT_SCOPE) and Tokens.revokedAt.isNull() and
-                    (Tokens.expiresAt.isNull() or (Tokens.expiresAt greater now))
-            }.empty()
-        ) throw UnauthorizedException(UserService.INVALID_PAT_MESSAGE)
-        return connection
-    }
-
-    suspend fun projectConnectionContext(userId: UUID, tokenId: UUID, confirm: Boolean = false): ProjectConnectionContext =
-        dbQuery(database()) {
-            val initial = projectConnection(userId, tokenId)
-            val projectId = initial[Connections.projectId]
-            val project = projectId?.let { id ->
-                val query = ProjectsTable.selectAll().where { ProjectsTable.id eq id }
-                (if (confirm) query.forUpdate(ForUpdateOption.PostgreSQL.ForShare()) else query).singleOrNull()
-            }
-            val connection = if (confirm) projectConnection(userId, tokenId, lock = true) else initial
-            // 첫 커밋이 연결 잠금을 먼저 얻었으면 귀속된 대상을 다시 읽는다.
-            val currentId = connection[Connections.projectId]
-            val current = if (currentId == projectId) project else currentId?.let { id ->
-                ProjectsTable.selectAll().where { ProjectsTable.id eq id }.singleOrNull()
-            }
-            val role = current?.let { roleOf(it[ProjectsTable.id], userId) }
-            val id = connection[Connections.id]
-            val prepared = connection[Connections.mode] == "new" && connection[Connections.boundAt] == null
-            if (confirm && (role != null || prepared) && connection[Connections.connectedAt] == null) {
-                Connections.update({ Connections.id eq id }) { it[connectedAt] = ts(clock.nowMicros()) }
-            }
-            ProjectConnectionContext(
-                id, when { prepared -> "unprovisioned"; role != null -> "bound"; else -> "unavailable" },
-                currentId.takeIf { role != null },
-                if (prepared) connection[Connections.proposedName] else current?.get(ProjectsTable.name).takeIf { role != null }, role
-            )
-        }
-
     private fun decodeCursor(cursor: String, projectId: UUID): Pair<OffsetDateTime, UUID> {
         fun invalid(): Nothing = rule("cursor", "유효한 프로젝트 커서가 아닙니다")
         if (cursor.length > 256) invalid()
@@ -693,7 +644,8 @@ class WorkspaceService(
      * R9 프레임 저장(W8·W9·W12, §6). 잠금 순서: 프로젝트 → 프레임.
      * 재생(같은 saveId, revision = base+1)은 새 쓰기 없이 같은 결과를 준다.
      * F6-2 §3.1-④: 복원(R19)·AI 쓰기(F6-3)도 이 함수만 쓴다. `source` = 새 본문을 쓴 쪽,
-     * `forceSnapshot` = W12 조건과 무관하게 덮어쓰이기 직전 본문을 남긴다(복원도 되돌릴 수 있게)
+     * `forceSnapshot` = W12 조건과 무관하게 덮어쓰이기 직전 본문을 남긴다(복원도 되돌릴 수 있게),
+     * `strictReplay` = 같은 saveId 재전송의 본문이 저장 본문과 다르면 409(MCP-2 §3.3, 모든 AI 쓰기)
      */
     suspend fun saveFrame(
         userId: UUID,
@@ -706,17 +658,13 @@ class WorkspaceService(
         source: String = SOURCE_USER,
         forceSnapshot: Boolean = false,
         documentAccess: Boolean = false,
-        projectTokenId: UUID? = null,
+        strictReplay: Boolean = false,
         restoreMeta: FrameInput? = null
     ): FrameSaveDto {
         suspend fun save(replay: ReplayCheck?) = dbQuery(database()) {
             val current = lockProject(projectId)[ProjectsTable.documentId]
-            if (projectTokenId != null) {
-                val connection = projectConnection(userId, projectTokenId, lock = true)
-                if (connection[Connections.projectId] != projectId) throw projectNotFound()
-            }
             requireWriter(projectId, userId)
-            checkDocument(projectId, documentId, current, documentAccess || projectTokenId != null)
+            checkDocument(projectId, documentId, current, documentAccess)
             val f = FramesTable.select(
                 FramesTable.revision, FramesTable.contentBytes, FramesTable.updatedBy, FramesTable.writeSource,
                 FramesTable.lastSaveId, FramesTable.updatedAt
@@ -725,7 +673,7 @@ class WorkspaceService(
             val revision = f[FramesTable.revision]
             if (revision != req.baseRevision) {
                 if (revision == req.baseRevision + 1 && f[FramesTable.lastSaveId] == req.saveId) {
-                    if (projectTokenId != null) {
+                    if (strictReplay) {
                         val stored = FramesTable.select(FramesTable.content)
                             .where { frameWhere(projectId, documentId, key) }.single()[FramesTable.content]
                         if (!stored.contentEquals(contentGz)) {

@@ -2,7 +2,6 @@ package dyh.mcp.publish
 
 import dyh.api.*
 import dyh.db.DatabaseFactory.dbQuery
-import dyh.db.AgentConnectionsTable
 import dyh.db.change
 import dyh.db.first
 import dyh.mcp.RateLimited
@@ -11,18 +10,21 @@ import java.util.UUID
 import kotlinx.serialization.json.*
 import org.jetbrains.exposed.sql.Database
 
+/** 게시 작업 키는 `(user, operation)`이다(MCP-2 §3.4). 다른 사용자의 같은 operationId는 서로 보이지 않는다 */
 internal data class Lease(
-    val connection: UUID,
     val operation: UUID,
     val user: UUID,
     val attempt: Int,
     val payload: JsonObject,
 )
 
+/** 기존 프로젝트 대상이면 그 id, 새 프로젝트(`projectName`)면 null */
+internal fun Lease.targetProject(): UUID? = payload["projectId"]?.let { UUID.fromString(it.jsonPrimitive.content) }
+
 internal class LostLease : RuntimeException()
 
 internal const val OWNED =
-    "connection_id=? AND operation_id=? AND state='rendering' AND attempt=? AND lease_until>clock_timestamp()"
+    "user_id=? AND operation_id=? AND state='rendering' AND attempt=? AND lease_until>clock_timestamp()"
 
 internal fun response(
     id: UUID,
@@ -44,6 +46,9 @@ internal fun response(
     put("error", error ?: JsonNull)
 }
 
+/** 대상 프로젝트 — 기존 `projectId` 또는 새 프로젝트 `projectName` 중 정확히 하나(MCP-2 §3.4) */
+private val TARGET_KEYS = setOf("projectId", "projectName")
+
 internal fun normalize(input: JsonObject): JsonObject {
     val intent = Fields.str(input, "intent")
     val common = setOf("operationId", "html", "intent")
@@ -53,7 +58,13 @@ internal fun normalize(input: JsonObject): JsonObject {
             "revise" -> setOf("documentId", "baseDocumentRevision", "frames")
             else -> rule("intent", "create 또는 revise여야 합니다")
         }
-    if (input.keys - setOf("viewportWidth", "expectedKind") != common + keys) badFormat()
+    val hasProjectId = "projectId" in input
+    val hasProjectName = "projectName" in input
+    if (hasProjectId == hasProjectName)
+        rule("projectId", "projectId(기존 프로젝트) 또는 projectName(새 프로젝트) 중 하나만 보내야 합니다")
+    if (hasProjectName && intent == "revise")
+        rule("projectName", "새 프로젝트(projectName)는 intent=create에서만 쓸 수 있습니다")
+    if (input.keys - setOf("viewportWidth", "expectedKind") - TARGET_KEYS != common + keys) badFormat()
     val html = Fields.str(input, "html")
     if (html.toByteArray().size > 5 * 1024 * 1024) throw payloadTooLarge(5L * 1024 * 1024)
     val width = if ("viewportWidth" in input) Fields.int(input, "viewportWidth") else 1440
@@ -67,6 +78,12 @@ internal fun normalize(input: JsonObject): JsonObject {
         put("html", html)
         put("viewportWidth", width)
         if (expectedKind != null) put("expectedKind", expectedKind)
+        if (hasProjectId) {
+            val pid = Fields.uuidOrNull(Fields.str(input, "projectId")) ?: rule("projectId", "UUID여야 합니다")
+            put("projectId", pid.toString())
+        } else {
+            put("projectName", Requests.name(Fields.str(input, "projectName").trim(), "projectName"))
+        }
         if (intent == "create") {
             val key = Fields.str(input, "fileKey")
             if (!FileRequests.keyPattern.matches(key)) rule("fileKey", "파일 키 형식이 아닙니다")
@@ -122,30 +139,34 @@ class PublishQueue(
                 uri.rawFragment == null
         } ?: throw ServiceUnavailableException(code = "RENDER_UNAVAILABLE")
 
-    suspend fun call(user: UUID, token: UUID, tool: String, args: JsonObject): JsonObject {
+    /** `publish_design`·`get_publish_status`·`cancel_publish`. 소유자는 PAT의 사용자 id뿐이다(불변식 7) */
+    suspend fun call(user: UUID, tool: String, args: JsonObject): JsonObject {
         appOrigin()
         val id = Fields.uuid(args, "operationId")
         val payload = if (tool == "publish_design") normalize(args) else null
         val hash = payload?.let { FileRequests.hash(it.toString()) }
         val detail = buildJsonObject { put("operationId", id.toString()) }
-        val submitting = payload != null
-        suspend fun attempt() = dbQuery(db) {
-            val initial = workspace.projectConnection(user, token)
-            val initialProject = initial[AgentConnectionsTable.projectId]
-            if (submitting && initialProject != null) lockProject(initialProject)
-            val c = if (submitting) workspace.projectConnection(user, token, lock = true) else initial
-            val connection = c[AgentConnectionsTable.id]
-            val pid = c[AgentConnectionsTable.projectId]
-            if (submitting && pid != initialProject) return@dbQuery null
-            if (pid != null) {
-                if (submitting) requireWriter(pid, user) else requireMember(pid, user)
-            } else if (c[AgentConnectionsTable.boundAt] != null) throw projectNotFound()
+        val target = payload?.get("projectId")?.let { UUID.fromString(it.jsonPrimitive.content) }
+        return dbQuery(db) {
+            // 잠금 순서: 프로젝트 → 사용자 접수 잠금 → 작업 행(작업자 쓰기는 advisory lock을 잡지 않아 교착 없음)
+            if (target != null) {
+                lockProject(target)
+                requireWriter(target, user)
+            }
+            if (payload != null) {
+                first(
+                    "SELECT pg_advisory_xact_lock(hashtext('publish_admission'), hashtext(?))",
+                    user.toString(),
+                ) {
+                    true
+                }
+            }
             val existing =
                 first(
                     """SELECT state,request_hash,result,
                 terminal_at <= clock_timestamp()-interval '7 days' AS expired
-                FROM agent_publish_jobs WHERE connection_id=? AND operation_id=? FOR UPDATE""",
-                    connection,
+                FROM agent_publish_jobs WHERE user_id=? AND operation_id=? FOR UPDATE""",
+                    user,
                     id,
                 ) { rs ->
                     if (rs.getBoolean("expired"))
@@ -158,14 +179,14 @@ class PublishQueue(
                         change(
                             """UPDATE agent_publish_jobs SET state='cancelled',payload=NULL,lease_until=NULL,
                         result=?::jsonb,updated_at=clock_timestamp(),terminal_at=clock_timestamp()
-                        WHERE connection_id=? AND operation_id=?""",
+                        WHERE user_id=? AND operation_id=?""",
                             result.toString(),
-                            connection,
+                            user,
                             id,
                         )
                         change(
-                            "DELETE FROM agent_publish_assets WHERE connection_id=? AND operation_id=?",
-                            connection,
+                            "DELETE FROM agent_publish_assets WHERE user_id=? AND operation_id=?",
+                            user,
                             id,
                         )
                         result
@@ -174,12 +195,11 @@ class PublishQueue(
                             ?: response(id, state)
                 }
             if (existing != null) return@dbQuery existing
-            if (payload == null) throw projectNotFound()
-            if (pid == null && Fields.str(payload, "intent") == "revise") throw projectNotFound()
+            if (payload == null) throw NotFoundException()
             val active =
                 first(
-                    "SELECT count(*) FROM agent_publish_jobs WHERE connection_id=? AND payload IS NOT NULL",
-                    connection,
+                    "SELECT count(*) FROM agent_publish_jobs WHERE user_id=? AND payload IS NOT NULL",
+                    user,
                 ) {
                     it.getInt(1)
                 }
@@ -195,18 +215,15 @@ class PublishQueue(
                             ))
                 )
             change(
-                """INSERT INTO agent_publish_jobs(connection_id,operation_id,user_id,request_hash,state,payload)
-                VALUES(?,?,?,?,'queued',?::jsonb)""",
-                connection,
-                id,
+                """INSERT INTO agent_publish_jobs(user_id,operation_id,request_hash,state,payload)
+                VALUES(?,?,?,'queued',?::jsonb)""",
                 user,
+                id,
                 hash,
                 stored.toString(),
             )
             response(id, "queued")
         }
-        // A first publish can bind the connection while we wait for its lock.
-        return attempt() ?: attempt() ?: throw projectNotFound()
     }
 
     internal suspend fun acquire(): Lease? =
@@ -216,11 +233,11 @@ class PublishQueue(
             )
             val lease =
                 first(
-                    """SELECT connection_id,operation_id,user_id,attempt,payload FROM agent_publish_jobs
+                    """SELECT operation_id,user_id,attempt,payload FROM agent_publish_jobs
             WHERE state='queued' OR lease_until<=clock_timestamp() ORDER BY created_at
             LIMIT 1 FOR UPDATE SKIP LOCKED"""
                 ) { rs ->
-                    val stored = Json.parseToJsonElement(rs.getString(5)).jsonObject
+                    val stored = Json.parseToJsonElement(rs.getString(4)).jsonObject
                     val html =
                         java.util.Base64.getDecoder()
                             .decode(Fields.str(stored, "htmlBase64"))
@@ -228,14 +245,13 @@ class PublishQueue(
                     Lease(
                         rs.getObject(1, UUID::class.java),
                         rs.getObject(2, UUID::class.java),
-                        rs.getObject(3, UUID::class.java),
-                        rs.getInt(4) + 1,
+                        rs.getInt(3) + 1,
                         JsonObject((stored - "htmlBase64") + ("html" to JsonPrimitive(html))),
                     )
                 } ?: return@dbQuery null
             change(
-                "DELETE FROM agent_publish_assets WHERE connection_id=? AND operation_id=?",
-                lease.connection,
+                "DELETE FROM agent_publish_assets WHERE user_id=? AND operation_id=?",
+                lease.user,
                 lease.operation,
             )
             if (lease.attempt > 2) {
@@ -243,29 +259,30 @@ class PublishQueue(
                     failure(lease, ServiceUnavailableException(code = "RENDER_UNAVAILABLE"))
                 change(
                     """UPDATE agent_publish_jobs SET state='failed',result=?::jsonb,payload=NULL,lease_until=NULL,
-                terminal_at=clock_timestamp(),updated_at=clock_timestamp() WHERE connection_id=? AND operation_id=?""",
+                terminal_at=clock_timestamp(),updated_at=clock_timestamp() WHERE user_id=? AND operation_id=?""",
                     result.toString(),
-                    lease.connection,
+                    lease.user,
                     lease.operation,
                 )
                 return@dbQuery null
             }
             change(
                 """UPDATE agent_publish_jobs SET state='rendering',attempt=?,lease_until=clock_timestamp()+interval '60 seconds',
-            updated_at=clock_timestamp() WHERE connection_id=? AND operation_id=?""",
+            updated_at=clock_timestamp() WHERE user_id=? AND operation_id=?""",
                 lease.attempt,
-                lease.connection,
+                lease.user,
                 lease.operation,
             )
             lease
         }
 
+    /** 렌더 중 주기 확인: 리스가 살아 있고, 기존 프로젝트 대상이면 아직 쓰기 권한이 있는지(회수 시 404/403) */
     internal suspend fun active(job: Lease) =
         dbQuery(db) {
             if (
                 first(
                     "SELECT 1 FROM agent_publish_jobs WHERE $OWNED",
-                    job.connection,
+                    job.user,
                     job.operation,
                     job.attempt,
                 ) {
@@ -273,21 +290,14 @@ class PublishQueue(
                 } != true
             )
                 return@dbQuery false
-            val token =
-                first("SELECT token_id FROM agent_connections WHERE id=?", job.connection) {
-                    it.getObject(1, UUID::class.java)
-                } ?: throw projectNotFound()
-            val c = workspace.projectConnection(job.user, token)
-            val pid = c[dyh.db.AgentConnectionsTable.projectId]
-            if (pid != null) requireWriter(pid, job.user)
-            else if (c[dyh.db.AgentConnectionsTable.boundAt] != null) throw projectNotFound()
+            job.targetProject()?.let { requireWriter(it, job.user) }
             true
         }
 
     internal fun finish(job: Lease, result: JsonObject) {
         change(
-            "DELETE FROM agent_publish_assets WHERE connection_id=? AND operation_id=? AND attempt=?",
-            job.connection,
+            "DELETE FROM agent_publish_assets WHERE user_id=? AND operation_id=? AND attempt=?",
+            job.user,
             job.operation,
             job.attempt,
         )
@@ -297,7 +307,7 @@ class PublishQueue(
             terminal_at=clock_timestamp(),updated_at=clock_timestamp() WHERE $OWNED""",
                 Fields.str(result, "status"),
                 result.toString(),
-                job.connection,
+                job.user,
                 job.operation,
                 job.attempt,
             ) != 1

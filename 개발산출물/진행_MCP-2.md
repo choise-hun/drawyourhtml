@@ -1,0 +1,70 @@
+# 진행 — MCP-2 계정 단위 단일 MCP 서버(`drawyourhtml`) 전환
+
+> 새 세션은 **이 파일 하나 + §3 표의 입력 파일**만 읽고 이어 간다.
+> 끝나면 마지막 step(MCP-2b) PR에서 `git mv 개발산출물/진행_MCP-2.md 개발산출물/완료/` + 제목 아래 `> **완료 YYYY-MM-DD** — 마지막 PR #n`.
+
+- **계획 ID:** MCP-2 (MCP-1·F9 프로젝트 연결 방식 대체)
+- **근거:** 사용자 첨부 `mcp.md`(2026-12-11) → 교정·계약 [MCP-2 구현명세](명세/MCP-2_단일서버_전환_구현명세.md)
+- **승인 범위:** 명세 §10 U1·U2 추천안 확정(2026-12-11). MCP-2a 구현·커밋·작업 브랜치 push 승인. 범위 밖: 운영 배포(§9-3 — 2a·2b 모두 머지 뒤 백엔드·Hosting 동시 배포), MCP 표준 OAuth(§9-4)
+- **담당·충돌 파일:** MCP-2a [시니어 직접 구현] = 백엔드만(`backend/`). MCP-2b [주니어] = 프런트·E2E·Swift 삭제·하네스·문서. 열린 주니어 PR 없음(시작 시 확인)
+
+## 1. 공식 문서·전제 확인
+
+| 항목 | 확인 결과 | 근거 | 날짜 |
+| --- | --- | --- | --- |
+| V10 FK 의존 순서 | `agent_publish_assets` → `agent_publish_jobs`(FK→`agent_connections(id,user_id)`) → `agent_connections`(FK→`personal_access_tokens(user_id,id)`) → 고유 제약 `personal_access_tokens_user_id_id_key`. `setup_tickets`는 다른 표가 참조하지 않는다(`connection_id`는 FK 아님). V8·V9는 이 표들을 참조하지 않는다 | `V6__agent_connections.sql`, `V7__agent_publish.sql`, B4 테스트(V9 데이터 → V10 적용) | 2026-12-11 |
+| PublishWorker의 connection 필드 사용 전수 | `PublishWorker.kt`는 직접 쓰지 않는다(`job.operation` 컨테이너 라벨·`payload`·`attempt`만). 의존은 `PublishQueue.kt`(`OWNED`·`call`·`acquire`·`active`·`finish`)와 `PublishWriter.kt`(자산 삽입·`lockLease`·`setRemainingTimeout`·`write`의 연결 조회/귀속·자산 복사)에 있었고 모두 `(user_id, operation_id)`로 바꿨다 | `git grep connection -- backend/src/main` 0건(V4·V6·V7 제외) | 2026-12-11 |
+
+## 2. 범위와 결정
+
+| ID | 결정 | 이유 | 상태 |
+| --- | --- | --- | --- |
+| D-a1 | 진행 중 게시 작업의 토큰 폐기 경합(이전 `revoke` 경합 테스트)은 없앤다. 작업은 토큰이 아니라 사용자 소유이고, 인증은 `/mcp` 요청 시점에 끝난다 | 명세 §3.4 큐 키 `(user_id, operation_id)` | 확정(명세 계약에서 도출) |
+| D-a2 | `update_frame` 도중 토큰 폐기 재확인(이전 `saveFrame` 안 연결 재잠금)은 없앤다. 폐기는 다음 요청부터 401(B16) | 명세 §3.2·§3.3 | 확정 |
+| D-a3 | `get_publish_status`·`cancel_publish`에서 없는 작업은 `404 NOT_FOUND`(이전 `PROJECT_NOT_FOUND` 문구 아님) | 명세 §3.3 "없으면 404" | 기본값(AI) |
+| D-a4 | 명세 §8 grep은 MCP-2b에서 **테스트 가드 파일 제외**를 더해야 비어진다: `backend/src/test/kotlin/dyh/mcp/TokenApiTest.kt`(B2·B3·V6 이력 픽스처)·`McpApiTest.kt`(B15 금지 문자열 목록)는 지운 식별자를 단언하려고 일부러 쓴다 | 단언 약화 금지(§11) | MCP-2b에서 명세 §8 명령 보정 |
+
+## 3. 단계 표
+
+| step | 내용 | 담당 | 입력 파일 | 결과 파일 | 완료 기준 | 권장 effort / 모델 | 상태 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MCP-2a | 백엔드 단일화(V10, 인증, 도구 9개, 사용자 키 게시 큐, 라우트 삭제, SKILL.md) | 시니어 직접 구현 → 주니어 4단계(전체 회귀·PR·CI·결과 파일) | 명세 §0~§4·§6·§7.1·§11 | `개발산출물/결과/MCP-2a_백엔드_단일화.md`(주니어 4단계가 작성) | §7.1 B1~B16, `./gradlew test` 녹색, PR CI 통과 | 높음 / Claude(구현), Gemini(4단계) | 리뷰 대기 — PR #53 |
+| MCP-2b | 설정 창 재작성·프로젝트 MCP UI/API 삭제·E2E·Swift 삭제·하네스·문서 | 주니어 | 명세 §2·§5·§7.2·§8·§9·이 파일 D-a4 | `개발산출물/결과/MCP-2b_설정창_정리.md` | §7.2 E1~E11, `npm test`·`npm run test:e2e` 녹색, 4개 폭 스크린샷, 로컬 앱 조작 확인 | 높음 / Gemini | 대기(MCP-2a 머지 뒤) |
+| MCP-2 관문 | 대기능 적대적 리뷰(하네스 §5) | 다른 회사 모델(Codex/GPT) | 2a·2b PR | 관문 결과 파일 | S1 0건·S2 처리 | 높음 / Codex | 대기(2b 머지 전) |
+
+## 4. 실행·검증 기록
+
+### 4.1 MCP-2a 시니어 구현 (2026-12-11 / win / Claude Opus 5.5)
+
+- 한 일: 명세 §2 표의 Step a 파일만 수정. `V10__single_mcp_server.sql` 신규(V4·V6·V7 무수정). `Tables.kt`에서 `SetupTicketsTable`·`AgentConnectionsTable` 삭제. `PatTokens`·`AuthPlugin`·`UserService`는 `dyh_pat_` 하나로 단일화(`dyh_ppat_`는 `/mcp`에서 JWT 분기 → 401). `TokenService`는 T1~T3만. `McpRoutes`는 `tokens`·`POST /mcp`·`GET/DELETE /mcp`(405)·`GET /SKILL.md`만. `McpTools`는 9개 도구 단일 목록 + 모든 도구 런타임 필드 검사, `read_frame`·`update_frame`은 `documentAccess=true`, `update_frame`은 `strictReplay=true`. `McpServer`는 지침 하나·`ttlMs` 전체 적용·프롬프트 전체 노출. `WorkspaceService`에서 연결 함수 삭제, `saveFrame(projectTokenId)` → `strictReplay`. 게시 큐는 `(user_id, operation_id)` 키, `projectId`/`projectName` 정확히 하나, 새 프로젝트는 작업자 쓰기 트랜잭션 안에서 생성. `SKILL.md`는 첨부 §2 초안 + 명세 §4 교정(초안의 설정 파일 경로 2개는 B15 금지 문자열이라 경로 없이 표현).
+- 표적 테스트(`cd backend && ./gradlew test --no-daemon --tests 'dyh.mcp.TokenApiTest' --tests 'dyh.mcp.publish.PublishQueueTest' --tests 'dyh.mcp.McpApiTest' --tests 'dyh.api.ErrorFormatTest'`): 31건 통과 `BUILD SUCCESSFUL`. 포함 — B1(DEF-045 테스트), B2·B16, B3, B4, B5·B6·B7, B8·B9, B10·B12, B11, B13, B14, B15(A10).
+- 전체 백엔드 회귀(시니어가 push 전 1회 실행): `cd backend && ./gradlew test --no-daemon` → `BUILD SUCCESSFUL`, 테스트 결과 XML 합계 88건·실패 0. 주니어 4단계는 최신 head에서 다시 돌리고 CI로 확인한다.
+- 미실행: 프런트·E2E(MCP-2b 범위 — 프런트는 아직 삭제된 티켓·연결 API를 부르므로 2b 머지 전 배포 금지), PR·CI(주니어 4단계).
+
+### 4.2 MCP-2a 주니어 4단계 최종 검증 (2026-12-11 / win / Gemini)
+
+- 전체 백엔드 회귀 재실행(`Set-Location backend; .\gradlew.bat test --no-daemon --rerun-tasks`): `BUILD SUCCESSFUL in 58s`, JUnit XML 16개 파일 `89/89` 통과(`failures=0`, `errors=0`, `skipped=0`).
+- PR #53 리뷰 코멘트(`chatgpt-codex-connector` P2 — `PublishQueue.call()` 동시 접수 한도 레이스) 처리: `PublishQueueTest` 동시성 회귀 테스트 추가(Red: 6건 중 5건 통과) → `PublishQueue.kt`에 `pg_advisory_xact_lock(hashtext('publish_admission'), hashtext(user.toString()))` 적용 → Green 및 전체 89/89 재검증 통과.
+- 정적 확인(`git diff --check`): 통과(공백·충돌 마커 없음).
+- 결과 파일 작성: [MCP-2a 결과](결과/MCP-2a_백엔드_단일화.md).
+- 미실행: 프런트·E2E·Swift·하네스(`MCP-2b` 범위), `MCP-2` 관문 적대적 리뷰.
+
+## 5. 겪은 문제
+
+| 날짜 | 문제 | 원인 | 처리 | DEF·H-ENV 연결 |
+| --- | --- | --- | --- | --- |
+| 2026-12-11 | KDoc 안 `` `/api/v1/mcp/*` ``가 컴파일 오류(Unclosed comment) | Kotlin은 주석 안 `/*`를 중첩 주석 시작으로 읽는다 | `/api/v1/mcp/…`로 표기 | — |
+
+## 6. 다음 세션 시작 지시
+
+```text
+# Gemini (주니어) — MCP-2b 설정 창·정리 구현·PR
+.team_docs/프롬프트_템플릿_4단계.md §2(2단계) 템플릿과 GEMINI.md를 따른다. 먼저 읽어: 개발산출물/진행_MCP-2.md, 개발산출물/명세/MCP-2_단일서버_전환_구현명세.md(§1·§2·§5·§7.2·§8·§9·§10·§11).
+목표: 계정 단위 단일 MCP 서버(`drawyourhtml`) 전환에 맞춰 `MCP AI 설정` 창 재작성, 프로젝트 MCP UI/API·Swift 런처 삭제, E2E/가짜 서버·하네스·문서 정리를 완료한다.
+선행 조건: PR #53(`step/MCP-2a`)이 main에 실제 머지되었는지 먼저 확인하고(`gh pr view 53 --json state,mergedAt`), main으로 전환 후 `git pull --ff-only`로 안전 동기화한 뒤 새 브랜치 `step/MCP-2b`를 만든다. 미머지 상태면 멈추고 알린다.
+범위: 명세 §2 Step b 파일만(`frontend/src/**`, `test/e2e/**`, `scripts/codex-project-mcp.swift`, `.team_docs/하네스_엔지니어링_규칙.md`, `개발산출물/**`). 백엔드(`backend/`)는 건드리지 않는다.
+필수 확인: 명세 §9 미확인 1번(Cursor 공식 문서 전역 설정 경로 및 원격 서버 키 재확인)을 첫 행동에서 확인해 결과 파일에 출처를 남긴다. 명세 §8 grep은 진행 파일 D-a4(백엔드 테스트 가드 파일 제외)를 반영해 0건을 검증한다.
+완료 기준: `npm test` · `npm run test:e2e` 녹색, 390·768·1150·1280px 스크린샷 Q 검토, 로컬 앱 직접 조작 확인, `개발산출물/결과/MCP-2b_설정창_정리.md` 작성, 진행 파일 §3 상태 "리뷰 대기 — PR #n".
+Git 처리: `step/MCP-2b`에 커밋·push, base main PR 생성, `gh pr checks --watch`로 CI 종료 대기. 머지는 사용자가 한다.
+권장 Effort / 모델: 높음 / Gemini
+```

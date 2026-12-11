@@ -20,11 +20,8 @@ data class AuthContext(
     val displayName: String,
     val kind: AuthKind,
     val tokenId: UUID? = null,
-    val isProjectPat: Boolean = false,
     val jwtExpiresAtEpochSecond: Long? = null
-) {
-    val projectTokenId: UUID? get() = tokenId.takeIf { isProjectPat }
-}
+)
 
 val AuthContextKey = AttributeKey<AuthContext>("AuthContext")
 
@@ -40,14 +37,13 @@ class AuthPluginConfig {
 
     /** PAT만 받는다(JWT는 401). F6-3 `/mcp` 전용 — AI 쓰기(`source=ai`) 판정을 인증 종류에서 얻는다(F6-2 명세 §3.3) */
     var patOnly: Boolean = false
-    var acceptProjectPat: Boolean = false
 }
 
 private const val PAT_NOT_ACCEPTED = "이 경로는 개인 액세스 토큰을 받지 않습니다."
 private const val PAT_REQUIRED = "이 경로는 개인 액세스 토큰(dyh_pat_)만 받습니다."
 
 /**
- * 라우트 그룹이 허용한 개인·프로젝트 PAT 접두어를 분류한다. 나머지 Bearer는 JWT 허용 경로에서 검증한다.
+ * `dyh_pat_`(계정 PAT)만 PAT로 분류한다. 나머지 Bearer는 JWT로 보며, `patOnly` 경로(`/mcp`)는 401이다(MCP-2 §3.2).
  */
 val AuthPlugin = createRouteScopedPlugin(
     name = "AuthPlugin",
@@ -57,7 +53,6 @@ val AuthPlugin = createRouteScopedPlugin(
     val userService = pluginConfig.userService
     val patOnly = pluginConfig.patOnly
     val acceptPat = pluginConfig.acceptPat || patOnly
-    val acceptProjectPat = pluginConfig.acceptProjectPat
     val persistJwtUser = pluginConfig.persistJwtUser
     val unavailableCode = pluginConfig.unavailableCode
 
@@ -73,10 +68,9 @@ val AuthPlugin = createRouteScopedPlugin(
         val authHeader = call.request.headers[HttpHeaders.Authorization]
         val raw = parseBearer(authHeader)
 
-        val projectPat = raw.startsWith(PatTokens.PROJECT_PREFIX)
-        val context = if (projectPat || raw.startsWith(PatTokens.PREFIX)) {
-            if (!acceptPat || (projectPat && !acceptProjectPat)) throw UnauthorizedException(PAT_NOT_ACCEPTED)
-            userService.verifyPat(raw, projectPat)
+        val context = if (raw.startsWith(PatTokens.PREFIX)) {
+            if (!acceptPat) throw UnauthorizedException(PAT_NOT_ACCEPTED)
+            userService.verifyPat(raw)
         } else {
             if (patOnly) throw UnauthorizedException(PAT_REQUIRED)
             // JWKS HTTP 조회는 검증기 안에서 트랜잭션 밖에 일어난다(불변식 6).
