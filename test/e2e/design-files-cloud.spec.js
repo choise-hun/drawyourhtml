@@ -306,11 +306,9 @@ if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용�
     }));
     return sdk;
   }
-  async function newConnection(actor = jwt) {
-    const issue = await rest('/mcp/project-setup-tickets',{mode:'new',projectName:'F9 실제 프로젝트'},actor);
-    const redeemed = await rest('/mcp/setup-tickets/redeem',{ticket:issue.ticket,clientName:'SDK'},actor);
-    expect(redeemed.connectionId).toBe(issue.connectionId);
-    return connect(redeemed.token);
+  async function newConnection(actor = jwt, name = 'SDK') {
+    const created = await rest('/mcp/tokens', { name }, actor);
+    return connect(created.token);
   }
   async function tool(client,name,args) {
     const res = await client.callTool({name,arguments:args});
@@ -319,8 +317,7 @@ if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용�
   }
   try {
     const sdk = await newConnection();
-    expect((await tool(sdk,'get_project_context',{})).state).toBe('unprovisioned');
-    expect(await tool(sdk,'list_design_files',{})).toEqual({documents:[],nextCursor:null});
+    expect((await sdk.listTools()).tools.map(t => t.name)).toContain('publish_design');
     async function publish(args) {
       const operationId = randomUUID();
       await tool(sdk,'publish_design',{operationId,...args});
@@ -334,7 +331,8 @@ if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용�
     // 실제 컨테이너를 렌더 중 멈춰 취소/커밋 경계의 순서를 고정한다.
     const docker = (...args) => require('node:child_process').execFileSync('docker',args,{encoding:'utf8'}).trim();
     const cancelId = randomUUID();
-    await tool(sdk,'publish_design',{intent:'create',operationId:cancelId,fileKey:'cancel',title:'취소',
+    const cancelledProject = 'F9 취소 프로젝트 ' + cancelId;
+    await tool(sdk,'publish_design',{intent:'create',operationId:cancelId,projectName:cancelledProject,fileKey:'cancel',title:'취소',
       html: '<p>취소 검사</p>'.repeat(10000)});
     let container;
     try {
@@ -357,18 +355,16 @@ if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용�
       expect(config.Config.Env.some(e => /^(DB_PASSWORD|SUPABASE_|DYH_MCP_TOKEN|AUTHORIZATION)/i.test(e))).toBe(false);
       expect((await tool(sdk,'cancel_publish',{operationId:cancelId})).status).toBe('cancelled');
       await expect.poll(() => docker('ps','-aq','--filter','label=dyh.publish.operation=' + cancelId)).toBe('');
-      expect((await tool(sdk,'get_project_context',{})).state).toBe('unprovisioned');
+      expect((await tool(sdk,'list_projects',{})).projects.map(p => p.name)).not.toContain(cancelledProject);
     } finally {
       if (container && docker('ps','-aq','--filter','id='+container)) docker('rm','-f',container);
     }
     const spec = require('node:fs').readFileSync('개발산출물/시안/F9-2_drawyourhtml_가져오기.html','utf8');
-    const [a,b] = await Promise.all([
-      publish({intent:'create',fileKey:'alpha',title:'Alpha.html',html:'<button>첫 문구</button>'}),
-      publish({intent:'create',fileKey:'beta',title:'Beta.html',html:spec})
-    ]);
+    const a = await publish({intent:'create',projectName:'F9 실제 프로젝트',fileKey:'alpha',title:'Alpha.html',html:'<button>첫 문구</button>'});
+    const b = await publish({intent:'create',projectId:a.projectId,fileKey:'beta',title:'Beta.html',html:spec});
     expect(a.projectId).toBe(b.projectId);
     expect(a.documentId).not.toBe(b.documentId);
-    expect((await tool(sdk,'list_design_files',{})).documents).toHaveLength(2);
+    expect((await tool(sdk,'list_design_files',{projectId:a.projectId})).documents).toHaveLength(2);
     await cloudFor(page);
     await page.goto(a.openUrl);
     await page.getByRole('button',{name:'Google로 계속'}).click();
@@ -386,9 +382,9 @@ if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용�
     expect(edited.content.nodes[0].bbox.x).toBe(x);
     expect(edited.content.nodes[0].text.content).toBe('AI 최신 문구');
     expect((await frame(page,a.projectId,a.documentId,'/history')).items.length).toBeGreaterThan(0);
-    const file = () => tool(sdk,'get_design_file',{documentId:b.documentId});
+    const file = () => tool(sdk,'get_design_file',{projectId:b.projectId,documentId:b.documentId});
     const previous = await file();
-    const revised = await publish({intent:'revise',documentId:b.documentId,baseDocumentRevision:1,
+    const revised = await publish({intent:'revise',projectId:b.projectId,documentId:b.documentId,baseDocumentRevision:1,
       frames:[{variantId:'A',stateId:'default'}],html:spec.replace('data-dyh-state-label="프로젝트 선택"','data-dyh-state-label="새 레이블"')});
     expect(revised.documentRevision).toBe(2);
     const after = await file();
@@ -406,15 +402,11 @@ if (process.env.DYH_F9_PUBLISH) test('F9-2 SDK 두 파일 첫 게시와 사용�
     const crossAccount = await fetch(base + '/projects/' + a.projectId + '/assets/' + hash,
       {headers:{Authorization:'Bearer ' + process.env.DYH_F8_JWT_U2}});
     expect(crossAccount.status).toBe(404);
-    for (const actor of [jwt, process.env.DYH_F8_JWT_U2]) {
-      await rest('/me',undefined,actor);
-      const other = await newConnection(actor);
-      const denied = await other.callTool({name:'get_publish_status',arguments:{operationId:a.operationId}});
-      expect(denied.structuredContent.error.code).toBe('NOT_FOUND');
-      await expect(other.readResource({uri})).rejects.toThrow(/Resource not found/);
-    }
-    const account = await connect((await rest('/mcp/tokens',{name:'계정'})).token);
-    expect((await account.listTools()).tools.map(t => t.name)).not.toContain('publish_design');
+    await rest('/me',undefined,process.env.DYH_F8_JWT_U2);
+    const other = await newConnection(process.env.DYH_F8_JWT_U2, 'SDK-U2');
+    const denied = await other.callTool({name:'get_publish_status',arguments:{operationId:a.operationId}});
+    expect(denied.structuredContent.error.code).toBe('NOT_FOUND');
+    await expect(other.readResource({uri})).rejects.toThrow(/Resource not found/);
   } finally {
     await Promise.all(clients.map(c => c.close()));
   }

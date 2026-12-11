@@ -122,10 +122,15 @@ function writeIntro(userId: string) {
     // 저장 실패: 다음에 다시 안내될 수 있다
   }
 }
-/** View SKILL.md 주소: API 주소(`…/api/v1`)의 출처 + `/SKILL.md`(서버 §3.5) */
+/** SKILL.md 주소: API 주소(`…/api/v1`)의 출처 + `/SKILL.md` */
 function skillUrlOf() {
   const base = cloudConfig()?.apiBase ?? '';
   return base.replace(/\/api\/v1$/, '') + '/SKILL.md';
+}
+/** MCP 주소: API 주소(`…/api/v1`)의 출처 + `/mcp` (MCP-2 D7) */
+function mcpUrlOf() {
+  const base = cloudConfig()?.apiBase ?? '';
+  return base.replace(/\/api\/v1$/, '') + '/mcp';
 }
 const LOGOUT_WARN = '클라우드에 아직 올라가지 않은 변경이 있어요. 7일 안에 다시 로그인하면 이어서 올려요.';
 type Upload =
@@ -1810,7 +1815,7 @@ export function App() {
     <McpSettings
       key={mcpApi ? mcp.userId : 'mcp-signed-out'}
       api={mcpApi}
-      intro={mcp.mode === 'intro'}
+      mcpUrl={mcpUrlOf()}
       skillUrl={skillUrlOf()}
       onClose={() => {
         writeIntro(mcp.userId);
