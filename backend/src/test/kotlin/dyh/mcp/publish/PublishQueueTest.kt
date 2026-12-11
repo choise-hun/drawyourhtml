@@ -495,4 +495,33 @@ class PublishQueueTest {
                 assertEquals(0L, count("agent_publish_assets"))
             }
         }
+
+    @Test
+    fun `B13 concurrent distinct publish_design calls enforce per-user active limit of 2`() =
+        runBlocking {
+            val start = CompletableDeferred<Unit>()
+            val results =
+                coroutineScope {
+                    (1..6)
+                        .map { idx ->
+                            async(Dispatchers.IO) {
+                                start.await()
+                                runCatching {
+                                    call("publish_design", input("concurrent-$idx"))
+                                }
+                            }
+                        }
+                        .also { start.complete(Unit) }
+                        .awaitAll()
+                }
+            val succeeded = results.count { it.isSuccess }
+            val rateLimited =
+                results.count { (it.exceptionOrNull() as? ApiException)?.code == "RATE_LIMITED" }
+            assertEquals(2, succeeded, "expected exactly 2 queued jobs, results=$results")
+            assertEquals(4, rateLimited, "expected 4 RATE_LIMITED rejections, results=$results")
+            assertEquals(
+                2L,
+                Ws.count("SELECT count(*) FROM agent_publish_jobs WHERE payload IS NOT NULL"),
+            )
+        }
 }

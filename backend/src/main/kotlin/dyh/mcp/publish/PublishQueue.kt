@@ -148,10 +148,18 @@ class PublishQueue(
         val detail = buildJsonObject { put("operationId", id.toString()) }
         val target = payload?.get("projectId")?.let { UUID.fromString(it.jsonPrimitive.content) }
         return dbQuery(db) {
-            // 잠금 순서: 프로젝트 → 작업 행(작업자 쓰기와 같은 순서)
+            // 잠금 순서: 프로젝트 → 사용자 접수 잠금 → 작업 행(작업자 쓰기는 advisory lock을 잡지 않아 교착 없음)
             if (target != null) {
                 lockProject(target)
                 requireWriter(target, user)
+            }
+            if (payload != null) {
+                first(
+                    "SELECT pg_advisory_xact_lock(hashtext('publish_admission'), hashtext(?))",
+                    user.toString(),
+                ) {
+                    true
+                }
             }
             val existing =
                 first(

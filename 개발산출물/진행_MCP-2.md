@@ -43,8 +43,9 @@
 
 ### 4.2 MCP-2a 주니어 4단계 최종 검증 (2026-12-11 / win / Gemini)
 
-- 전체 백엔드 회귀 재실행(`Set-Location backend; .\gradlew.bat test --no-daemon --rerun-tasks`): `BUILD SUCCESSFUL in 59s`, JUnit XML 16개 파일 `88/88` 통과(`failures=0`, `errors=0`, `skipped=0`).
-- 정적 확인(`git diff --check main..step/MCP-2a`): 통과(공백·충돌 마커 없음).
+- 전체 백엔드 회귀 재실행(`Set-Location backend; .\gradlew.bat test --no-daemon --rerun-tasks`): `BUILD SUCCESSFUL in 58s`, JUnit XML 16개 파일 `89/89` 통과(`failures=0`, `errors=0`, `skipped=0`).
+- PR #53 리뷰 코멘트(`chatgpt-codex-connector` P2 — `PublishQueue.call()` 동시 접수 한도 레이스) 처리: `PublishQueueTest` 동시성 회귀 테스트 추가(Red: 6건 중 5건 통과) → `PublishQueue.kt`에 `pg_advisory_xact_lock(hashtext('publish_admission'), hashtext(user.toString()))` 적용 → Green 및 전체 89/89 재검증 통과.
+- 정적 확인(`git diff --check`): 통과(공백·충돌 마커 없음).
 - 결과 파일 작성: [MCP-2a 결과](결과/MCP-2a_백엔드_단일화.md).
 - 미실행: 프런트·E2E·Swift·하네스(`MCP-2b` 범위), `MCP-2` 관문 적대적 리뷰.
 

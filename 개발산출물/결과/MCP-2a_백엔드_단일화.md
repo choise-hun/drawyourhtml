@@ -16,7 +16,7 @@
   - `backend/src/main/kotlin/dyh/mcp/TokenService.kt`, `backend/src/main/kotlin/dyh/routes/McpRoutes.kt` (T1~T3·`/mcp`·`/SKILL.md`만 유지, 티켓·프로젝트 연결 5개 경로 삭제)
   - `backend/src/main/kotlin/dyh/mcp/McpTools.kt`, `backend/src/main/kotlin/dyh/mcp/McpServer.kt` (9개 도구 단일 목록·런타임 필드 검사·단일 `INSTRUCTIONS`·`ttlMs` 전체 적용)
   - `backend/src/main/kotlin/dyh/workspace/WorkspaceModels.kt`, `backend/src/main/kotlin/dyh/workspace/WorkspaceService.kt` (연결 함수 삭제, `saveFrame` `strictReplay` 전환)
-  - `backend/src/main/kotlin/dyh/mcp/publish/PublishQueue.kt`, `backend/src/main/kotlin/dyh/mcp/publish/PublishWriter.kt` (`(user_id, operation_id)` 키·`projectName` 트랜잭션 생성)
+  - `backend/src/main/kotlin/dyh/mcp/publish/PublishQueue.kt`, `backend/src/main/kotlin/dyh/mcp/publish/PublishWriter.kt` (`(user_id, operation_id)` 키·`projectName` 트랜잭션 생성, PR #53 P2 리뷰 반영: `publish_design` 접수 시 `pg_advisory_xact_lock`으로 사용자 단위 직렬화)
   - `backend/src/main/resources/mcp/SKILL.md` (단일 서버 절차 교체)
 - **테스트:**
   - `backend/src/test/kotlin/dyh/api/ErrorFormatTest.kt`, `backend/src/test/kotlin/dyh/mcp/McpApiTest.kt`, `backend/src/test/kotlin/dyh/mcp/TokenApiTest.kt`, `backend/src/test/kotlin/dyh/mcp/publish/PublishQueueTest.kt` (명세 §7.1 B1~B16 반영)
@@ -27,18 +27,24 @@
 
 ### 2.1 백엔드 전체 Gradle 회귀 (`Set-Location backend; .\gradlew.bat test --no-daemon --rerun-tasks`)
 
-- JUnit XML 16개 파일 **88/88 통과** (`failures=0`, `errors=0`, `skipped=0`).
-- 명세 §7.1 B1~B16을 다루는 4개 스위트(`ErrorFormatTest` 5, `McpApiTest` 10, `PublishQueueTest` 8, `TokenApiTest` 8 = 31건)와 `ArchitectureGuardrailTest` 3건, `WorkspaceConcurrencyTest` 3건 등 전 스위트 통과.
+- JUnit XML 16개 파일 **89/89 통과** (`failures=0`, `errors=0`, `skipped=0`).
+- 명세 §7.1 B1~B16을 다루는 4개 스위트(`ErrorFormatTest` 5, `McpApiTest` 10, `PublishQueueTest` 9, `TokenApiTest` 8 = 32건)와 `ArchitectureGuardrailTest` 3건, `WorkspaceConcurrencyTest` 3건 등 전 스위트 통과.
 
 ```text
 WorkspaceConcurrencyTest > documentReadDuringReplacement() PASSED
 
-BUILD SUCCESSFUL in 59s
+BUILD SUCCESSFUL in 58s
 5 actionable tasks: 5 executed
-files=16 tests=88 failures=0 errors=0 skipped=0
+files=16 tests=89 failures=0 errors=0 skipped=0
 ```
 
-### 2.2 정적 확인 (`git diff --check main..step/MCP-2a`)
+### 2.2 PR #53 리뷰 코멘트 처리 (`chatgpt-codex-connector` P2)
+
+- **지적([discussion_r4884291252](https://github.com/choise-hun/drawyourhtml/pull/53#discussion_r4884291252)):** `PublishQueue.call()`에서 서로 다른 `operationId`로 `publish_design`을 동시 접수할 때 `READ COMMITTED` 격리 수준에서 활성 작업 수(`<= 2`) 제한이 뚫릴 수 있음.
+- **재현(Red):** `PublishQueueTest`에 `B13 concurrent distinct publish_design calls enforce per-user active limit of 2` 추가 후 6개 동시 `Dispatchers.IO` 호출 실행 시 5개 통과로 실패 확인(`expected: <2> but was: <5>`).
+- **수정(Green):** `PublishQueue.kt`의 `payload != null` 분기에서 `pg_advisory_xact_lock(hashtext('publish_admission'), hashtext(user.toString()))`로 사용자 단위 접수 직렬화(`PublishWriter`와 교착 없음). `PublishQueueTest` 9건 및 전체 89건 통과 확인.
+
+### 2.3 정적 확인 (`git diff --check main..step/MCP-2a`)
 
 - 출력 없음(공백·충돌 마커 없음, 통과).
 
