@@ -28,7 +28,7 @@
 
 | step | 내용 | 담당 | 입력 파일 | 결과 파일 | 완료 기준 | 권장 effort / 모델 | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MCP-2a | 백엔드 단일화(V10, 인증, 도구 9개, 사용자 키 게시 큐, 라우트 삭제, SKILL.md) | 시니어 직접 구현 → 주니어 4단계(전체 회귀·PR·CI·결과 파일) | 명세 §0~§4·§6·§7.1·§11 | `개발산출물/결과/MCP-2a_백엔드_단일화.md`(주니어 4단계가 작성) | §7.1 B1~B16, `./gradlew test` 녹색, PR CI 통과 | 높음 / Claude(구현), Gemini(4단계) | 시니어 구현·push 완료, 주니어 4단계 대기 |
+| MCP-2a | 백엔드 단일화(V10, 인증, 도구 9개, 사용자 키 게시 큐, 라우트 삭제, SKILL.md) | 시니어 직접 구현 → 주니어 4단계(전체 회귀·PR·CI·결과 파일) | 명세 §0~§4·§6·§7.1·§11 | `개발산출물/결과/MCP-2a_백엔드_단일화.md`(주니어 4단계가 작성) | §7.1 B1~B16, `./gradlew test` 녹색, PR CI 통과 | 높음 / Claude(구현), Gemini(4단계) | 리뷰 대기 — PR #53 |
 | MCP-2b | 설정 창 재작성·프로젝트 MCP UI/API 삭제·E2E·Swift 삭제·하네스·문서 | 주니어 | 명세 §2·§5·§7.2·§8·§9·이 파일 D-a4 | `개발산출물/결과/MCP-2b_설정창_정리.md` | §7.2 E1~E11, `npm test`·`npm run test:e2e` 녹색, 4개 폭 스크린샷, 로컬 앱 조작 확인 | 높음 / Gemini | 대기(MCP-2a 머지 뒤) |
 | MCP-2 관문 | 대기능 적대적 리뷰(하네스 §5) | 다른 회사 모델(Codex/GPT) | 2a·2b PR | 관문 결과 파일 | S1 0건·S2 처리 | 높음 / Codex | 대기(2b 머지 전) |
 
@@ -57,12 +57,13 @@
 ## 6. 다음 세션 시작 지시
 
 ```text
-# Gemini (주니어) — MCP-2a 4단계 최종 테스트·PR·CI 정리
-.team_docs/프롬프트_템플릿_4단계.md §4 템플릿을 사용한다. 먼저 읽어: CLAUDE.md, 개발산출물/진행_MCP-2.md, 개발산출물/명세/MCP-2_단일서버_전환_구현명세.md(§2·§3·§7.1·§11).
-목표: 시니어가 push한 step/MCP-2a의 백엔드 단일 MCP 서버 전환을 전체 회귀로 검증하고 main 대상 PR·CI·결과 파일까지 마무리한다.
-기준: 명세 §7.1 B1~B16과 진행 파일 §4.1의 표적 테스트 결과. 단순 에러·결함은 직접 고치고, 계약(§3) 변경이 필요하면 멈추고 시니어에게 넘긴다.
-선행 조건: git fetch 후 step/MCP-2a 체크아웃(새 브랜치 만들지 않음), Docker 실행 중.
-범위: backend/ 와 개발산출물(진행·결과 파일)만. 프런트·E2E·Swift·하네스 문서는 MCP-2b라 건드리지 않는다.
-완료 기준: cd backend && ./gradlew test --no-daemon BUILD SUCCESSFUL, PR CI 통과·리뷰 처리, 개발산출물/결과/MCP-2a_백엔드_단일화.md 작성, 진행 파일 §3 상태 "리뷰 대기 — PR #n".
-Git 처리: step/MCP-2a에 커밋·push, base main PR 생성, gh pr checks --watch로 CI 종료 대기. 머지는 사용자가 한다.
+# Gemini (주니어) — MCP-2b 설정 창·정리 구현·PR
+.team_docs/프롬프트_템플릿_4단계.md §2(2단계) 템플릿과 GEMINI.md를 따른다. 먼저 읽어: 개발산출물/진행_MCP-2.md, 개발산출물/명세/MCP-2_단일서버_전환_구현명세.md(§1·§2·§5·§7.2·§8·§9·§10·§11).
+목표: 계정 단위 단일 MCP 서버(`drawyourhtml`) 전환에 맞춰 `MCP AI 설정` 창 재작성, 프로젝트 MCP UI/API·Swift 런처 삭제, E2E/가짜 서버·하네스·문서 정리를 완료한다.
+선행 조건: PR #53(`step/MCP-2a`)이 main에 실제 머지되었는지 먼저 확인하고(`gh pr view 53 --json state,mergedAt`), main으로 전환 후 `git pull --ff-only`로 안전 동기화한 뒤 새 브랜치 `step/MCP-2b`를 만든다. 미머지 상태면 멈추고 알린다.
+범위: 명세 §2 Step b 파일만(`frontend/src/**`, `test/e2e/**`, `scripts/codex-project-mcp.swift`, `.team_docs/하네스_엔지니어링_규칙.md`, `개발산출물/**`). 백엔드(`backend/`)는 건드리지 않는다.
+필수 확인: 명세 §9 미확인 1번(Cursor 공식 문서 전역 설정 경로 및 원격 서버 키 재확인)을 첫 행동에서 확인해 결과 파일에 출처를 남긴다. 명세 §8 grep은 진행 파일 D-a4(백엔드 테스트 가드 파일 제외)를 반영해 0건을 검증한다.
+완료 기준: `npm test` · `npm run test:e2e` 녹색, 390·768·1150·1280px 스크린샷 Q 검토, 로컬 앱 직접 조작 확인, `개발산출물/결과/MCP-2b_설정창_정리.md` 작성, 진행 파일 §3 상태 "리뷰 대기 — PR #n".
+Git 처리: `step/MCP-2b`에 커밋·push, base main PR 생성, `gh pr checks --watch`로 CI 종료 대기. 머지는 사용자가 한다.
+권장 Effort / 모델: 높음 / Gemini
 ```
