@@ -41,6 +41,13 @@
 - 전체 백엔드 회귀(시니어가 push 전 1회 실행): `cd backend && ./gradlew test --no-daemon` → `BUILD SUCCESSFUL`, 테스트 결과 XML 합계 88건·실패 0. 주니어 4단계는 최신 head에서 다시 돌리고 CI로 확인한다.
 - 미실행: 프런트·E2E(MCP-2b 범위 — 프런트는 아직 삭제된 티켓·연결 API를 부르므로 2b 머지 전 배포 금지), PR·CI(주니어 4단계).
 
+### 4.2 MCP-2a 주니어 4단계 최종 검증 (2026-12-11 / win / Gemini)
+
+- 전체 백엔드 회귀 재실행(`Set-Location backend; .\gradlew.bat test --no-daemon --rerun-tasks`): `BUILD SUCCESSFUL in 59s`, JUnit XML 16개 파일 `88/88` 통과(`failures=0`, `errors=0`, `skipped=0`).
+- 정적 확인(`git diff --check main..step/MCP-2a`): 통과(공백·충돌 마커 없음).
+- 결과 파일 작성: [MCP-2a 결과](결과/MCP-2a_백엔드_단일화.md).
+- 미실행: 프런트·E2E·Swift·하네스(`MCP-2b` 범위), `MCP-2` 관문 적대적 리뷰.
+
 ## 5. 겪은 문제
 
 | 날짜 | 문제 | 원인 | 처리 | DEF·H-ENV 연결 |
