@@ -14,6 +14,7 @@
 | --- | --- | --- | --- |
 | V10 FK 의존 순서 | `agent_publish_assets` → `agent_publish_jobs`(FK→`agent_connections(id,user_id)`) → `agent_connections`(FK→`personal_access_tokens(user_id,id)`) → 고유 제약 `personal_access_tokens_user_id_id_key`. `setup_tickets`는 다른 표가 참조하지 않는다(`connection_id`는 FK 아님). V8·V9는 이 표들을 참조하지 않는다 | `V6__agent_connections.sql`, `V7__agent_publish.sql`, B4 테스트(V9 데이터 → V10 적용) | 2026-12-11 |
 | PublishWorker의 connection 필드 사용 전수 | `PublishWorker.kt`는 직접 쓰지 않는다(`job.operation` 컨테이너 라벨·`payload`·`attempt`만). 의존은 `PublishQueue.kt`(`OWNED`·`call`·`acquire`·`active`·`finish`)와 `PublishWriter.kt`(자산 삽입·`lockLease`·`setRemainingTimeout`·`write`의 연결 조회/귀속·자산 복사)에 있었고 모두 `(user_id, operation_id)`로 바꿨다 | `git grep connection -- backend/src/main` 0건(V4·V6·V7 제외) | 2026-12-11 |
+| Cursor 공식 문서(§9 미확인 1) | 전역 설정 경로 `~/.cursor/mcp.json`(Windows `%USERPROFILE%\.cursor\mcp.json`), 원격 HTTP/SSE 서버는 `mcpServers.<name>` 아래 `url`·`headers` 키 사용 | Cursor 공식 문서(`cursor.com/docs`, MCP 설정) 검색 확인 | 2026-12-11 |
 
 ## 2. 범위와 결정
 
@@ -28,8 +29,8 @@
 
 | step | 내용 | 담당 | 입력 파일 | 결과 파일 | 완료 기준 | 권장 effort / 모델 | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MCP-2a | 백엔드 단일화(V10, 인증, 도구 9개, 사용자 키 게시 큐, 라우트 삭제, SKILL.md) | 시니어 직접 구현 → 주니어 4단계(전체 회귀·PR·CI·결과 파일) | 명세 §0~§4·§6·§7.1·§11 | `개발산출물/결과/MCP-2a_백엔드_단일화.md`(주니어 4단계가 작성) | §7.1 B1~B16, `./gradlew test` 녹색, PR CI 통과 | 높음 / Claude(구현), Gemini(4단계) | 리뷰 대기 — PR #53 |
-| MCP-2b | 설정 창 재작성·프로젝트 MCP UI/API 삭제·E2E·Swift 삭제·하네스·문서 | 주니어 | 명세 §2·§5·§7.2·§8·§9·이 파일 D-a4 | `개발산출물/결과/MCP-2b_설정창_정리.md` | §7.2 E1~E11, `npm test`·`npm run test:e2e` 녹색, 4개 폭 스크린샷, 로컬 앱 조작 확인 | 높음 / Gemini | 대기(MCP-2a 머지 뒤) |
+| MCP-2a | 백엔드 단일화(V10, 인증, 도구 9개, 사용자 키 게시 큐, 라우트 삭제, SKILL.md) | 시니어 직접 구현 → 주니어 4단계(전체 회귀·PR·CI·결과 파일) | 명세 §0~§4·§6·§7.1·§11 | `개발산출물/결과/MCP-2a_백엔드_단일화.md`(주니어 4단계가 작성) | §7.1 B1~B16, `./gradlew test` 녹색, PR CI 통과 | 높음 / Claude(구현), Gemini(4단계) | 완료(머지 — PR #53) |
+| MCP-2b | 설정 창 재작성·프로젝트 MCP UI/API 삭제·E2E·Swift 삭제·하네스·문서 | 주니어 | 명세 §2·§5·§7.2·§8·§9·이 파일 D-a4 | `개발산출물/결과/MCP-2b_설정창_정리.md` | §7.2 E1~E11, `npm test`·`npm run test:e2e` 녹색, 4개 폭 스크린샷, 로컬 앱 조작 확인 | 높음 / Gemini | 리뷰 대기 — PR 생성 중 |
 | MCP-2 관문 | 대기능 적대적 리뷰(하네스 §5) | 다른 회사 모델(Codex/GPT) | 2a·2b PR | 관문 결과 파일 | S1 0건·S2 처리 | 높음 / Codex | 대기(2b 머지 전) |
 
 ## 4. 실행·검증 기록
@@ -48,6 +49,13 @@
 - 정적 확인(`git diff --check`): 통과(공백·충돌 마커 없음).
 - 결과 파일 작성: [MCP-2a 결과](결과/MCP-2a_백엔드_단일화.md).
 - 미실행: 프런트·E2E·Swift·하네스(`MCP-2b` 범위), `MCP-2` 관문 적대적 리뷰.
+
+### 4.3 MCP-2b 주니어 구현·검증 (2026-12-11 / win / Gemini)
+
+- 한 일: `McpSettings.tsx` 단일 서버 설정 창 재작성(§5·§5.1, U1·U2 추천안 반영), `ProjectMcpSettings.tsx`·`scripts/codex-project-mcp.swift` 삭제, `cloud/api.ts` 티켓·연결 API/타입 삭제, `App.tsx` `mcpUrlOf()` 추가 및 첫 로그인 자동 열기 단일 창 통합, `app.css` 정리, `fake-cloud.js`·`mcp-settings.spec.js`·`layout/mcp-settings.spec.js`·`design-files-cloud.spec.js`·`run-f8-real-cloud.js` 갱신, `H-ARCH-10` 갱신·`H-ARCH-11` 신설, `MCP-1`·`F8` 계약 폐기 표기 및 `진행_MCP-1.md` → `완료/` 이동.
+- 검증: `npm run build` 통과, `npm test` 59/59 통과, `LAYOUT_SHOTS=1` MCP E2E·레이아웃 15/15 통과 및 4개 폭(390·768·1150·1280px) 스크린샷 Q 검토 완료, 전체 `npm run test:e2e` 191/191 통과, §8 + D-a4 grep 0건 확인.
+- 결과 파일 작성: [MCP-2b 결과](결과/MCP-2b_설정창_정리.md).
+- 미실행: 실제 AI 클라이언트(Claude Code 등) 운영 확인(2b 머지·배포 뒤), `MCP-2` 관문 적대적 리뷰.
 
 ## 5. 겪은 문제
 

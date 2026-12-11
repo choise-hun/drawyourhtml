@@ -131,30 +131,9 @@ export type HistoryList = {
   items: HistoryItem[];
 };
 export type HistoryFrame = Omit<HistoryItem, 'contentBytes'> & { content: unknown };
-// F6-3 §3.2 MCP 토큰·셋업 티켓(T1~T4). 토큰 원문은 T1 응답에만 있다.
+// F6-3·MCP-2 MCP 토큰(T1~T3). 토큰 원문은 T1 응답에만 있다.
 export type McpToken = { id: string; name: string; tokenHint: string; createdAt: string; lastUsedAt: string | null };
 export type McpCreatedToken = Omit<McpToken, 'lastUsedAt'> & { token: string };
-export type McpTicket = { ticket: string; expiresAt: string; mcpUrl: string; skillUrl: string };
-export type ProjectMcpTicket = McpTicket & { connectionId: string };
-export type ProjectMcpConnection = {
-  connectionId: string;
-  tokenId: string;
-  name: string;
-  state: 'bound' | 'unprovisioned' | 'unavailable';
-  projectId: string | null;
-  projectName: string | null;
-  role: ProjectDto['role'] | null;
-  boundAt: string | null;
-  createdAt: string;
-  connectedAt: string | null;
-  lastUsedAt: string | null;
-};
-export type ProjectMcpStatus = {
-  connectionId: string;
-  state: 'pending' | 'expired' | 'awaiting_client' | 'connected' | 'unavailable' | 'revoked';
-  expiresAt: string | null;
-  connection: ProjectMcpConnection | null;
-};
 export type PartPutBody = Omit<PartSummary, 'id' | 'createdAt' | 'createdBy'> & { nodes: unknown[] };
 
 const HEX_RE = /^[0-9a-f]{64}$/;
@@ -315,26 +294,6 @@ export class CloudApi {
   /** T3: 멱등 204 */
   async revokeToken(id: string, signal?: AbortSignal): Promise<void> {
     await this.call({ method: 'DELETE', path: '/mcp/tokens/' + seg(id), signal });
-  }
-  /** T4: 5분·1회 셋업 티켓 */
-  async createTicket(signal?: AbortSignal): Promise<McpTicket> {
-    const res = await this.call({ method: 'POST', path: '/mcp/setup-tickets', json: {}, signal });
-    return (await res.json()) as McpTicket;
-  }
-
-  async createProjectMcpTicket(target: string | { mode: 'new'; projectName: string }, signal: AbortSignal): Promise<ProjectMcpTicket> {
-    const res = await this.call({
-      method: 'POST', path: '/mcp/project-setup-tickets', json: typeof target === 'string' ? { mode: 'existing', projectId: target } : target, signal
-    });
-    return await res.json();
-  }
-  async getProjectMcpStatus(connectionId: string, signal: AbortSignal): Promise<ProjectMcpStatus> {
-    const res = await this.call({ method: 'GET', path: '/mcp/project-setup-tickets/' + seg(connectionId), signal });
-    return await res.json();
-  }
-  async listProjectMcpConnections(signal: AbortSignal): Promise<ProjectMcpConnection[]> {
-    const res = await this.call({ method: 'GET', path: '/mcp/project-connections', signal });
-    return (await res.json()).connections;
   }
 
   async me(): Promise<CloudUser> {

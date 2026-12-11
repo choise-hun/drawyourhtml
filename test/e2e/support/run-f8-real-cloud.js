@@ -118,17 +118,16 @@ async function main() {
         if (!res.ok) throw Error('restart fixture HTTP ' + res.status);
         return res.json();
       };
-      const issued = await post('/mcp/project-setup-tickets',{mode:'new',projectName:'재시작'});
-      const redeemed = await post('/mcp/setup-tickets/redeem',{ticket:issued.ticket,clientName:'restart'});
+      const created = await post('/mcp/tokens',{name:'restart'});
       const operationId = randomUUID();
       async function rpc(name,args) {
         const res = await fetch(base + '/mcp',{method:'POST',headers:{
-          Authorization:'Bearer ' + redeemed.token,'Content-Type':'application/json','MCP-Protocol-Version':'2025-11-25'
+          Authorization:'Bearer ' + created.token,'Content-Type':'application/json','MCP-Protocol-Version':'2025-11-25'
         },body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
         if (!res.ok) throw Error('restart fixture MCP ' + res.status);
         return (await res.json()).result.structuredContent;
       }
-      const request = {operationId,intent:'create',html:'<p>재시작</p>',fileKey:'restart',title:'재시작'};
+      const request = {operationId,intent:'create',projectName:'재시작',html:'<p>재시작</p>',fileKey:'restart',title:'재시작'};
       if ((await rpc('publish_design',request)).status !== 'queued') throw Error('Expected queued before restart');
       await stop(backend);
       backend = startBackend();
