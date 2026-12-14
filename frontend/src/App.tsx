@@ -706,6 +706,8 @@ export function App() {
           cloudStatus: () =>
             s.cloud && s.active ? s.cloud.sync.status(s.active.id) : 'local',
           syncSettled: () => s.cloud?.sync.settled ?? 0,
+          activeCloudDocumentRevision: () =>
+            s.doc && 'serverDocumentRevision' in s.doc ? s.doc.serverDocumentRevision : null,
           // F6-2: 이력 미리보기 중인 revision(없으면 null)
           historyState: () => (s.historyView ? { revision: s.historyView.revision } : null),
           authStatus: () => a.state.status,
