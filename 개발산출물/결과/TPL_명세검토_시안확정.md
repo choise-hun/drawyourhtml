@@ -44,4 +44,5 @@
 
 ## 4. PR 및 CI 상태
 
-- 브랜치: `docs/tpl-spec-mockup` → `main` (PR 생성 및 CI 확인 후 갱신)
+- PR: [#57](https://github.com/choise-hun/drawyourhtml/pull/57) (`docs/tpl-spec-mockup` → `main`)
+- CI 확인: 최신 커밋 push 후 `gh pr checks 57 --watch`로 검증.
