@@ -240,10 +240,21 @@ test('두 기기의 충돌과 이력은 파일별로 격리되고 다른 계정�
     await device.setOffline(true);
     await nudge(other);
     await expect.poll(() => hook(other, 'saveStatus')).toBe('saved');
-    await pick(page, 'Alpha');
+    const [alphaHead] = await Promise.all([
+      page.waitForResponse((response) => response.url() === `${api}/projects/${pid}/documents/${a}` &&
+        response.request().method() === 'GET' && response.ok()),
+      pick(page, 'Alpha'),
+    ]);
     await expect(badge(page)).toHaveText('저장됨 · 동기화됨');
+    // The badge can be synced before the background refresh applies the file revision and unlocks editing.
+    const { file: { documentRevision } } = await alphaHead.json();
+    await expect.poll(() => hook(page, 'activeCloudDocumentRevision')).toBe(documentRevision);
+    await idle(page);
+    const alphaX = (await hook(page, 'getScene')).nodes[0].bbox.x;
     await nudge(page);
+    expect((await hook(page, 'getScene')).nodes[0].bbox.x).toBeCloseTo(alphaX + 10, 5);
     await expect.poll(async () => (await frame(page, pid, a)).revision).toBe(firstAlpha.revision + 2);
+    expect((await frame(page, pid, a)).content.nodes[0].bbox.x).toBeCloseTo(alphaX + 10, 5);
     await device.setOffline(false);
     await expect(badge(other)).toHaveText('충돌 · 확인하기');
     await badge(other).click();
