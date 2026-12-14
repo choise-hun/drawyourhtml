@@ -1,0 +1,1047 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="명세" content="개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md">
+<title>drawyourhtml · TPL 시안 — 템플릿 탐색 · AI 조립 · 구현 요청</title>
+<style>
+  :root {
+    /* DESIGN.md & frontend/src/styles/tokens.css (modern 룩) */
+    --bg: #cdcdcb;
+    --surface: #bdbdba;
+    --paper: #e6e6e4;
+    --cream: #e9e9e6;
+    --lit: color-mix(in srgb, var(--paper) 84%, var(--cream));
+    --frost: color-mix(in srgb, var(--paper) 58%, var(--bg));
+    --relief: color-mix(in srgb, var(--strong) 15%, var(--surface));
+    --ink: #1d1d1f;
+    --strong: #1c1e2a;
+    --muted: #60605e;
+    --accent: #fb5102;
+    --seam: #b4b4b3;
+    --panel: #dbdbd9;
+    --radius-block: 3px;
+    --radius-card: 6px;
+    --radius-info: 9px;
+    --radius-pill: 9999px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Noto Sans KR", system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    font-weight: 400;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  header.page, main { max-width: 1280px; margin: 0 auto; padding: 0 20px 56px; }
+  header.page { padding-top: 24px; padding-bottom: 0; }
+  h1 { font-size: 24px; font-weight: 400; margin: 0 0 6px; color: var(--strong); }
+  h2 { font-size: 20px; font-weight: 400; margin: 0 0 6px; color: var(--strong); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  h3 { font-size: 15px; font-weight: 500; margin: 0 0 10px; color: var(--strong); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .eyebrow { font-size: 11px; font-weight: 500; letter-spacing: 2.5px; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  .how, .flow, .policy-box {
+    background: var(--lit);
+    border: 1px solid var(--seam);
+    border-radius: var(--radius-card);
+    padding: 12px 16px;
+    margin: 12px 0 0;
+  }
+  .how strong, .flow strong { font-weight: 500; color: var(--strong); }
+  section.element { margin-top: 36px; }
+  .status {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.8px;
+    padding: 2px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--strong);
+  }
+  .pick { margin: 10px 0 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .pick select {
+    font: inherit;
+    padding: 4px 10px;
+    border-radius: var(--radius-card);
+    border: 1px solid var(--seam);
+    background: var(--paper);
+    color: var(--ink);
+  }
+  .cands { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 14px; }
+  @media (max-width: 1080px) { .cands { grid-template-columns: 1fr; } }
+  .cand {
+    background: var(--lit);
+    border-radius: var(--radius-card);
+    padding: 14px;
+    border: 1px solid var(--seam);
+    border-bottom: 2px solid var(--relief);
+    display: flex;
+    flex-direction: column;
+  }
+  .cand.recommended { border-color: var(--accent); border-width: 2px; }
+  .cand.chosen { border-color: var(--strong); border-width: 2px; }
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 1px 8px;
+    border-radius: var(--radius-pill);
+    background: var(--accent);
+    color: var(--paper);
+  }
+  .badge.adopted { background: var(--strong); color: var(--paper); }
+  .source-tag { font-size: 11px; font-weight: 500; color: var(--muted); margin: -4px 0 10px; }
+  .cand p, .cand li { font-size: 13px; margin: 5px 0; }
+  .cand ul { padding-left: 16px; margin: 4px 0; }
+  .lbl { font-weight: 500; font-size: 11px; letter-spacing: 0.8px; color: var(--muted); margin-top: 10px; display: block; text-transform: uppercase; }
+
+  /* ---- 데스크톱 미니 프레임 (.desk) ---- */
+  .desk {
+    width: 100%;
+    height: 256px;
+    background: var(--bg);
+    border: 1px solid var(--strong);
+    border-radius: var(--radius-card);
+    overflow: hidden;
+    position: relative;
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 10px;
+  }
+  .d-topbar {
+    height: 26px;
+    background: var(--frost);
+    border-bottom: 1px solid var(--seam);
+    display: flex;
+    align-items: center;
+    padding: 0 6px;
+    gap: 4px;
+    flex: none;
+  }
+  .d-tab {
+    padding: 2px 7px;
+    border-radius: var(--radius-block);
+    background: transparent;
+    border: 1px solid transparent;
+    font: inherit;
+    font-size: 10px;
+    color: var(--muted);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .d-tab.on { background: var(--paper); border-color: var(--seam); color: var(--strong); font-weight: 500; }
+  .d-spacer { flex: 1; }
+  .d-body { flex: 1; display: flex; min-height: 0; position: relative; overflow: hidden; }
+  .d-side {
+    width: 84px;
+    background: var(--frost);
+    border-right: 1px solid var(--seam);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: none;
+  }
+  .d-side.rail { width: 28px; align-items: center; padding: 6px 2px; }
+  .d-nav-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 10px;
+    text-align: left;
+    padding: 4px 5px;
+    border-radius: var(--radius-block);
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .d-nav-btn.on { background: var(--paper); color: var(--strong); font-weight: 500; border: 1px solid var(--seam); }
+  .d-div { height: 1px; background: var(--seam); margin: 4px 0; }
+  .d-main { flex: 1; background: var(--paper); padding: 8px; overflow: hidden; display: flex; flex-direction: column; gap: 6px; position: relative; }
+  .d-canvas { flex: 1; background: var(--surface); display: flex; align-items: center; justify-content: center; position: relative; }
+  .d-board { width: 128px; height: 92px; background: var(--paper); border: 1px solid var(--seam); border-radius: var(--radius-block); padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+  .d-prop { width: 64px; background: var(--frost); border-left: 1px solid var(--seam); padding: 6px; font-size: 9px; color: var(--muted); flex: none; }
+  .d-overlay {
+    position: absolute;
+    left: 28px; top: 0; bottom: 0; width: 112px;
+    background: var(--lit);
+    border-right: 1px solid var(--strong);
+    padding: 8px 6px;
+    z-index: 4;
+    display: none;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .d-overlay.on { display: flex; }
+
+  /* 카드 & 컨트롤 */
+  .d-row { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+  .d-chip {
+    font: inherit;
+    font-size: 9.5px;
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--seam);
+    background: var(--frost);
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .d-chip.on { background: var(--strong); color: var(--paper); border-color: var(--strong); }
+  .d-btn {
+    font: inherit;
+    font-size: 10px;
+    font-weight: 500;
+    padding: 3px 9px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--seam);
+    border-bottom: 2px solid var(--relief);
+    background: var(--lit);
+    color: var(--strong);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .d-btn.sec { border-bottom-width: 1px; background: var(--frost); color: var(--ink); font-weight: 400; }
+  .d-btn.accent { background: var(--strong); color: var(--paper); border-color: var(--strong); }
+  .d-grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; flex: 1; min-height: 0; }
+  .d-card {
+    background: var(--lit);
+    border: 1px solid var(--seam);
+    border-radius: var(--radius-card);
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    position: relative;
+    cursor: pointer;
+  }
+  .d-thumb { height: 46px; background: var(--surface); border-radius: var(--radius-block); display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 9px; }
+  .d-chk {
+    position: absolute; right: 6px; top: 6px;
+    width: 16px; height: 16px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--strong);
+    background: var(--paper);
+    color: var(--strong);
+    font-size: 9px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+    padding: 0;
+  }
+  .d-chk.on { background: var(--accent); border-color: var(--accent); color: var(--paper); }
+  .d-drawer {
+    position: absolute; right: 0; top: 0; bottom: 0; width: 138px;
+    background: var(--lit); border-left: 1px solid var(--strong);
+    padding: 8px; z-index: 3; display: none; flex-direction: column; gap: 5px;
+  }
+  .d-drawer.on { display: flex; }
+  .d-modal-bg {
+    position: absolute; inset: 0;
+    background: color-mix(in srgb, var(--strong) 35%, transparent);
+    display: none; align-items: center; justify-content: center; z-index: 5;
+  }
+  .d-modal-bg.on { display: flex; }
+  .d-modal {
+    width: 86%; max-width: 260px;
+    background: var(--lit); border: 1px solid var(--strong);
+    border-radius: var(--radius-info); padding: 10px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .d-input {
+    width: 100%; padding: 3px 6px; font-size: 10px;
+    background: var(--paper); border: 1px solid var(--seam); border-radius: var(--radius-block);
+    color: var(--ink);
+  }
+  .d-col { flex: 1; border: 1px solid var(--seam); border-radius: var(--radius-block); background: var(--paper); padding: 5px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .d-tray { height: 74px; border-top: 1px solid var(--strong); background: var(--lit); padding: 6px; display: flex; flex-direction: column; gap: 4px; flex: none; }
+  .scr { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 6px; }
+  .hide { display: none !important; }
+  .meta-sm { font-size: 9.5px; color: var(--muted); }
+
+  /* 예외 상태 · 표 */
+  #except, #policy, #fullflow, #spec { margin-top: 36px; }
+  .state { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+  .state button {
+    font: inherit; font-size: 12.5px; font-weight: 500;
+    border: 1px solid var(--seam); border-radius: var(--radius-pill);
+    padding: 5px 12px; background: var(--frost); color: var(--ink); cursor: pointer;
+  }
+  .state button[aria-pressed="true"] { background: var(--strong); color: var(--paper); border-color: var(--strong); }
+  .ex-stage {
+    background: var(--lit); border: 1px solid var(--seam); border-radius: var(--radius-card);
+    padding: 16px; display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; align-items: start;
+  }
+  @media (max-width: 820px) { .ex-stage { grid-template-columns: 1fr; } }
+  .ex-box { background: var(--paper); border: 1px solid var(--seam); border-radius: var(--radius-card); padding: 14px; }
+  .ex-title { font-size: 14px; font-weight: 500; color: var(--strong); margin: 0 0 6px; }
+  .ex-code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+  .ex-warn { border-left: 3px solid var(--accent); padding-left: 10px; }
+
+  table {
+    border-collapse: collapse; width: 100%; font-size: 13px;
+    background: var(--lit); border: 1px solid var(--seam); border-radius: var(--radius-card); overflow: hidden;
+  }
+  th, td { text-align: left; vertical-align: top; padding: 9px 11px; border-bottom: 1px solid var(--seam); }
+  th { background: var(--frost); font-weight: 500; color: var(--strong); }
+  .st { font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: var(--radius-pill); background: var(--surface); white-space: nowrap; }
+  .wide { overflow-x: auto; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header class="page">
+  <div class="eyebrow">DRAWYOURHTML · TPL MOCKUP V1</div>
+  <h1>TPL 시안 — 템플릿 탐색 · AI 후보 조립 · 구현 요청</h1>
+  <div class="how">
+    <strong>보는 법.</strong> 중심 요소 4개마다 후보 3개를 나란히 비교할 수 있어요. 각 미니 화면 안의 탭·체크·버튼은 직접 눌러 상태 변화를 체험해 보세요. 주황색 테두리가 <strong>추천</strong>이에요. 아래에는 예외 화면 6종과 명세 §8 정책 선택지가 함께 정리되어 있어요.
+  </div>
+</header>
+
+<main>
+
+<!-- ===== 정할 것 1: 좌측 사이드바와 탐색·편집기 전환 ===== -->
+<section class="element" id="el-nav" data-chosen="A">
+  <h2>정할 것 1. 좌측 사이드바와 탐색·편집기 전환 방식 <span class="status">확인</span></h2>
+  <div class="flow"><strong>정해진 것.</strong> 최상단 <code>TopTabBar</code>(홈·열린 프로젝트 탭·+·계정)는 그대로 유지하며, 편집기에서 나갈 때는 기존 <code>leave()</code> 저장 flush와 이동 순번 검증을 통과해야 전환한다.</div>
+  <div class="pick">다시 보기:
+    <select data-for="el-nav">
+      <option value="A">후보 A — 탐색 224px 고정 + 편집기 44px 접힘 레일 (추천)</option>
+      <option value="B">후보 B — 상단 탭 바 통합 (사이드바 없음)</option>
+      <option value="C">후보 C — 편집기에서도 224px 사이드바 상시 고정</option>
+    </select>
+  </div>
+  <div class="cands">
+    <!-- 후보 A -->
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 탐색 224px + 편집기 접힘 레일 <span class="badge">추천</span></h3>
+      <div class="source-tag">참조: Figma 데스크톱 · Linear 사이드바 접힘 패턴 기반</div>
+      <div class="desk" data-desk="nav-a">
+        <div class="d-topbar">
+          <button class="d-tab on" data-open="tpl">홈</button>
+          <button class="d-tab" data-open="ed">주문 프로젝트</button>
+          <span class="d-spacer"></span>
+          <span class="meta-sm">1280px+</span>
+        </div>
+        <div class="d-body" data-screen="tpl">
+          <div class="d-side">
+            <div class="d-input" style="font-size:9px">검색…</div>
+            <button class="d-nav-btn">최근 항목</button>
+            <button class="d-nav-btn on">템플릿</button>
+            <div class="d-div"></div>
+            <button class="d-nav-btn" data-open="ed">편집기 ▸</button>
+            <span class="meta-sm">주문 프로젝트</span>
+          </div>
+          <div class="d-main">
+            <div class="d-row"><strong>템플릿 탐색</strong><span class="d-spacer"></span><button class="d-btn sec" data-open="ed">편집기로 이동</button></div>
+            <div class="d-grid3">
+              <div class="d-card"><div class="d-thumb">16:9</div><span>주문 목록</span></div>
+              <div class="d-card"><div class="d-thumb">16:9</div><span>예약 목록</span></div>
+              <div class="d-card"><div class="d-thumb">16:9</div><span>랜딩 A</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="d-body hide" data-screen="ed">
+          <div class="d-side rail">
+            <button class="d-nav-btn" title="사이드바 펼치기" data-toggle="ov-nav-a">☰</button>
+            <button class="d-nav-btn" title="템플릿" data-open="tpl">▦</button>
+            <button class="d-nav-btn on" title="편집기">✎</button>
+          </div>
+          <div class="d-overlay" id="ov-nav-a">
+            <div class="d-row"><strong>작업 공간</strong><span class="d-spacer"></span><button class="d-nav-btn" data-toggle="ov-nav-a">×</button></div>
+            <button class="d-nav-btn" data-open="tpl">최근 항목</button>
+            <button class="d-nav-btn" data-open="tpl">템플릿</button>
+            <div class="d-div"></div>
+            <button class="d-nav-btn on" data-toggle="ov-nav-a">주문 프로젝트</button>
+          </div>
+          <div class="d-canvas">
+            <div class="d-board"><span class="meta-sm">캔버스 좌표 불변</span><div style="height:28px;background:var(--surface)"></div><button class="d-btn sec" data-toggle="ov-nav-a">☰ 덮개 열기</button></div>
+          </div>
+          <div class="d-prop">속성 256px</div>
+        </div>
+      </div>
+      <p>홈·템플릿에서는 224px(1150px대 192px) 사이드바를 보여 첨부 레퍼런스 비율을 지키고, 편집기에 들어가면 44px 아이콘 레일로 접습니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>템플릿에서 ‘편집기’ 클릭 → 44px 레일로 전환 → 레일 <code>☰</code> 클릭 → 캔버스 위로 덮개 메뉴 열림 → 다시 템플릿 복귀.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>편집기 덮개는 캔버스를 밀지 않아 기존 204px 레이어·256px 속성 패널과 캔버스 좌표가 유지됨.</li>
+        <li>숨은 편집기는 <code>inert</code> 처리되어 단축키·드롭이 새지 않음.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>레퍼런스 탐색 감각과 기존 편집기 공간 보존을 동시에 확보 / 편집기 안에서 메뉴 이름을 보려면 1클릭(펼침) 필요.</p>
+      <p><strong>추천 이유:</strong> 1150px 최소 지원 폭에서 기존 편집기 3열(레이어·캔버스·속성)을 깨뜨리지 않으면서 U3·U4를 모두 충족합니다.</p>
+    </article>
+
+    <!-- 후보 B -->
+    <article class="cand" data-id="B">
+      <h3>후보 B — 상단 탭 바 통합 (사이드바 없음)</h3>
+      <div class="source-tag">참조: 브라우저 · VS Code 상단 탭 패턴 기반</div>
+      <div class="desk" data-desk="nav-b">
+        <div class="d-topbar">
+          <button class="d-tab" data-open="home">홈</button>
+          <button class="d-tab on" data-open="tpl">템플릿</button>
+          <button class="d-tab" data-open="ed">주문 프로젝트</button>
+        </div>
+        <div class="d-body" data-screen="tpl">
+          <div class="d-main">
+            <div class="d-row"><strong>템플릿 (전폭)</strong><span class="d-spacer"></span><button class="d-btn sec" data-open="ed">편집기</button></div>
+            <div class="d-grid3">
+              <div class="d-card"><div class="d-thumb">16:9</div><span>주문 목록</span></div>
+              <div class="d-card"><div class="d-thumb">16:9</div><span>예약 목록</span></div>
+              <div class="d-card"><div class="d-thumb">16:9</div><span>랜딩 A</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="d-body hide" data-screen="home">
+          <div class="d-main"><strong>최근 항목 (기존 HomeView)</strong><button class="d-btn sec" data-open="tpl" style="width:max-content">템플릿 탭으로</button></div>
+        </div>
+        <div class="d-body hide" data-screen="ed">
+          <div class="d-canvas"><div class="d-board"><span class="meta-sm">기존 편집기 그대로</span><button class="d-btn sec" data-open="tpl">템플릿 탭</button></div></div>
+          <div class="d-prop">속성 256px</div>
+        </div>
+      </div>
+      <p>좌측 사이드바를 두지 않고 최상단 <code>TopTabBar</code>에 <code>홈</code>과 <code>템플릿</code> 고정 버튼을 나란히 배치합니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>상단 <code>템플릿</code> 클릭 → 본문 전폭에 템플릿 표시 → 프로젝트 탭 클릭 → 기존 편집기 복귀.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>구현 단순, 편집기 가로폭 최대화.</li>
+        <li>조립 화면의 하위 메뉴(디자인·AI 규칙·통합 내보내기)가 상단 보조 탭으로 2단 누적됨.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>기존 상단 탭 구조 재사용 / U4(좌측 사이드바 전환)와 첨부 레퍼런스 좌측 탐색 구조 포기.</p>
+    </article>
+
+    <!-- 후보 C -->
+    <article class="cand" data-id="C">
+      <h3>후보 C — 편집기에서도 224px 상시 고정</h3>
+      <div class="source-tag">참조: Notion · Slack 데스크톱 고정 사이드바 패턴 기반</div>
+      <div class="desk" data-desk="nav-c">
+        <div class="d-topbar">
+          <button class="d-tab" data-open="tpl">홈</button>
+          <button class="d-tab on" data-open="ed">주문 프로젝트</button>
+        </div>
+        <div class="d-body" data-screen="ed">
+          <div class="d-side">
+            <button class="d-nav-btn" data-open="tpl">최근 항목</button>
+            <button class="d-nav-btn" data-open="tpl">템플릿</button>
+            <div class="d-div"></div>
+            <button class="d-nav-btn on">편집기</button>
+          </div>
+          <div class="d-canvas">
+            <div class="d-board" style="width:92px"><span class="meta-sm">캔버스 축소</span><span class="meta-sm">1150px 압박</span></div>
+          </div>
+          <div class="d-prop" style="width:54px">속성</div>
+        </div>
+        <div class="d-body hide" data-screen="tpl">
+          <div class="d-side">
+            <button class="d-nav-btn">최근 항목</button>
+            <button class="d-nav-btn on">템플릿</button>
+            <div class="d-div"></div>
+            <button class="d-nav-btn" data-open="ed">편집기</button>
+          </div>
+          <div class="d-main"><strong>템플릿</strong><div class="d-grid3"><div class="d-card"><div class="d-thumb">16:9</div><span>주문</span></div><div class="d-card"><div class="d-thumb">16:9</div><span>예약</span></div><div class="d-card"><div class="d-thumb">16:9</div><span>랜딩</span></div></div></div>
+        </div>
+      </div>
+      <p>홈·템플릿·편집기 모든 화면에서 좌측 224px 사이드바를 접지 않고 상시 고정해 둡니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>좌측 메뉴 클릭만으로 모든 페이지 즉시 전환, 위치 변화 없음.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>1150px 폭에서 좌측 사이드바(224) + 레이어(204) + 속성(256) = 684px로 캔버스가 466px만 남음.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>항상 같은 위치의 탐색 메뉴 / 1150~1280px 환경에서 편집 캔버스 시야가 크게 좁아짐.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===== 정할 것 2: 템플릿 탐색·상세·후보 적재 흐름 ===== -->
+<section class="element" id="el-gallery" data-chosen="A">
+  <h2>정할 것 2. 템플릿 탐색 · 상세 · 후보 적재 흐름 <span class="status">확인</span></h2>
+  <div class="flow"><strong>정해진 것.</strong> 카드 메타(제목·제작자·종류·폭·상태 수)와 16:9 썸네일을 쓰고, 검색·분류·필터·정렬·스크롤·초점은 상세에서 돌아올 때 복원한다.</div>
+  <div class="pick">다시 보기:
+    <select data-for="el-gallery">
+      <option value="A">후보 A — 3열 16:9 그리드 + 카드 체크 + 본문 전환 상세 (추천)</option>
+      <option value="B">후보 B — 3열 그리드 + 우측 슬라이드 드로어 상세</option>
+      <option value="C">후보 C — 좌측 목록 + 우측 상시 분할 상세</option>
+    </select>
+  </div>
+  <div class="cands">
+    <!-- 후보 A -->
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 3열 그리드 + 체크 + 본문 상세 <span class="badge">추천</span></h3>
+      <div class="source-tag">참조: 첨부 레퍼런스 · Figma Community 탐색 UI 패턴 기반</div>
+      <div class="desk" data-desk="gal-a">
+        <div class="d-topbar">
+          <span class="meta-sm">템플릿 / 대시보드</span>
+          <span class="d-spacer"></span>
+          <button class="d-chip on" id="bag-a">선택함 (<span data-count="a">1</span>)</button>
+        </div>
+        <div class="d-body" data-screen="list">
+          <div class="d-main">
+            <div class="d-row">
+              <button class="d-chip on">전체</button><button class="d-chip">대시보드</button><button class="d-chip">부품</button>
+              <span class="d-spacer"></span>
+              <span class="meta-sm">필터 0 · 추천순 ▾</span>
+            </div>
+            <div class="d-grid3">
+              <div class="d-card" data-open="detail">
+                <button class="d-chk on" data-pick="a" title="후보 추가/제거">✓</button>
+                <div class="d-thumb">주문 목록</div>
+                <strong>주문 목록</strong><span class="meta-sm">1280 · 3상태</span>
+              </div>
+              <div class="d-card" data-open="detail">
+                <button class="d-chk" data-pick="a" title="후보 추가/제거">+</button>
+                <div class="d-thumb">예약 목록</div>
+                <strong>예약 목록</strong><span class="meta-sm">1280 · 3상태</span>
+              </div>
+              <div class="d-card" data-open="detail">
+                <button class="d-chk" data-pick="a" title="후보 추가/제거">+</button>
+                <div class="d-thumb">검색 바</div>
+                <strong>검색 부품</strong><span class="meta-sm">파츠 · 슬롯</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="d-body hide" data-screen="detail">
+          <div class="d-main">
+            <div class="d-row">
+              <button class="d-btn sec" data-open="list">‹ 목록으로</button>
+              <strong>주문 목록 상세</strong>
+              <span class="d-spacer"></span>
+              <button class="d-btn">편집기로 가져오기</button>
+            </div>
+            <div class="d-thumb" style="height:110px">16:9 큰 프리뷰 (상태: 기본 / 빈결과 / 오류 전환)</div>
+            <div class="d-row"><span class="meta-sm">허용 슬롯 3 · 테마 4종</span><span class="d-spacer"></span><button class="d-chip on">후보 적재됨 ✓</button></div>
+          </div>
+        </div>
+      </div>
+      <p>목록에서는 3열 16:9 카드로 빠르게 훑고, 카드 우측 상단 체크(<code>+</code>/<code>✓</code>)로 상세를 열지 않고도 후보를 담습니다. 카드 본문을 누르면 본문 전체가 상세로 전환됩니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>카드 체크 클릭 → 목록 유지한 채 선택함 수 증가 / 카드 클릭 → 상세 전환(큰 프리뷰·상태 확인) → ‘‹ 목록으로’ 클릭 시 원래 카드·스크롤 복원.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>카드 본문(상세 열기)과 후보 체크 버튼이 별도 클릭 영역으로 분리됨.</li>
+        <li>상세에서 넓은 16:9 프리뷰로 폭·상태·테마를 확인할 수 있음.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>첨부 레퍼런스와 가장 일치하는 3열 탐색 + 넓은 상세 프리뷰 / 목록과 상세를 동시에 나란히 볼 수는 없음.</p>
+      <p><strong>추천 이유:</strong> 16:9 화면 템플릿은 상세에서 크게 봐야 품질과 상태를 판단할 수 있고, 체크 버튼으로 다중 후보 적재 속도도 확보됩니다.</p>
+    </article>
+
+    <!-- 후보 B -->
+    <article class="cand" data-id="B">
+      <h3>후보 B — 3열 그리드 + 우측 드로어 상세</h3>
+      <div class="source-tag">참조: Linear · Google Drive 우측 상세 패널 패턴 기반</div>
+      <div class="desk" data-desk="gal-b">
+        <div class="d-topbar"><span class="meta-sm">템플릿 / 대시보드</span><span class="d-spacer"></span><span class="meta-sm">선택함 (1)</span></div>
+        <div class="d-body">
+          <div class="d-main">
+            <div class="d-grid3">
+              <div class="d-card" data-toggle="dr-gal-b"><div class="d-thumb">주문</div><span>주문 목록</span></div>
+              <div class="d-card" data-toggle="dr-gal-b"><div class="d-thumb">예약</div><span>예약 목록</span></div>
+              <div class="d-card" data-toggle="dr-gal-b"><div class="d-thumb">검색</div><span>검색 부품</span></div>
+            </div>
+            <div class="d-drawer on" id="dr-gal-b">
+              <div class="d-row"><strong>주문 목록</strong><span class="d-spacer"></span><button class="d-nav-btn" data-toggle="dr-gal-b">×</button></div>
+              <div class="d-thumb" style="height:64px">축소 프리뷰</div>
+              <span class="meta-sm">상태·슬롯 정보</span>
+              <button class="d-btn">가져오기</button>
+              <button class="d-btn sec">후보 추가</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>카드를 누르면 목록 화면을 유지한 채 오른쪽에서 420px 슬라이드 드로어가 열려 요약과 가져오기 버튼을 보여 줍니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>카드 클릭 → 우측 드로어 열림 → 다른 카드 클릭 시 드로어 내용만 즉시 교체.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>드로어가 열리면 오른쪽 열 카드가 가려지고, 1280px 화면 상세 프리뷰가 작게 축소됨.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>목록 전환 없이 빠른 연속 훑어보기 / 16:9 화면·상태·폭 미리보기 가독성 저하.</p>
+    </article>
+
+    <!-- 후보 C -->
+    <article class="cand" data-id="C">
+      <h3>후보 C — 좌측 목록 + 우측 상시 분할</h3>
+      <div class="source-tag">참조: macOS Finder · iPadOS 메모 2분할 패턴 기반</div>
+      <div class="desk" data-desk="gal-c">
+        <div class="d-topbar"><span class="meta-sm">템플릿 / 2분할</span></div>
+        <div class="d-body">
+          <div class="d-side" style="width:104px">
+            <button class="d-nav-btn on">✓ 주문 목록</button>
+            <button class="d-nav-btn">+ 예약 목록</button>
+            <button class="d-nav-btn">+ 검색 부품</button>
+            <button class="d-nav-btn">+ 랜딩 A</button>
+          </div>
+          <div class="d-main">
+            <div class="d-row"><strong>주문 목록</strong><span class="d-spacer"></span><button class="d-btn">가져오기</button></div>
+            <div class="d-thumb" style="height:120px">상시 상세 미리보기</div>
+          </div>
+        </div>
+      </div>
+      <p>왼쪽을 텍스트/소형 썸네일 리스트로 두고 오른쪽에 선택한 템플릿 상세를 항상 띄워 놓습니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>목록 행 클릭 → 오른쪽 상세 즉시 갱신 → 가져오기 또는 후보 체크.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>카드형 3열 16:9 갤러리가 사라져 시각적 비교가 어려움.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>페이지 전환 없음 / U3(첨부형 3열 썸네일 탐색) 구조 포기.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===== 정할 것 3: AI 후보 조립 및 규칙/출력 공간 ===== -->
+<section class="element" id="el-builder" data-chosen="A">
+  <h2>정할 것 3. AI 후보 조립(기획·초안) 및 규칙/출력 공간 <span class="status">확인</span></h2>
+  <div class="flow"><strong>정해진 것.</strong> 두 트랙(A: AI 규칙 · B: 디자인)을 같은 조립 공간에서 다루며, 규칙만 단독 사용(프로젝트·디자인 선택 없이)도 지원한다.</div>
+  <div class="pick">다시 보기:
+    <select data-for="el-builder">
+      <option value="A">후보 A — 조립 진입 시에만 3분할 전개 (추천)</option>
+      <option value="B">후보 B — 단계별 마법사 (Step 1 → 2 → 3)</option>
+      <option value="C">후보 C — 탐색 화면 하단 도킹 트레이</option>
+    </select>
+  </div>
+  <div class="cands">
+    <!-- 후보 A -->
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 조립 시에만 3분할 전개 <span class="badge">추천</span></h3>
+      <div class="source-tag">참조: ai.md §4 · Figma/VS Code 3패널 워크스페이스 기반</div>
+      <div class="desk" data-desk="bld-a">
+        <div class="d-topbar">
+          <button class="d-tab on" data-open="design">디자인 조립</button>
+          <button class="d-tab" data-open="rules">AI 규칙</button>
+          <button class="d-tab" data-open="pack">통합 내보내기</button>
+        </div>
+        <div class="d-body" data-screen="design" style="padding:6px;gap:5px;background:var(--bg)">
+          <div class="d-col" style="flex:0.75;background:var(--frost)">
+            <strong>계층 요약</strong>
+            <span class="meta-sm">화면 후보 2</span>
+            <span class="meta-sm">테마 Minimal</span>
+            <span class="meta-sm">부품 3 · UX 3</span>
+          </div>
+          <div class="d-col" style="flex:1.25">
+            <strong>조합 · 프리뷰</strong>
+            <div class="d-thumb" style="height:64px">Light/Dark · 390/1280</div>
+            <div class="d-row"><button class="d-btn">기획 요청 복사</button><button class="d-btn sec">응답 붙여넣기</button></div>
+          </div>
+          <div class="d-col" style="flex:0.95">
+            <strong>출력 미리보기</strong>
+            <span class="meta-sm">DESIGN.md · brief</span>
+            <div style="flex:1;background:var(--cream);padding:4px;font-size:9px;border-radius:3px">schema: dyh.brief/v1<br>candidates: 2</div>
+          </div>
+        </div>
+        <div class="d-body hide" data-screen="rules" style="padding:6px;gap:5px;background:var(--bg)">
+          <div class="d-col" style="flex:0.8;background:var(--frost)"><strong>모델 · 팩</strong><span class="meta-sm">Claude·Gemini</span><span class="meta-sm">팩 6/11</span></div>
+          <div class="d-col" style="flex:1.1"><strong>규칙 편집</strong><span class="meta-sm">잠긴 고정 규칙 6</span><button class="d-btn">선택 파일 복사</button></div>
+          <div class="d-col" style="flex:1"><strong>CLAUDE.md</strong><span class="meta-sm">추정 1,420 tok</span></div>
+        </div>
+        <div class="d-body hide" data-screen="pack" style="padding:6px;gap:5px;background:var(--bg)">
+          <div class="d-col"><strong>통합 패키지 (ZIP)</strong><span class="meta-sm">my-ai-workspace-kit/ · builder-config.json 포함</span><button class="d-btn" style="width:max-content">패키지 다운로드</button></div>
+        </div>
+      </div>
+      <p>탐색 중에는 그리드 전폭을 쓰고, 조립(디자인·AI 규칙·통합 내보내기)으로 들어갈 때만 좌(계층 요약)·중(선택/프리뷰)·우(파일 탭/토큰) 3분할을 엽니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>선택함 클릭 → 디자인 조립 3분할 → 기획 요청 복사 → 응답 붙여넣기 검증 → ‘편집기로 가져오기’로 이동. 1150~1279px에서는 우측 패널을 토글로 전환.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>선택을 바꿀 때마다 오른쪽 출력 파일 본문과 추정 토큰 수가 즉시 동기화됨.</li>
+        <li>AI 규칙 탭으로 바로 진입하면 디자인 선택 없이 단독 복사·저장 가능.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>ai.md §4 조립 효율과 탐색 화면의 넓은 시야를 양립 / 1150px대에서는 우측 패널 토글 조작 1회 필요.</p>
+      <p><strong>추천 이유:</strong> 탐색과 조립의 화면 밀도 차이를 깔끔하게 분리하면서도 실시간 출력·토큰 확인을 유지합니다.</p>
+    </article>
+
+    <!-- 후보 B -->
+    <article class="cand" data-id="B">
+      <h3>후보 B — 단계별 마법사 (Step 1 → 2 → 3)</h3>
+      <div class="source-tag">참조: 웹 온보딩 위저드 패턴 기반</div>
+      <div class="desk" data-desk="bld-b">
+        <div class="d-topbar">
+          <button class="d-tab on" data-open="s1">1. 후보</button>
+          <button class="d-tab" data-open="s2">2. AI 선택</button>
+          <button class="d-tab" data-open="s3">3. 내보내기</button>
+        </div>
+        <div class="d-body" data-screen="s1">
+          <div class="d-main"><strong>1단계: 후보 · 테마 확인</strong><span class="meta-sm">주문 목록, 예약 목록</span><button class="d-btn" data-open="s2" style="width:max-content">다음 단계 →</button></div>
+        </div>
+        <div class="d-body hide" data-screen="s2">
+          <div class="d-main"><strong>2단계: AI 요청 및 응답 검증</strong><div class="d-row"><button class="d-btn sec" data-open="s1">← 이전</button><button class="d-btn" data-open="s3">다음 →</button></div></div>
+        </div>
+        <div class="d-body hide" data-screen="s3">
+          <div class="d-main"><strong>3단계: 편집기 이동 / 패키지</strong><button class="d-btn sec" data-open="s1" style="width:max-content">처음으로</button></div>
+        </div>
+      </div>
+      <p>후보 확인 → AI 요청·응답 검증 → 규칙·내보내기를 1열 순서형 단계 화면으로 분리합니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>각 단계에서 다음 버튼을 눌러 순차 진행.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>선택을 바꾸면서 동시에 생성 파일·토큰 예산을 실시간 비교하기 어렵고, ‘규칙만 단독 사용’ 시 앞 단계를 건너뛰어야 함.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>초보자 선형 안내 / 실시간 출력 대조와 규칙 단독 작업 속도 저하.</p>
+    </article>
+
+    <!-- 후보 C -->
+    <article class="cand" data-id="C">
+      <h3>후보 C — 탐색 화면 하단 도킹 트레이</h3>
+      <div class="source-tag">참조: Chrome DevTools 하단 도킹 패턴 기반</div>
+      <div class="desk" data-desk="bld-c">
+        <div class="d-topbar"><span class="meta-sm">템플릿 탐색 + 하단 트레이</span></div>
+        <div class="d-body" style="flex-direction:column">
+          <div class="d-main" style="flex:1">
+            <div class="d-grid3"><div class="d-card"><div class="d-thumb" style="height:26px">주문</div></div><div class="d-card"><div class="d-thumb" style="height:26px">예약</div></div><div class="d-card"><div class="d-thumb" style="height:26px">검색</div></div></div>
+          </div>
+          <div class="d-tray">
+            <div class="d-row"><strong>선택함 (2) · AI 요청</strong><span class="d-spacer"></span><button class="d-btn">복사</button><button class="d-btn sec">응답 입력</button></div>
+            <span class="meta-sm">세로 공간이 좁아 프리뷰·JSON 검증 표시가 잘림</span>
+          </div>
+        </div>
+      </div>
+      <p>별도 조립 화면 대신 탐색 화면 하단에 접었다 펼치는 트레이를 붙여 선택함과 요청을 처리합니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>카드 체크 → 하단 트레이 열림 → 트레이 안에서 요청 복사 및 응답 검증.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>프리뷰·규칙 편집·파일 탭을 넣기에 세로 높이가 부족해 스크롤이 과도해짐.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>페이지 이동 없는 빠른 후보 관리 / 상태별 프리뷰·규칙 편집 가독성 크게 하락.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===== 정할 것 4: 편집기 AI 구현 요청 진입점과 창 ===== -->
+<section class="element" id="el-handoff" data-chosen="A">
+  <h2>정할 것 4. 편집기 ‘AI 구현 요청’ 진입점과 전달 창 <span class="status">확인</span></h2>
+  <div class="flow"><strong>정해진 것.</strong> 상단 바 주 버튼 1개(<code>내보내기</code>) 규칙과 계정 메뉴의 <code>MCP AI 설정</code>은 유지하며, 현재 프레임 스냅샷(PNG+JSON) 또는 동기화된 MCP <code>revision</code>으로 전달한다.</div>
+  <div class="pick">다시 보기:
+    <select data-for="el-handoff">
+      <option value="A">후보 A — ‘내보내기’ 옆 보조 버튼 → 모달 창(파일/MCP 전환) (추천)</option>
+      <option value="B">후보 B — 기존 ‘내보내기’ 버튼 안에 탭 통합</option>
+      <option value="C">후보 C — 우측 속성 패널 하단 고정 섹션</option>
+    </select>
+  </div>
+  <div class="cands">
+    <!-- 후보 A -->
+    <article class="cand recommended" data-id="A">
+      <h3>후보 A — 보조 버튼 + 모달(파일/MCP) <span class="badge">추천</span></h3>
+      <div class="source-tag">참조: 기존 McpSettings 창 · Figma Export 모달 패턴 기반</div>
+      <div class="desk" data-desk="hnd-a">
+        <div class="d-topbar">
+          <span class="meta-sm">주문 목록 · default</span>
+          <span class="d-spacer"></span>
+          <button class="d-btn sec" data-toggle="mo-hnd-a">AI 구현 요청</button>
+          <button class="d-btn">내보내기</button>
+        </div>
+        <div class="d-body">
+          <div class="d-canvas">
+            <div class="d-board">
+              <strong style="font-size:10px">예약 목록 (수정됨)</strong>
+              <span class="meta-sm">‘주문’→‘예약’, 버튼 이동</span>
+              <button class="d-btn sec" data-toggle="mo-hnd-a">창 열기</button>
+            </div>
+          </div>
+          <div class="d-prop">속성 256px</div>
+          <div class="d-modal-bg on" id="mo-hnd-a">
+            <div class="d-modal">
+              <div class="d-row"><strong>AI 구현 요청</strong><span class="d-spacer"></span><button class="d-nav-btn" data-toggle="mo-hnd-a">×</button></div>
+              <div class="d-row">
+                <button class="d-chip on" data-open="m-file">파일 (PNG+JSON)</button>
+                <button class="d-chip" data-open="m-mcp">MCP 읽기</button>
+              </div>
+              <div class="scr" data-screen="m-file">
+                <span class="meta-sm"><strong>AI에게 보낼 구현 명령</strong> (여기에 적은 목표·범위가 외부 AI 지시 상단에 그대로 전달돼요)</span>
+                <div class="d-input">예약 관리 화면을 예약 목록 페이지에 구현해 주세요</div>
+                <span class="meta-sm">첨부: frame.png + scene.json</span>
+                <button class="d-btn">파일 저장 + 지시 복사</button>
+              </div>
+              <div class="scr hide" data-screen="m-mcp">
+                <span class="meta-sm"><strong>AI에게 보낼 구현 명령</strong> (외부 AI가 MCP로 아래 프레임을 읽고 구현할 지시)</span>
+                <span class="meta-sm">projectId · docId · rev 4 (동기화됨)</span>
+                <button class="d-btn">MCP 지시 복사</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>기존 <code>내보내기</code>(주 버튼 1개)는 즉시 다운로드를 유지하고, 바로 옆 보조 버튼 <code>AI 구현 요청</code>을 누르면 가운데 모달(≤560px)에서 목표 입력과 파일/MCP 전달을 선택합니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>편집 완료 → <code>AI 구현 요청</code> 클릭 → 목표·범위 입력 → 파일(PNG+JSON 저장+지시 복사) 또는 MCP(동기화·revision 확인 후 지시 복사) 실행.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>보기 전용·이력 미리보기·비교·내보내기 잠금 중에는 버튼 비활성.</li>
+        <li>MCP 탭에서 <code>dirty</code>/미게시 상태면 즉시 ‘동기화 후 다시 확인’ 안내 및 파일 경로 전환 제공.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>기존 1클릭 내보내기 유지 + 넉넉한 모달에서 미리보기·전문 확인 / 상단 바에 보조 버튼 1개 추가.</p>
+      <p><strong>추천 이유:</strong> 기존 내보내기 습관과 주 버튼 1개 디자인 규칙을 모두 지키며, MCP revision 검증 안내 공간이 충분합니다.</p>
+    </article>
+
+    <!-- 후보 B -->
+    <article class="cand" data-id="B">
+      <h3>후보 B — 기존 ‘내보내기’ 창에 탭 통합</h3>
+      <div class="source-tag">참조: macOS 내보내기 시트 패턴 기반</div>
+      <div class="desk" data-desk="hnd-b">
+        <div class="d-topbar"><span class="meta-sm">주문 목록</span><span class="d-spacer"></span><button class="d-btn" data-toggle="mo-hnd-b">내보내기 ▾</button></div>
+        <div class="d-body">
+          <div class="d-canvas"><div class="d-board"><span class="meta-sm">편집 캔버스</span></div></div>
+          <div class="d-modal-bg on" id="mo-hnd-b">
+            <div class="d-modal">
+              <div class="d-row"><button class="d-chip">PNG+JSON 저장</button><button class="d-chip on">AI 구현 요청</button></div>
+              <div class="d-input">목표 입력…</div>
+              <button class="d-btn" data-toggle="mo-hnd-b">실행</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>상단 바 버튼을 늘리지 않고 기존 <code>내보내기</code>를 눌렀을 때 모달을 열어 일반 저장과 AI 구현 요청을 탭으로 나눕니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p><code>내보내기</code> 클릭 → 모달 열림 → 탭 선택 → 저장 또는 요청 복사.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>기존 1클릭 PNG+JSON 다운로드가 2클릭으로 바뀌어 기존 E2E·단축키 흐름과 충돌 여지 발생.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>상단 바 최소 버튼 수 / 기존 1클릭 내보내기 속도와 하위 호환성 저하.</p>
+    </article>
+
+    <!-- 후보 C -->
+    <article class="cand" data-id="C">
+      <h3>후보 C — 우측 속성 패널 하단 고정</h3>
+      <div class="source-tag">참조: Webflow 인스펙터 하단 섹션 패턴 기반</div>
+      <div class="desk" data-desk="hnd-c">
+        <div class="d-topbar"><span class="meta-sm">주문 목록</span><span class="d-spacer"></span><button class="d-btn">내보내기</button></div>
+        <div class="d-body">
+          <div class="d-canvas"><div class="d-board"><span class="meta-sm">편집 캔버스</span></div></div>
+          <div class="d-prop" style="width:94px;color:var(--ink)">
+            <div class="meta-sm">위치 · 채우기</div>
+            <div class="d-div"></div>
+            <strong style="font-size:9px">AI 구현 요청</strong>
+            <div class="d-input" style="margin-top:3px">목표…</div>
+            <button class="d-btn" style="margin-top:4px;font-size:9px;width:100%">복사</button>
+          </div>
+        </div>
+      </div>
+      <p>모달을 띄우지 않고 우측 256px 속성 패널 맨 아래에 AI 구현 요청 구역을 고정해 둡니다.</p>
+      <span class="lbl">누르면 이렇게 이어져요</span>
+      <p>속성 패널 스크롤 → 목표 입력 → 복사 버튼 클릭.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span>
+      <ul>
+        <li>256px 폭에서 프레임 미리보기·파일/MCP 전환·복사 전문 확인이 매우 좁음.</li>
+      </ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span>
+      <p>모달 없는 즉시 입력 / 속성 패널 혼잡 및 전문 확인 가독성 하락.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===== 예외 상태 화면 ===== -->
+<section id="except">
+  <h2>잘 안 될 때 보이는 화면 (예외 상태 6종)</h2>
+  <div class="state" id="exTabs">
+    <button aria-pressed="true" data-ex="0">1. 카탈로그·원본 오류</button>
+    <button aria-pressed="false" data-ex="1">2. 빈 검색 결과</button>
+    <button aria-pressed="false" data-ex="2">3. 미지정 항목 AI 보완 확인 / 형식 오류</button>
+    <button aria-pressed="false" data-ex="3">4. 보기 전용·권한 없음</button>
+    <button aria-pressed="false" data-ex="4">5. MCP 미동기화 (dirty / revision 변경)</button>
+    <button aria-pressed="false" data-ex="5">6. 저장 실패·연타 차단</button>
+  </div>
+  <div class="ex-stage">
+    <div class="ex-box">
+      <div class="ex-code" data-excode></div>
+      <div class="ex-title" data-extitle></div>
+      <p class="ex-warn" data-exmsg></p>
+      <div class="d-row" style="margin-top:10px" data-exbtns></div>
+    </div>
+    <div class="ex-box">
+      <div class="ex-title">보존 · 차단 규칙 (명세 §4.1 · §6.3)</div>
+      <p data-exrule style="margin:4px 0 0;color:var(--muted);font-size:13px"></p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 명세 §8 정책 선택지 ===== -->
+<section id="policy">
+  <h2>명세 §8 구현 전 정책 선택 (확정 완료 · 2026-12-14)</h2>
+  <div class="wide">
+    <table>
+      <tr><th>항목</th><th>확정안</th><th>이유</th><th>비고</th></tr>
+      <tr><td><strong>P-1. 외부 AI 연계</strong></td><td>복사·파일 + 기존 MCP 읽기 <span class="st">확인</span></td><td>사용자 결정 (추천안 채택)</td><td>모델 무관 검증, 별도 키·비용 계약 없음</td></tr>
+      <tr><td><strong>P-2. 선택 저장 수명</strong></td><td>탭 메모리 + 명시적 JSON 저장/불러오기 <span class="st">확인</span></td><td>사용자 결정 (추천안 채택)</td><td>기존 프로젝트 DB/파일 형식 보존</td></tr>
+      <tr><td><strong>P-3. 화면 지원 폭</strong></td><td>데스크톱(1150px+) 유지, 빌더 내 390px 프리뷰만 분리 <span class="st">확인</span></td><td>사용자 결정 (추천안 채택)</td><td>현행 편집기 진입 정책 일치</td></tr>
+      <tr><td><strong>P-4. 카탈로그 콘텐츠</strong></td><td>검수된 자체 카탈로그 + 제한 슬롯 조립 <span class="st">확인</span></td><td>사용자 결정 (추천안 채택)</td><td>출시 전 호환성·상태 대응 검증</td></tr>
+      <tr><td><strong>P-5. 미지정 항목 동작 방식</strong></td><td>1순위 적재 템플릿 준수 → 2순위 미지정 시 시안 확인(비시안은 임의 보완 사실 명시) → 3순위 사용자 추가·수정 <span class="st">확인</span></td><td>사용자 결정</td><td>강압적 차단 대신 유연한 확인·보완 흐름</td></tr>
+    </table>
+  </div>
+</section>
+
+<!-- ===== 처음부터 끝까지 ===== -->
+<section id="fullflow">
+  <h2>처음부터 끝까지 이렇게 써요</h2>
+  <ol>
+    <li><strong>진입:</strong> 최근 항목(홈) 또는 편집기 좌측 사이드바에서 <code>템플릿</code>을 연다(편집기에서는 <code>leave()</code> 저장 flush 후 전환).</li>
+    <li><strong>탐색·적재:</strong> 3열 16:9 카드에서 검색·분류·필터·정렬로 찾는다. 바로 쓰려면 상세 → <code>편집기로 가져오기</code>, AI에게 선택을 맡기려면 카드 체크로 후보를 담는다.</li>
+    <li><strong>AI 조립(선택 위임 시):</strong> 선택함 → 디자인 조립 3분할에서 목적·테마·부품을 정해 <code>기획 요청 복사</code> → 외부 AI 응답 붙여넣기 → <code>validateChoice</code> 검증 통과 후 프리뷰 확인 → <code>편집기로 가져오기</code>.</li>
+    <li><strong>편집·구현 요청:</strong> 기존 프로젝트(새 파일 추가) 또는 새 프로젝트에서 문구·위치를 직접 수정한 뒤, 상단 보조 버튼 <code>AI 구현 요청</code>으로 현재 프레임 PNG+JSON 또는 동기화된 MCP <code>revision</code> 지시를 전달한다.</li>
+    <li><strong>규칙·패키지(단독 가능):</strong> 프로젝트 없이도 <code>AI 규칙</code>·<code>통합 내보내기</code>에서 모델별 규칙 파일과 <code>builder-config.json</code> 포함 ZIP을 생성·복사한다.</li>
+  </ol>
+</section>
+
+<!-- ===== 명세 패널 ===== -->
+<section id="spec">
+  <h2>명세 패널</h2>
+  <div class="wide">
+    <table>
+      <tr><th>요소</th><th>채택안(기본 선택)</th><th>차선</th><th>탈락안</th><th>이유</th><th>값</th><th>유저 플로우</th><th>상태</th></tr>
+      <tr data-el="el-nav"><td>1. 좌측 사이드바·전환</td><td>후보 A (탐색 224px + 편집기 44px 레일·덮개)</td><td>차선 없음</td><td>후보 B, 후보 C</td><td>사용자 결정</td><td>탐색 224px(1150대 192px) / 편집기 44px 레일+덮개</td><td>사이드바 → 편집기 접힘 → ☰ 덮개 → 복귀</td><td><span class="st">확인</span></td></tr>
+      <tr data-el="el-gallery"><td>2. 탐색·상세·적재</td><td>후보 A (3열 그리드 + 체크 + 본문 상세)</td><td>차선 없음</td><td>후보 B, 후보 C</td><td>사용자 결정</td><td>3열 16:9 카드, 카드 체크 분리, 본문 상세 전환</td><td>체크 → 선택함 증가 / 카드 → 상세 → ‹ 복원</td><td><span class="st">확인</span></td></tr>
+      <tr data-el="el-builder"><td>3. 조립·규칙/출력</td><td>후보 A (조립 시 3분할 전개)</td><td>차선 없음</td><td>후보 B, 후보 C</td><td>사용자 결정</td><td>조립 진입 시 3분할(1150대 우측 토글)</td><td>선택함 → 3분할 → 요청/검증 → 편집기 적용</td><td><span class="st">확인</span></td></tr>
+      <tr data-el="el-handoff"><td>4. AI 구현 요청</td><td>후보 A (보조 버튼 + 모달, AI 명령 안내 포함)</td><td>차선 없음</td><td>후보 B, 후보 C</td><td>사용자 결정 (+ 명령 안내 보강)</td><td>내보내기 옆 보조 버튼 + 모달(≤560px)</td><td>보조 버튼 → AI 명령 입력 → 파일/MCP 전달</td><td><span class="st">확인</span></td></tr>
+      <tr><td>색·곡률·글자 굵기</td><td>tokens.css modern 룩</td><td>—</td><td>—</td><td>DESIGN.md 불변식 1</td><td>3/6/9/9999px, 400·500, 순백 배경 금지</td><td>전 화면 공통 적용</td><td><span class="st">기본값(AI)</span></td></tr>
+    </table>
+  </div>
+</section>
+
+</main>
+
+<script>
+  function mark(el, id) {
+    el.querySelectorAll('.cand').forEach(function (c) {
+      c.classList.toggle('chosen', c.dataset.id === id);
+      var old = c.querySelector('.badge.adopted');
+      if (old) old.remove();
+      if (id && c.dataset.id === el.dataset.chosen) {
+        var s = document.createElement('span');
+        s.className = 'badge adopted';
+        s.textContent = '채택';
+        c.querySelector('h3').appendChild(s);
+      }
+    });
+    var sel = el.querySelector('select[data-for]');
+    if (sel && id) sel.value = id;
+  }
+  document.querySelectorAll('section.element').forEach(function (el) {
+    mark(el, el.dataset.chosen || '');
+    var sel = el.querySelector('select[data-for]');
+    if (sel) {
+      if (!el.dataset.chosen) sel.insertAdjacentHTML('afterbegin', '<option value="" selected>(아직 고르지 않음)</option>');
+      sel.addEventListener('change', function () { mark(el, sel.value || el.dataset.chosen); });
+    }
+  });
+
+  document.addEventListener('click', function (e) {
+    var pick = e.target.closest('[data-pick]');
+    if (pick) {
+      e.stopPropagation();
+      var on = pick.classList.toggle('on');
+      pick.textContent = on ? '✓' : '+';
+      var key = pick.dataset.pick;
+      var cnt = document.querySelectorAll('[data-pick="' + key + '"].on').length;
+      document.querySelectorAll('[data-count="' + key + '"]').forEach(function (el) { el.textContent = cnt; });
+      return;
+    }
+    var tog = e.target.closest('[data-toggle]');
+    if (tog) {
+      e.stopPropagation();
+      var target = document.getElementById(tog.dataset.toggle);
+      if (target) target.classList.toggle('on');
+      return;
+    }
+    var op = e.target.closest('[data-open]');
+    if (op) {
+      var desk = op.closest('.desk');
+      if (!desk) return;
+      var want = op.dataset.open;
+      var modal = op.closest('.d-modal');
+      var scope = modal || desk;
+      scope.querySelectorAll('[data-screen]').forEach(function (s) {
+        if (s.closest('.d-modal') === modal) s.classList.toggle('hide', s.dataset.screen !== want);
+      });
+      if (op.classList.contains('d-tab') || op.classList.contains('d-chip')) {
+        op.parentElement.querySelectorAll('.d-tab,.d-chip').forEach(function (b) { b.classList.toggle('on', b === op); });
+      }
+    }
+  });
+
+  var exList = [
+    {
+      code: 'CATALOG_INVALID / SOURCE_INVALID',
+      title: '템플릿을 열 수 없어요',
+      msg: '선택한 템플릿 원본 형식이 손상되었거나 버전이 맞지 않아요. 다른 정상 템플릿은 계속 이용할 수 있어요.',
+      btns: ['다시 읽기', '목록으로'],
+      rule: '손상된 화면을 임의 변환하지 않고 차단한다. 썸네일만 실패하면 제목과 대체 그림을 유지한다.'
+    },
+    {
+      code: 'EMPTY_RESULT',
+      title: '조건에 맞는 템플릿이 없어요',
+      msg: '검색어 또는 필터 조건에 일치하는 항목이 0건이에요. 이미 선택함에 담은 후보는 그대로 유지돼요.',
+      btns: ['조건 초기화'],
+      rule: '숨겨진 선택함 항목을 삭제하지 않는다. 결과 0건에서도 1280/1150 레이아웃 틀을 유지한다.'
+    },
+    {
+      code: 'PARTIAL_FIT / AI 보완 확인 (또는 INVALID_RESPONSE)',
+      title: '적재 목록에 없는 항목이 있어 AI가 임시로 보완했어요',
+      msg: '1순위 적재 템플릿(예약 목록·검색)은 그대로 적용했어요. 목록에 없던 ‘날짜 필터’는 설명이 없어 AI가 임의로 구성했어요. 이대로 편집기로 가져가 수정하거나 후보를 추가할 수 있어요.',
+      btns: ['확인 후 편집기로 가져오기', '후보 추가하기', '다시 요청'],
+      rule: '적재된 템플릿 준수가 1순위다. 미지정 항목은 임의 보완 사실을 표시해 사용자 확인을 받고, 비시안 사용자에게는 AI가 결과에 임의 보완 사실을 설명하도록 지시한다. 단, 스키마 손상·오래된 요청·잠긴 규칙 위반·원시 스크립트 주입은 차단한다.'
+    },
+    {
+      code: 'TARGET_UNAVAILABLE / READ_ONLY',
+      title: '편집 가능한 프로젝트를 선택해 주세요',
+      msg: '보기 전용 프로젝트·이력 미리보기·비교·협업 차단 중인 대상에는 시안을 추가하거나 구현 요청을 만들 수 없어요.',
+      btns: ['새 프로젝트 만들기', '다른 대상 선택'],
+      rule: '계정 교체·권한 철회 시 이전 계정 이름/ID 노출을 차단하고 신규 파일 생성 0건을 보장한다.'
+    },
+    {
+      code: 'SYNC_PENDING / REVISION_CHANGED',
+      title: '동기화가 끝난 뒤 MCP 지시를 만들 수 있어요',
+      msg: '아직 클라우드에 올라가지 않은 변경(dirty)이 있거나 서버 revision이 바뀌었어요. 동기화 후 다시 확인하거나 파일(PNG+JSON) 경로로 전달하세요.',
+      btns: ['동기화 후 다시 확인', '파일(PNG+JSON)로 전달'],
+      rule: '이전 MCP 본문을 무효화하고 최신본으로 임의 진행하지 않는다. 자동 덮어쓰기 금지.'
+    },
+    {
+      code: 'SAVE_FAILED / QUOTA / 중복 클릭',
+      title: '저장하지 못했어요',
+      msg: '저장 공간 부족 또는 충돌로 새 시안을 추가하지 못했어요. 처리 중 중복 클릭은 잠금으로 1회만 실행돼요.',
+      btns: ['다시 시도', '취소'],
+      rule: '실패 시 부분 프레임 0건, 기존 파일·선택본 보존. 커밋 후 화면 이동 시 중복 재시도 금지.'
+    }
+  ];
+  function showEx(i) {
+    var d = exList[i];
+    document.querySelector('[data-excode]').textContent = d.code;
+    document.querySelector('[data-extitle]').textContent = d.title;
+    document.querySelector('[data-exmsg]').textContent = d.msg;
+    document.querySelector('[data-exrule]').textContent = d.rule;
+    var box = document.querySelector('[data-exbtns]');
+    box.innerHTML = '';
+    d.btns.forEach(function (t, idx) {
+      var b = document.createElement('button');
+      b.className = idx === 0 ? 'd-btn' : 'd-btn sec';
+      b.textContent = t;
+      box.appendChild(b);
+    });
+  }
+  showEx(0);
+  document.querySelectorAll('#exTabs button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('#exTabs button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      showEx(+b.dataset.ex);
+    });
+  });
+</script>
+</body>
+</html>
