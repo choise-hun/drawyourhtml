@@ -63,6 +63,7 @@
 | `backend/src/main/kotlin/dyh/mcp/McpTools.kt` | a | 수정 | §3.3 단일 도구 목록, 분기 삭제 |
 | `backend/src/main/kotlin/dyh/mcp/McpServer.kt` | a | 수정 | `INSTRUCTIONS` 하나(§3.5), `isProjectPat` 분기 3곳 삭제 |
 | `backend/src/main/kotlin/dyh/workspace/WorkspaceService.kt` | a | 수정 | `projectConnection`·`projectConnectionContext` 삭제, `saveFrame(projectTokenId)` → `strictReplay: Boolean` |
+| `backend/src/main/kotlin/dyh/workspace/WorkspaceModels.kt` | a | 수정 | 위 프로젝트 연결 전용 응답 DTO 삭제 |
 | `backend/src/main/kotlin/dyh/mcp/publish/PublishQueue.kt`·`PublishWriter.kt`·`PublishWorker.kt` | a | 수정 | §3.4 사용자 키 큐 |
 | `backend/src/main/resources/mcp/SKILL.md` | a | 교체 | §4 |
 | `backend/src/test/kotlin/dyh/mcp/{McpApiTest,TokenApiTest,McpTestSupport}.kt`, `mcp/publish/PublishQueueTest.kt`, `api/ErrorFormatTest.kt` | a | 수정 | §7 B표 |
@@ -86,7 +87,7 @@
 | --- | --- | --- |
 | `POST/GET /api/v1/mcp/tokens`, `DELETE /api/v1/mcp/tokens/{id}` | JWT 전용 | 없음(T1~T3, 활성 10개 `TOKEN_LIMIT` 유지) |
 | `POST /mcp` | `dyh_pat_` 전용 | 단일 도구·지침 |
-| `GET /mcp`, `DELETE /mcp` | — | 405 유지(C4) |
+| `GET /mcp`, `DELETE /mcp` | `dyh_pat_` 전용 | 인증 후 405 유지(C4) |
 | `GET /SKILL.md` | 없음 | 내용 교체 |
 
 삭제: `POST /setup-tickets`, `POST /setup-tickets/redeem`, `POST /project-setup-tickets`, `GET /project-setup-tickets/{id}`, `GET /project-connections`.
@@ -267,7 +268,7 @@ publish_design 접수(PublishQueue.call, 트랜잭션 1개)
 
 ## 8. 체크리스트·하네스
 
-- [ ] 이전 방식 식별자 0건 — `git grep -nE "dyh_ppat_|dyh_ptkt_|dyh_tkt_|project-setup-tickets|project-connections|setup-tickets|AgentConnections|isProjectPat|ProjectMcpSettings|codex-project-mcp" -- . ':!backend/src/main/resources/db/migration/V4__mcp.sql' ':!backend/src/main/resources/db/migration/V6__agent_connections.sql' ':!backend/src/main/resources/db/migration/V7__agent_publish.sql' ':!backend/src/main/resources/db/migration/V10__single_mcp_server.sql' ':!개발산출물' ':!.team_docs'` — 기대: 출력 없음
+- [ ] 이전 방식 식별자 0건 — `git grep -nE "dyh_ppat_|dyh_ptkt_|dyh_tkt_|project-setup-tickets|project-connections|setup-tickets|AgentConnections|isProjectPat|ProjectMcpSettings|codex-project-mcp" -- . ':!backend/src/main/resources/db/migration/V4__mcp.sql' ':!backend/src/main/resources/db/migration/V6__agent_connections.sql' ':!backend/src/main/resources/db/migration/V7__agent_publish.sql' ':!backend/src/main/resources/db/migration/V10__single_mcp_server.sql' ':!backend/src/test/kotlin/dyh/mcp/TokenApiTest.kt' ':!backend/src/test/kotlin/dyh/mcp/McpApiTest.kt' ':!개발산출물' ':!.team_docs'` — 기대: 출력 없음. 두 테스트 파일은 이력 픽스처와 삭제 여부 단언에서 해당 식별자를 의도적으로 사용한다.
 - [ ] 백엔드 — `cd backend && ./gradlew test --no-daemon` — 기대 `BUILD SUCCESSFUL`
 - [ ] 프런트 — `npm test`, `npm run test:e2e` — 기대 실패 0
 - [ ] `H-ARCH-10` 문구: 별칭 `drawyourhtml` 하나로 수정
