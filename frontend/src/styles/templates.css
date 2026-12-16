@@ -1,0 +1,154 @@
+/* TPL-1a 작업 공간 이동(시안 정할 것 1 후보 A): 탐색 224px(1150px대 192px) 고정, 편집기 44px 레일 + 덮개 224px */
+.ws-nav {
+  position: absolute;
+  /* 전역 nav(캔버스 도구 막대)의 떠 있는 판 모양을 되돌린다 */
+  top: 40px;
+  bottom: 0;
+  left: 0;
+  transform: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 224px;
+  padding: 24px 12px 12px;
+  overflow-y: auto;
+  background: var(--frost);
+  border: 0;
+  border-right: 1px solid var(--seam);
+  border-radius: 0;
+  box-shadow: none;
+}
+.ws-nav.rail {
+  width: 44px;
+  align-items: center;
+  padding: 8px 0;
+  overflow: visible;
+}
+/* 숨은 동안에도 편집 영역 폭이 같도록 레일 자리는 항상 비워 둔다(캔버스 재맞춤 없음) */
+.editor-area {
+  margin-left: 44px;
+}
+.collaboration-offline {
+  left: 44px;
+}
+.home,
+.templates {
+  left: 224px;
+}
+@media (max-width: 1279px) {
+  .ws-nav {
+    width: 192px;
+  }
+  .home,
+  .templates {
+    left: 192px;
+  }
+}
+.ws-nav .ws-search {
+  flex: none;
+  width: 100%;
+  margin-bottom: 12px;
+}
+.ws-nav .ws-item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+}
+.ws-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-nav .ws-item:hover:not([aria-disabled='true'], [aria-current='page']) {
+  background: var(--panel);
+  border-color: transparent;
+}
+.ws-nav .ws-item[aria-current='page'] {
+  font-weight: 500;
+  background: var(--paper);
+  border-color: var(--seam);
+}
+.ws-nav [aria-disabled='true'] {
+  color: var(--muted);
+  cursor: default;
+}
+.ws-nav .ws-item:focus-visible,
+.ws-nav .tb-icon:focus-visible {
+  outline: 2px solid var(--strong);
+  outline-offset: -2px;
+}
+.ws-line {
+  flex: none;
+  width: 100%;
+  height: 1px;
+  margin: 8px 0;
+  background: var(--seam);
+  border: 0;
+}
+.ws-projects {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ws-hint {
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ws-over {
+  position: absolute;
+  /* 시안 파일 줄(5) 위, 계정 메뉴(7)·대화상자(10) 아래 */
+  z-index: 6;
+  top: 0;
+  bottom: 0;
+  left: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 224px;
+  padding: 8px 12px 12px;
+  overflow-y: auto;
+  background: var(--lit);
+  border-right: 1px solid var(--seam);
+}
+.ws-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 8px;
+}
+.ws-head strong {
+  font-weight: 500;
+}
+/* 템플릿 화면 틀(목록은 TPL-1b). 기준선은 최근 항목과 같다 */
+.templates {
+  position: absolute;
+  z-index: 1;
+  top: 40px;
+  right: 0;
+  bottom: 0;
+  padding: 24px 32px 32px;
+  overflow: auto;
+  background: var(--frost);
+}
+.templates h1 {
+  color: var(--muted);
+}
+.templates .home-empty {
+  margin-top: 24px;
+}

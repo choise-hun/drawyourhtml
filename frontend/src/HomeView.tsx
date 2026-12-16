@@ -1,6 +1,6 @@
 // F6-1 Home 프로젝트 허브(명세 §3.4·§3.5, D4·D5, 시안 Home 그리드/리스트·카드 메뉴·원격 열기 중/실패·R1 실패·빈 결과).
 // 목록은 세션의 `listing`(현재 계정의 보이는 설치 프로젝트 + 원격 전용)으로 만든다. 열기·이름·삭제·올리기는 App이 처리한다.
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Menu, type MenuEntry } from './ProjectMenu';
 import { Icon, Svg } from './TopTabBar';
 import type { Listing } from './store/session';
@@ -55,6 +55,8 @@ export function HomeView({
   locked,
   canDelete,
   uploading,
+  query,
+  onResetQuery,
   onNew,
   onOpen,
   onRename,
@@ -74,6 +76,9 @@ export function HomeView({
   locked: boolean;
   canDelete: boolean;
   uploading: boolean;
+  /** 사이드바 검색어(TPL-1a): 프로젝트명만 찾는다 */
+  query: string;
+  onResetQuery: () => void;
   onNew: () => void;
   onOpen: (id: string) => void;
   onRename: (id: string, returnTo: HTMLElement | null) => void;
@@ -82,12 +87,10 @@ export function HomeView({
   onRetryList: () => void;
   onShare: (id: string, trigger: HTMLElement | null) => void;
 }) {
-  const [query, setQuery] = useState(''),
-    [scope, setScope] = useState<Scope>('all'),
+  const [scope, setScope] = useState<Scope>('all'),
     [sort, setSort] = useState<Sort>('updated'),
     [mode, setMode] = useState<Mode>('grid');
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; returnTo: HTMLElement | null } | null>(null);
-  const search = useRef<HTMLInputElement>(null);
   // 렌더 때 정규화: 로그아웃하면 범위 필터가 사라지므로 '모든 프로젝트'로 본다.
   const shownScope: Scope = signedIn ? scope : 'all';
   const q = query.trim().toLowerCase();
@@ -242,7 +245,7 @@ export function HomeView({
   return (
     <section className="home" aria-labelledby="home-title" data-canvas-keys="off">
       <div className="home-head">
-        <h1 id="home-title" data-align-group="homeHead:center-y@1150;homeLeft:left">
+        <h1 id="home-title" tabIndex={-1} data-align-group="homeHead:center-y@1150;homeLeft:left">
           프로젝트
         </h1>
         <button className="primary main" disabled={locked} data-align-group="homeHead:center-y@1150" onClick={onNew}>
@@ -250,19 +253,8 @@ export function HomeView({
         </button>
       </div>
       <div className="home-tool">
-        <label className="home-search" data-align-group="homeTool:center-y@1150;homeLeft:left">
-          <Svg small>{Icon.search}</Svg>
-          <input
-            ref={search}
-            type="search"
-            aria-label="프로젝트 검색"
-            placeholder="프로젝트 검색"
-            value={query}
-            onChange={(ev) => setQuery(ev.target.value)}
-          />
-        </label>
         {signedIn && (
-          <div className="pill-seg" role="group" aria-label="범위" data-align-group="homeTool:center-y@1150">
+          <div className="pill-seg" role="group" aria-label="범위" data-align-group="homeTool:center-y@1150;homeLeft:left">
             {(
               [
                 ['all', '모든 프로젝트'],
@@ -280,7 +272,7 @@ export function HomeView({
           className="home-sort"
           aria-label="정렬"
           value={sort}
-          data-align-group="homeTool:center-y@1150"
+          data-align-group={'homeTool:center-y@1150' + (signedIn ? '' : ';homeLeft:left')}
           onChange={(ev) => setSort(ev.target.value as Sort)}
         >
           <option value="updated">마지막으로 수정됨</option>
@@ -307,9 +299,8 @@ export function HomeView({
           <p>일치하는 프로젝트가 없어요</p>
           <button
             onClick={() => {
-              setQuery('');
               setScope('all');
-              search.current?.focus();
+              onResetQuery();
             }}
           >
             검색 초기화

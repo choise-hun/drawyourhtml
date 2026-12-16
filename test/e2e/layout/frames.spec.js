@@ -47,7 +47,7 @@ for (const width of [390, 768, 1150, 1280]) {
     } else {
       const bar = await page.locator('.frames').boundingBox();
       expect(bar.height).toBe(44);
-      expect(bar.width).toBe(width);
+      expect(bar.width).toBe(width - 44); // TPL-1a 작업 공간 레일 44px
       const left = await page.locator('.layers').boundingBox();
       const right = await page.locator('.properties').boundingBox();
       expect(left.y).toBe(right.y);
@@ -200,8 +200,9 @@ for (const width of [390, 768, 1150, 1280]) {
     await expect.poll(async () => (await hook(page, 'viewState')).centered).toBe(true);
     const stage = await page.locator('.stage').boundingBox();
     const bar = await page.locator('.frames').boundingBox();
-    expect(stage.x).toBe(0);
-    expect(stage.width).toBe(width);
+    // 미리보기에서도 작업 공간 레일 44px은 남는다(TPL-1a)
+    expect(stage.x).toBe(44);
+    expect(stage.width).toBe(width - 44);
     expect(stage.y).toBe(bar.y + bar.height);
     const action = await page.locator('.preview-frame .action').first().boundingBox();
     expect(action.x).toBeGreaterThan(stage.x);

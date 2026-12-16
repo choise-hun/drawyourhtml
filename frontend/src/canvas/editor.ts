@@ -122,15 +122,7 @@ export class Editor {
     // Fabric finalizes the current transform after firing object:modified.
     // Rebuilding the selection inside that event would recursively finalize it.
     c.on('object:modified', () => queueMicrotask(() => this.capture()));
-    c.on('text:editing:exited', ({ target }) => {
-      const n = this.nodes.find((n) => n.id === target.dyh?.id);
-      if (
-        n?.text &&
-        target instanceof Textbox &&
-        n.text.content !== target.text
-      )
-        this.update(n.id, { text: { ...n.text, content: target.text } });
-    });
+    c.on('text:editing:exited', ({ target }) => this.commitText(target));
     c.on('mouse:dblclick', ({ e, target }) => {
       if (this.locked || this.readonly) return;
       // 묶음 안 요소 더블클릭 = 그 요소만 선택. 이미 그 요소만 골랐으면 기존 글자 편집으로 넘어간다.
@@ -519,6 +511,21 @@ export class Editor {
     this.setTool(this.tool);
   }
   private refit = false;
+  private commitText(target: FabricObject) {
+    const n = this.nodes.find((n) => n.id === target.dyh?.id);
+    if (n?.text && target instanceof Textbox && n.text.content !== target.text)
+      this.update(n.id, { text: { ...n.text, content: target.text } });
+  }
+  /**
+   * 코드에서 캔버스 글자 편집을 확정한다. `exitEditing()`은 종료 이벤트 안에서 다시 그려 떼어 낸 글자 객체를
+   * Fabric이 이어서 쓰다 예외를 내므로, 이벤트 없이 끝낸 뒤 한 번만 기록한다.
+   */
+  finishText() {
+    const active = this.canvas.getActiveObject();
+    if (!(active instanceof Textbox) || !active.isEditing) return;
+    active.exitEditingImpl();
+    this.commitText(active);
+  }
   /**
    * 미리보기 읽기 전용을 켜고 끈다(F4-3 §1). 켤 때는 진행 중인 글자 편집을 먼저 확정한 뒤(저장 대상 편집 1건)
    * 선택·핸들·그리던 마스킹을 지운다. 모드 전환 자체는 리프·이력을 바꾸지 않는다.
@@ -526,8 +533,7 @@ export class Editor {
   setReadonly(on: boolean) {
     if (this.readonly === on) return;
     if (on) {
-      const active = this.canvas.getActiveObject();
-      if (active instanceof Textbox && active.isEditing) active.exitEditing();
+      this.finishText();
       this.endPan();
       this.pan = undefined;
       this.canvas.discardActiveObject();

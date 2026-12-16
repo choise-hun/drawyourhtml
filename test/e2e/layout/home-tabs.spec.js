@@ -164,7 +164,8 @@ for (const width of [1150, 1280]) {
     await expect(cards).toHaveCount(6);
     const boxes = await cards.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()));
     const cols = new Set(boxes.filter((b) => Math.abs(b.top - boxes[0].top) < 1).map((b) => Math.round(b.left))).size;
-    expect(cols).toBe(width === 1150 ? 4 : 5);
+    // TPL-1a 사이드바(1150: 192px, 1280: 224px)만큼 본문이 줄어 한 열씩 적다
+    expect(cols).toBe(width === 1150 ? 3 : 4);
     await ok(page, width);
     await page.screenshot({ path: info.outputPath('home-grid.png') });
 
