@@ -19,7 +19,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | TPL-0 | 명세 검토(P1~P7 대조) 및 화면 시안 확정 | 시니어 | `명세/TPL_템플릿_AI_통합_구현명세.md`, `DESIGN.md` | `결과/TPL_명세검토_시안확정.md`, `시안/TPL_시안.html` | P1~P7 검증, 시안·§8 확정 반영, PR·CI 통과 | 높음 | **완료 (PR #57)** |
 | TPL-1a | 좌측 사이드바·홈/템플릿/편집기 전환·`nonEditor` 가드 | 시니어 직접 구현 | `진행_TPL.md`, `명세/TPL_템플릿_AI_통합_구현명세.md` §2·§7, `시안/TPL_시안.html` | `결과/TPL-1a_사이드바_전환.md` | V1 통과(저장 실패 유지, 숨은 캔버스 `inert`/단축키 차단, 44px 레일+덮개) | 높음 | **완료 (PR #58)** |
-| TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | **4단계 진행 중 (PR·CI 대기)** |
+| TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | **완료 (PR #59)** |
 | TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | 대기 |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | 대기 |
 | TPL-2a~c | 선택함·테마 프리셋·기획/초안 요청(`partial_fit` 3단계)·조립 프리뷰 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§4 | `결과/TPL-2_AI조립.md` | V7~V9·V12 통과(1순위 적재 준수, 미지정 보완 확인) | 높음 | 대기 |
@@ -122,12 +122,13 @@
 
 **미실행:** 전체 회귀(`TPL-1d`에서 일괄), 전체 `npm test`, `canvas`·`cloud`·`parts`·`editor` 등 나머지 E2E, 배포 호스팅에서의 `/templates/` 응답, 실제 클라우드 계정 전환, mac·Safari, 변이 검사, 다른 모델의 적대적 리뷰. 동작 상세의 그림 제거·적용 대상 한글 표기는 114건 실행에 포함됐다.
 
-**4단계 주니어 마감 (2026-12-16, 진행 중):**
-- `npx tsc --noEmit`(오류 0), `node --test test/design_rules.test.js test/guardrail_checklist.test.js`(9 통과), `npm run build`(성공), 타깃 E2E(`templates-gallery`·`layout/templates-gallery`·`templates-nav` 17 passed) 재확인 완료.
+**4단계 주니어 마감 (2026-12-16, PR #59):**
+- `feat`(`7968dda`)·`test`(`8275b8f`)·`docs`(`88cb1e8`) 커밋 분리·push 후 PR #59 생성.
+- `pr-wait.sh 59` 기준 체크 20/20 통과, `chatgpt-codex-connector[bot]` P2 지적 4건 확인(선택 필드 검증 누락, 덮어쓴 히스토리 슬롯 화살표, 제목 포커스 스크롤 덮어쓰기, 전량 손상 시 경고 배너 누락) → 4건 모두 수정·회귀 테스트 추가 후 `tsc`/`design_rules`·`guardrail_checklist`(9건)/`build`/타깃 E2E(19 passed, 8.8s) 통과.
 
 ## 4. 다음 세션 시작 지시
 
-- **선행 조건:** PR 머지 확인 및 `main` 안전 동기화(`git status --short` 확인 후 `git checkout main; git pull --ff-only`).
+- **선행 조건:** PR #59 머지 확인 및 `main` 안전 동기화(`git status --short` 확인 후 `git checkout main; git pull --ff-only`).
 - **다음 작업:** `TPL-1c` 시니어 직접 구현(화면·파츠 원본 적재 및 기존 세션 비파괴 추가, `?deviceFiles=1`). 전체 회귀는 `TPL-1d`의 4단계에서 일괄 실행한다.
 
 ```text
