@@ -20,7 +20,7 @@
 | TPL-0 | 명세 검토(P1~P7 대조) 및 화면 시안 확정 | 시니어 | `명세/TPL_템플릿_AI_통합_구현명세.md`, `DESIGN.md` | `결과/TPL_명세검토_시안확정.md`, `시안/TPL_시안.html` | P1~P7 검증, 시안·§8 확정 반영, PR·CI 통과 | 높음 | **완료 (PR #57)** |
 | TPL-1a | 좌측 사이드바·홈/템플릿/편집기 전환·`nonEditor` 가드 | 시니어 직접 구현 | `진행_TPL.md`, `명세/TPL_템플릿_AI_통합_구현명세.md` §2·§7, `시안/TPL_시안.html` | `결과/TPL-1a_사이드바_전환.md` | V1 통과(저장 실패 유지, 숨은 캔버스 `inert`/단축키 차단, 44px 레일+덮개) | 높음 | **완료 (PR #58)** |
 | TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | **완료 (PR #59)** |
-| TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | **구현 완료 · 4단계 대기** |
+| TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | **완료 (PR #60)** |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | 대기 |
 | TPL-2a~c | 선택함·테마 프리셋·기획/초안 요청(`partial_fit` 3단계)·조립 프리뷰 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§4 | `결과/TPL-2_AI조립.md` | V7~V9·V12 통과(1순위 적재 준수, 미지정 보완 확인) | 높음 | 대기 |
 | TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
@@ -161,17 +161,21 @@
 
 **미실행:** 전체 회귀(`TPL-1d` 4단계에서 일괄), 전체 `npm test`, `canvas`·`cloud`·`editor` 등 나머지 E2E, 로그인 상태의 표준 시안 동기화와 협업(editor 역할) 대상, 배포 호스팅의 `/templates/sources/` 응답, 실제 클라우드 계정, mac·Safari, 다른 모델의 적대적 리뷰.
 
+**4단계 주니어 마감 (2026-12-16, PR #60):**
+- `feat`(`901465e`)·`test`(`13a85d1`)·`docs`(`2ec0118`) 커밋 분리·push 후 PR #60 생성.
+- 초기 CI(`2ec0118`)에서 `E2E (Playwright) (15)`(`templates-gallery.spec.js:95` 스크롤 복원 400 vs 0 레이스) 실패 및 `chatgpt-codex-connector[bot]` P2 지적 1건(`App.tsx:1329`, `addPart` 트랜잭션 취소 시그널 미전달) 확인.
+- `Gallery.tsx` `openItem`에서 `box.current?.scrollTop` 즉시 저장 및 `App.tsx`→`Session.addPart`→`Sync.addPart`/`DB.putPart` 취소 시그널 전파 수정 + 회귀 테스트 추가 후 `tsc`/`design_rules`·`guardrail_checklist`(9건)/`build`/타깃 E2E(23 passed, 21.8s) 통과.
+- 수정 커밋(`9c49929`) push 후 `pr-wait.sh 60` 기준 체크 20/20 통과, 미해결 리뷰 지적 판정 완료.
+
 ## 4. 다음 세션 시작 지시
 
-- **다음 작업:** `TPL-1c` 주니어 4단계 마감(최소 step). 그 PR이 머지되면 `TPL-1d` 시니어 구현(전체 회귀는 `TPL-1d` 4단계에서 일괄).
+- **다음 작업:** PR #60 머지 확인 및 `main` 동기화 후 `TPL-1d` 시니어 직접 구현(편집기 `AI 구현 요청` 모달, 전체 회귀는 `TPL-1d` 4단계에서 일괄).
 
 ```text
-# Gemini(주니어) — TPL-1c 4단계 문서·PR/CI 마무리
-AGENTS.md와 .team_docs/프롬프트_템플릿_4단계.md §4를 따른다. 마감 종류: 최소 step(전체 회귀는 하지 않는다).
-목표: step/TPL-1c의 미커밋 변경(진행_TPL.md §3-3)을 커밋·push하고 main 대상 PR의 CI·리뷰까지 마친다.
-기준: 개발산출물/진행_TPL.md §3-3, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §6.1
-선행 조건: PR #59 머지 반영 완료(기준 d4f57dc). git status로 §3-3의 변경 파일과 같은지 확인한다.
-범위: 결과 파일 개발산출물/결과/TPL-1c_편집기_가져오기.md 작성, 타당한 리뷰 지적 수정과 타깃 재검증. TPL-1d·TPL-2 구현은 하지 않는다.
-완료 기준: bash ~/config/bin/pr-wait.sh <PR 번호>로 최신 커밋 CI와 리뷰를 확인하고 판정을 기록한다.
-Git 처리: feat·test·docs 커밋 분리 → push → PR 생성. 머지는 사용자.
+# Claude(시니어) — TPL-1d 직접 구현 (편집기 AI 구현 요청 모달)
+AGENTS.md와 .team_docs/협업_시니어주니어.md를 따른다.
+선행 조건: PR #60 머지 확인 및 git checkout main; git pull --ff-only 동기화 후 step/TPL-1d 브랜치를 생성한다.
+목표: 편집기 내 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기, dirty/revision 차단, AI 명령 안내 문구)을 구현하고 타깃 테스트(V5·V6·V7)를 통과시킨다.
+기준: 개발산출물/진행_TPL.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §6.2·§6.3, 개발산출물/시안/TPL_시안.html
+완료 기준: 타깃 테스트 통과, 변경 파일·실행 결과를 진행_TPL.md에 기록하고 주니어 4단계(중간 step 끝 — 전체 회귀 포함) 시작 멘트를 작성한다. 커밋·push·PR·전체 회귀는 하지 않는다.
 ```

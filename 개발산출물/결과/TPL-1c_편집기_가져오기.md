@@ -3,7 +3,7 @@
 - **일시:** 2026-12-16
 - **담당:** 시니어 직접 구현 + 주니어(Gemini) 4단계 마감
 - **기준 커밋:** `main` (`d4f57dc`, PR #59 머지 반영)
-- **작업 브랜치:** `step/TPL-1c` (`main` 대상)
+- **작업 브랜치 / PR:** `step/TPL-1c` / [#60](https://github.com/choise-hun/drawyourhtml/pull/60) (`main` 대상)
 
 ## 1. 변경 파일
 
@@ -12,8 +12,11 @@
   - `frontend/src/templates/Gallery.tsx`, `frontend/src/templates/catalog.ts`
   - `frontend/src/templates/importTemplate.ts`(신규), `frontend/src/templates/ImportTarget.tsx`(신규), `frontend/src/templates/SourcePreview.tsx`(신규)
   - `frontend/public/templates/sources/*.html` 8개(신규: `card-list.html`, `data-table.html`, `help-document.html`, `mobile-checkout.html`, `order-list.html`, `reservation-list.html`, `search-bar.html`, `service-landing.html`)
+- **4단계 리뷰·CI 수정:**
+  - `frontend/src/store/db.ts`, `frontend/src/cloud/sync.ts`, `frontend/src/store/session.ts`, `frontend/src/App.tsx` (`addPart` / `putPart` 취소 시그널 전파 및 트랜잭션 abort)
+  - `frontend/src/templates/Gallery.tsx` (`openItem` 시 `box.current?.scrollTop` 즉시 반영으로 `onScroll` 비동기 레이스 제거)
 - **테스트:**
-  - `test/e2e/templates-import.spec.js`(신규)
+  - `test/e2e/templates-import.spec.js`(신규, 4단계 파츠 트랜잭션 취소 회귀 테스트 1건 추가)
   - `test/e2e/layout/templates-gallery.spec.js`
 - **명세·진행:**
   - `개발산출물/명세/화면계약_TPL_템플릿_탐색.md`
@@ -42,6 +45,9 @@
 ### 4단계 주니어 검증
 - `git diff --check`: 출력 없음
 - `npx tsc --noEmit`: 오류 0
+- `node --test test/design_rules.test.js test/guardrail_checklist.test.js`: **9 pass / 0 fail**
+- `npm run build`: 성공 (`vite build frontend` 207ms, 기존 500kB 청크 경고)
+- `$env:PW_PORT='3201'; npx playwright test test/e2e/templates-import.spec.js test/e2e/templates-gallery.spec.js test/e2e/parts.spec.js`: **23 passed (21.8s)** (파츠 저장 트랜잭션 취소 회귀 1건 포함)
 
 ### 흐름 점검 (F1~F5)
 - 카드 → `편집기로 가져오기` → 프로젝트 선택으로 새 파일이 열리며, 실패·취소 시 템플릿 상세에 머무르고 창을 닫으면 호출 버튼으로 초점이 복귀함(시니어 로컬 확인 및 E2E V3·V4·V7).
@@ -52,4 +58,9 @@
 
 ## 4. PR · CI · 리뷰 판정
 
-- PR 생성 후 CI·리뷰 확인 예정
+- **PR:** [#60](https://github.com/choise-hun/drawyourhtml/pull/60) (`step/TPL-1c` → `main`)
+- **CI 결과:**
+  - 초기 커밋(`2ec0118`): 18/20 통과, `E2E (Playwright) (15)`(`templates-gallery.spec.js:95` 스크롤 복원 400 vs 0 레이스) 및 `CI ok` 실패 → `Gallery.tsx` `openItem`에서 `box.current?.scrollTop` 즉시 저장으로 수정.
+  - 수정 커밋(`9c49929`): **20/20 통과** (`pr-wait.sh 60` 확인).
+- **에이전트 리뷰 판정 (`chatgpt-codex-connector[bot]` `@2ec0118`, 1건 타당 → 반영 완료):**
+  1. `frontend/src/App.tsx:1329` (P2, `outdated`) — 파츠 저장 트랜잭션 진행 중 취소/뒤로 가기 시 `closeImport()`가 `job`을 중단해도 `ps.addPart()`에 `signal`이 전달되지 않아 로컬 `putPart()` 및 클라우드 `sync.addPart()`가 커밋·업로드 대기 큐에 적재될 수 있음 → **반영(`9c49929`):** `App.tsx` → `Session.addPart` → `Sync.addPart` / `DB.putPart`로 `AbortSignal`을 전달해 커밋 전 트랜잭션을 중단하도록 수정하고, 회귀 E2E(`test/e2e/templates-import.spec.js`) 추가 후 통과 확인.
