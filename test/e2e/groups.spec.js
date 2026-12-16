@@ -15,9 +15,9 @@ const groupOf = async (p) =>
 const panel = (p) => p.locator('.properties');
 const layer = (p, name) => p.locator('.layer').filter({ hasText: name });
 
-/** 무대 1272px → 390px 보드 폭 맞춤 = 정확히 2배. 씬 좌표 → 화면 좌표 함수를 돌려준다. */
+/** 뷰포트 1316px(레일 44 + 패널 460) → 무대 812px, 390px 보드 폭 맞춤 = 정확히 2배. 씬 좌표 → 화면 좌표 함수를 돌려준다. */
 async function setup(page) {
-  await page.setViewportSize({ width: 1272, height: 800 });
+  await page.setViewportSize({ width: 1316, height: 800 });
   await page.goto('/');
   await page.waitForFunction(() => window.__DYH_TEST__);
   await hook(page, 'projectsIdle');

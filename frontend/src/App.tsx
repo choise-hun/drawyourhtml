@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect, useReducer, useCallback, useLayoutEffect } from 'react';
-import { Textbox } from 'fabric';
 import { Editor } from './canvas/editor';
 import { download, sceneFor, type ExportFrame } from './export/download';
 import { Inspector } from './Inspector';
@@ -29,6 +28,7 @@ import {
 import { PANEL_ID, Icon, Svg, TopTabBar, tabId } from './TopTabBar';
 import { MenuButton, NAME_MAX, NameDialog, useOutside, type MenuEntry } from './ProjectMenu';
 import { HomeView, type HomeItem } from './HomeView';
+import { WorkspaceNav } from './templates/WorkspaceNav';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
 
@@ -62,7 +62,9 @@ function linkOwner(link: FileLink, account?: string) {
     return null;
   }
 }
-function writeFileUrl(link: FileLink | null, replace = false) {
+/** 템플릿 화면의 기록 표시: 주소는 최근 항목과 같으므로 뒤로·앞으로가 이 값으로 화면을 고른다(주소에는 남기지 않는다). */
+const atTemplates = () => window.history.state?.dyhPage === 'templates';
+function writeFileUrl(link: FileLink | null, replace = false, templates = false) {
   const url = new URL(location.href);
   url.searchParams.delete('projectId');
   url.searchParams.delete('documentId');
@@ -70,8 +72,9 @@ function writeFileUrl(link: FileLink | null, replace = false) {
     url.searchParams.set('projectId', link.projectId);
     url.searchParams.set('documentId', link.documentId);
   }
-  if (url.href !== location.href)
-    window.history[replace ? 'replaceState' : 'pushState'](window.history.state, '', url);
+  const state = { ...window.history.state, dyhPage: templates ? 'templates' : undefined };
+  if (url.href !== location.href) window.history[replace ? 'replaceState' : 'pushState'](state, '', url);
+  else if (atTemplates() !== templates) window.history.replaceState(state, '', url);
 }
 function restoreFileReturn() {
   const params = new URLSearchParams(location.search);
@@ -165,7 +168,8 @@ type Compare = { seq: number; title: string; documentId: string; cards: CompareC
 const TABS_KEY = 'dyh:openTabs';
 const TAB_MAX = 8;
 const WIDTHS = [390, 768, 1280, 1440, 1920];
-type View = 'home' | 'editor';
+type View = 'home' | 'templates' | 'editor';
+type Page = Exclude<View, 'editor'>;
 type NameAsk = {
   kind: 'create' | 'rename';
   id?: string;
@@ -292,7 +296,14 @@ export function App() {
   const [view, setView] = useState<View>('editor'),
     [tabs, setTabs] = useState<string[]>([]),
     [tabsReady, setTabsReady] = useState(false),
-    [nameAsk, setNameAsk] = useState<NameAsk | null>(null);
+    [nameAsk, setNameAsk] = useState<NameAsk | null>(null),
+    /** 저장 실패로 멈춘 이동(오류 알림의 `다시 시도`) */
+    [stuckPage, setStuckPage] = useState<Page | null>(null),
+    /** 사이드바 검색어: 최근 항목의 프로젝트명만 찾는다 */
+    [query, setQuery] = useState('');
+  const navSearch = useRef<HTMLInputElement>(null),
+    /** 화면 이동이 끝나면 새 화면 제목으로 초점을 옮긴다 */
+    focusTitle = useRef(false);
   /** 마지막으로 활성화한 순서(상한 초과 시 가장 오래 비활성인 탭을 닫는다) */
   const used = useRef(new Map<string, number>()),
     clock = useRef(0),
@@ -441,10 +452,11 @@ export function App() {
       if (fileLink()) void followLink();
       else {
         const seq = ++navSeq.current;
+        finishFileEdit();
         void s.leave().then((ok) => {
           if (ok && seq === navSeq.current) {
             setLinkState(null);
-            setView('home');
+            setView(atTemplates() ? 'templates' : 'home');
           }
         });
       }
@@ -536,7 +548,7 @@ export function App() {
     // F6-3 E5: 창이 다시 보이면 소유자의 활성 프로젝트를 갱신한다(최소 간격 5초).
     const back = () => {
       if (document.visibilityState !== 'visible') return;
-      if (viewRef.current === 'home') void s.refreshList();
+      if (viewRef.current !== 'editor') void s.refreshList();
       else void s.refreshOnReturn();
     };
     // 원격 프로젝트를 받는 중 Esc는 대기 중인 읽기를 취소한다(§9).
@@ -1237,19 +1249,47 @@ export function App() {
     setView('home');
     setLinkState(null);
   }
-  /** 편집기 → Home: 지금 편집을 flush하고(실패면 편집기 유지) 잠금을 내려놓는다. 진입 때 R1을 다시 읽는다. */
-  async function goHome() {
+  /**
+   * 최근 항목·템플릿으로 나간다: 지금 편집을 flush하고(실패면 편집기 유지) 잠금을 내려놓는다. 진입 때 R1을 다시 읽는다.
+   * 진행 중에는 세션의 `busy`가 재진입을 막는다.
+   */
+  async function goPage(page: Page, toTitle = true) {
     const ps = session.current;
-    if (!ps || viewRef.current === 'home' || ps.busy || ps.switching) return;
+    if (!ps || viewRef.current === page || ps.busy || ps.switching) return;
+    if (stuckPage) {
+      setStuckPage(null);
+      setError('');
+    }
     const seq = ++navSeq.current;
-    if (!(await ps.leave()) || seq !== navSeq.current) return;
-    setView('home');
-    writeFileUrl(null);
+    finishFileEdit();
+    const ok = await ps.leave();
+    if (seq !== navSeq.current) return;
+    if (!ok) {
+      // 저장 충돌은 다시 써도 풀리지 않으므로 기존 충돌 안내만 둔다.
+      if (ps.status === 'error') setStuckPage(page);
+      return;
+    }
+    focusTitle.current = toTitle;
+    setView(page);
+    writeFileUrl(null, false, page === 'templates');
     if (ps.cloud) void ps.refreshList();
+  }
+  /** 사이드바 `편집기`: 마지막으로 쓴 열린 프로젝트를 다시 연다. 없으면 최근 항목에서 고르게 한다. */
+  function goEditor() {
+    const last = [...shownTabs].sort((a, b) => (used.current.get(b) ?? 0) - (used.current.get(a) ?? 0))[0];
+    if (last) void openTab(last);
+    else void goPage('home');
+  }
+  /** 사이드바에서 열린 프로젝트로: 탭과 같은 경로로 열고, 누른 항목이 사라지므로 초점을 선택된 탭에 둔다. */
+  async function openTab(id: string) {
+    const ps = session.current;
+    if (!ps || ps.busy || ps.switching) return;
+    if (await enterProject(id)) requestAnimationFrame(() => document.getElementById(tabId(id))?.focus());
   }
   /** 탭·카드로 편집기에 들어간다. 이미 열린 탭이면 탭을 새로 만들지 않고 활성화만. */
   async function enterProject(id: string, seq = ++navSeq.current) {
     const ps = session.current;
+    finishFileEdit();
     if (!ps || !(await ps.enter(id)) || seq !== navSeq.current) return false;
     touch(id);
     setTabs((t) => withTab(t, id));
@@ -1286,6 +1326,7 @@ export function App() {
     if (neighbor) {
       if (!(await enterProject(neighbor, seq))) return;
     } else {
+      finishFileEdit();
       if (!(await ps.leave()) || seq !== navSeq.current) return;
       setView('home');
       writeFileUrl(null);
@@ -1499,17 +1540,20 @@ export function App() {
   const shownTabs = s ? tabs.filter((id) => s.projects.some((p) => p.id === id) &&
     (!s.linkOf(id) || s.linkOf(id)?.role === 'owner' || auth.current?.state.status === 'signed-in' &&
       auth.current.state.user.id === account)) : [];
-  const home = view === 'home' || !!linkState || !!invite || inviteFailed || !!s?.revokedActive;
+  // 편집기 밖 경계: 숨은 캔버스의 inert·드롭·단축키·상단 상태를 모두 이 값으로 막는다. 안내 창은 최근 항목 위에 뜬다.
+  const nonEditor = view !== 'editor' || !!linkState || !!invite || inviteFailed || !!s?.revokedActive;
+  const templates = view === 'templates' && !linkState && !invite && !inviteFailed && !s?.revokedActive;
+  const home = nonEditor && !templates;
   const active = s?.active ?? null;
   const signedIn = auth.current?.state.status === 'signed-in' && auth.current.state.user.id === account;
   const cloudApi = signedIn ? s?.cloud?.api ?? null : null;
-  const shareTarget = sharing && cloudApi === sharing.api && home === sharing.home &&
-    (home ? s?.listing.find((item) => item.id === sharing.pid && item.kind !== 'blocked' && item.kind !== 'device') :
+  const shareTarget = sharing && cloudApi === sharing.api && !templates && nonEditor === sharing.home &&
+    (nonEditor ? s?.listing.find((item) => item.id === sharing.pid && item.kind !== 'blocked' && item.kind !== 'device') :
       active?.id === sharing.pid && s?.linkOf(sharing.pid) && active);
   const visibleShare = shareTarget ? sharing : null;
-  const pid = home ? visibleShare?.pid ?? null : active && s?.linkOf(active.id) ? active.id : null;
-  const ownerEditor = !home && s?.linkOf(pid ?? undefined)?.role === 'owner';
-  const collaboration = useCollaboration(cloudApi, pid, home ? '' : s?.fileContext() + '/' +
+  const pid = nonEditor ? visibleShare?.pid ?? null : active && s?.linkOf(active.id) ? active.id : null;
+  const ownerEditor = !nonEditor && s?.linkOf(pid ?? undefined)?.role === 'owner';
+  const collaboration = useCollaboration(cloudApi, pid, nonEditor ? '' : s?.fileContext() + '/' +
     (s?.frameKey?.variantId ?? '') + '/' + (s?.frameKey?.stateId ?? ''), ownerEditor, (signal, lock) =>
       s && pid ? s.checkCollaboration(pid, signal, lock) : Promise.resolve(false));
   const collaborationBlocked = !!s?.collaborationBlocked ||
@@ -1528,9 +1572,15 @@ export function App() {
     s.park();
   }, [s, s?.revokedActive]);
   useLayoutEffect(() => {
-    if (sharing && (!shareTarget || !cloudApi || !home && collaborationBlocked)) setSharing(null);
-  }, [sharing, shareTarget, cloudApi, home, collaborationBlocked]);
+    if (sharing && (!shareTarget || !cloudApi || !nonEditor && collaborationBlocked)) setSharing(null);
+  }, [sharing, shareTarget, cloudApi, nonEditor, collaborationBlocked]);
   useLayoutEffect(() => { setShareCache({}); }, [cloudApi]);
+  // 검색어는 탐색하는 동안만 유지한다. 편집기에 들어가거나 계정이 바뀌면 비운다.
+  useLayoutEffect(() => setQuery(''), [account, nonEditor]);
+  useLayoutEffect(() => {
+    if (focusTitle.current && view !== 'editor') document.getElementById(view + '-title')?.focus();
+    focusTitle.current = false;
+  }, [view]);
   useEffect(() => {
     const deadlines = Object.values(shareCache).map((entry) => entry.expires);
     if (!deadlines.length) return;
@@ -1554,7 +1604,7 @@ export function App() {
     void session.current?.refreshList();
   }, []);
   function openShare(pid: string, trigger: HTMLElement | null) {
-    if (cloudApi) setSharing({ pid, api: cloudApi, home, trigger });
+    if (cloudApi) setSharing({ pid, api: cloudApi, home: nonEditor, trigger });
   }
   function clearInvite(failed = false) {
     inviteFlow.current = failed;
@@ -1572,7 +1622,7 @@ export function App() {
     setInvite(next);
     setSharing(null);
     setLinkState(null);
-    void goHome();
+    void goPage('home', false);
   };
   const authState = auth.current?.state;
   const inviteAccount = authState?.status === 'signed-in' || authState?.status === 'expired' ? authState.user.id : null;
@@ -1592,13 +1642,13 @@ export function App() {
     return () => clearTimeout(timer);
   }, [invite]);
   useEffect(() => {
-    if (home || !pid || !s) return;
+    if (nonEditor || !pid || !s) return;
     const offline = () => s.markAccessPending(pid);
     if (!navigator.onLine) offline();
     window.addEventListener('offline', offline);
     return () => window.removeEventListener('offline', offline);
-  }, [home, pid, s]);
-  const fileKey = !home && active && s?.deviceFiles ? JSON.stringify([account, active.id]) : '';
+  }, [nonEditor, pid, s]);
+  const fileKey = !nonEditor && active && s?.deviceFiles ? JSON.stringify([account, active.id]) : '';
   const picker = fileKey && filePicker?.key === fileKey ? filePicker : null;
   const activeFile = s?.documents.find((row) => row.documentId === s.doc?.documentId);
   function closeFilePicker(focus = false) {
@@ -1624,11 +1674,11 @@ export function App() {
       if (job === filePickerJob.current) setFilePicker({ key: fileKey, status: 'error' });
     }
   }
+  /** 진행 중인 글자 편집을 확정한다. 파일·화면을 옮기기 전에 불러야 마지막 입력이 저장에 들어간다. */
   function finishFileEdit() {
     const input = document.activeElement;
     if (input instanceof HTMLInputElement && input.classList.contains('inline-edit')) input.blur();
-    const object = e?.canvas.getActiveObject();
-    if (object instanceof Textbox && object.isEditing) object.exitEditing();
+    editor.current?.finishText();
   }
   useEffect(() => {
     filePickerJob.current++;
@@ -1658,12 +1708,14 @@ export function App() {
     }
     else setFilePicker({ key: fileKey, status: 'error' });
   }
-  const selectedTab = !home && active && shownTabs.includes(active.id) ? active.id : null;
+  const selectedTab = !nonEditor && active && shownTabs.includes(active.id) ? active.id : null;
   const navLocked = !!s?.busy || !!switching;
+  // 저장 실패가 풀렸거나 다른 화면이면 이후의 다른 오류에 이동 안내를 붙이지 않는다.
+  const retryPage = !nonEditor && s?.status === 'error' ? stuckPage : null;
   // F6-2: 이력 패널은 클라우드 프로젝트·편집 모드에서만. 미리보기 중에는 내보내기·가져오기·놓기를 막는다.
   const historyView = s?.historyView ?? null;
   const cloudState = s?.cloud && active ? s.cloud.sync.status(active.id, s.doc?.documentId) : 'local';
-  const historyShown = history && !collaborationBlocked && !home && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
+  const historyShown = history && !collaborationBlocked && !nonEditor && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
   const exportOff = collaborationBlocked || !board || busy || saving || !!switching || !!compare || !!historyView;
   const shownAsk = nameAsk && nameAsk.account === account ? nameAsk : null;
   // 저장할 키: 렌더마다 같은 값이면 쓰지 않는다.
@@ -1678,23 +1730,23 @@ export function App() {
   }, [tabsReady, tabsKey]);
   useEffect(() => {
     // 편집기에 열린 프로젝트는 탭에 있어야 한다(외부 삭제 정리·계정 전환으로 다른 프로젝트가 열린 경우 포함).
-    if (tabsReady && !home && active && !tabs.includes(active.id)) {
+    if (tabsReady && !nonEditor && active && !tabs.includes(active.id)) {
       touch(active.id);
       setTabs((t) => withTab(t, active.id));
     }
   });
   useEffect(() => {
-    // Home에서는 캔버스 단축키를 받지 않는다(편집기 키 처리기가 `data-canvas-keys=off` 조상을 건너뛴다).
-    if (!home) return;
+    // Home·템플릿에서는 캔버스 단축키를 받지 않는다(편집기 키 처리기가 `data-canvas-keys=off` 조상을 건너뛴다).
+    if (!nonEditor) return;
     document.body.dataset.canvasKeys = 'off';
     return () => {
       delete document.body.dataset.canvasKeys;
     };
-  }, [home]);
+  }, [nonEditor]);
   shortcut.current = (ev) => {
     // Ctrl/Cmd+Shift+E 내보내기: 편집기에서, 메뉴·창·입력 칸·IME 조합 밖에서만. 처리하면 기본 동작을 막는다.
     if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey || ev.code !== 'KeyE') return;
-    if (ev.isComposing || home || shownAsk || upload || conflict || compare) return;
+    if (ev.isComposing || nonEditor || shownAsk || upload || conflict || compare) return;
     const t = ev.target as HTMLElement | null;
     if (t?.closest?.('input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]')) return;
     ev.preventDefault();
@@ -1787,6 +1839,11 @@ export function App() {
       document.querySelector<HTMLElement>((open ? '.side-head' : '.float-btns') + ' [aria-label="좌측 패널"]')?.focus()
     );
   }
+  const openTabs = shownTabs.map((id) => ({
+    id,
+    name: s!.projects.find((p) => p.id === id)!.name,
+    cloud: !!s!.linkOf(id),
+  }));
   const homeItems: HomeItem[] = [];
   if (s && home) {
     const remote = new Map((s.cloud?.sync.remote ?? []).map((r) => [r.id, r]));
@@ -1830,11 +1887,11 @@ export function App() {
     <main>
       <div className="mobile">데스크톱(폭 1150px 이상)에서 열어 주세요</div>
       <div
-        className={'desktop' + (doc && !home ? ' has-frames' : '') + (home ? ' at-home' : '') + (collaborationBlocked ? ' collaboration-locked' : '') + (fileKey ? ' has-design-files' : '')}
+        className={'desktop' + (doc && !nonEditor ? ' has-frames' : '') + (nonEditor ? ' at-home' : '') + (collaborationBlocked ? ' collaboration-locked' : '') + (fileKey ? ' has-design-files' : '')}
         onDragOver={(ev) => {
           ev.preventDefault();
-          // Home에서는 파일·파츠를 받지 않는다(§4.1). 파츠는 캔버스 위에서만 놓을 수 있다.
-          if (home) ev.dataTransfer.dropEffect = 'none';
+          // Home·템플릿에서는 파일·파츠를 받지 않는다(§4.1). 파츠는 캔버스 위에서만 놓을 수 있다.
+          if (nonEditor) ev.dataTransfer.dropEffect = 'none';
           else if (ev.dataTransfer.types.includes(PART_MIME))
             ev.dataTransfer.dropEffect = stage.current?.contains(ev.target as Node)
               ? 'copy'
@@ -1842,7 +1899,7 @@ export function App() {
         }}
         onDrop={(ev) => {
           ev.preventDefault();
-          if (home || collaborationBlocked || s?.historyView || s?.readOnlyProject) return;
+          if (nonEditor || collaborationBlocked || s?.historyView || s?.readOnlyProject) return;
           if (ev.dataTransfer.types.includes(PART_MIME)) {
             const id = ev.dataTransfer.getData(PART_MIME);
             if (id && stage.current?.contains(ev.target as Node))
@@ -1854,20 +1911,16 @@ export function App() {
         }}
       >
         <TopTabBar
-          tabs={shownTabs.map((id) => ({
-            id,
-            name: s!.projects.find((p) => p.id === id)!.name,
-            cloud: !!s!.linkOf(id),
-          }))}
+          tabs={openTabs}
           selected={selectedTab}
           home={home}
           locked={navLocked}
-          onHome={() => void goHome()}
+          onHome={() => void goPage('home')}
           onSelect={selectTab}
           onClose={(id) => void closeTab(id)}
           onNew={newProject}
         >
-          {!home && !collaborationBlocked && !!board?.warnings.length && (
+          {!nonEditor && !collaborationBlocked && !!board?.warnings.length && (
             <button
               className="tb-chip"
               aria-expanded={warnings}
@@ -1877,8 +1930,8 @@ export function App() {
               경고 {board.warnings.length}
             </button>
           )}
-          {!home && !collaborationBlocked && s && (s.status !== 'off' || s.readOnlyProject) && saveBadge(s)}
-          {!home && (
+          {!nonEditor && !collaborationBlocked && s && (s.status !== 'off' || s.readOnlyProject) && saveBadge(s)}
+          {!nonEditor && (
             <output className="tb-zoom" data-align-group="tbRow:center-y@1150">
               {Math.round((e?.canvas.getZoom() || 1) * 100)}%
             </output>
@@ -1911,7 +1964,21 @@ export function App() {
         )}
         {error && (
           <div className="notice" role="alert">
-            {error} <button onClick={() => setError('')}>닫기</button>
+            {retryPage && '저장하지 못해 이동하지 않았어요. '}
+            {error}{' '}
+            {retryPage && (
+              <button disabled={navLocked} onClick={() => void goPage(retryPage)}>
+                다시 시도
+              </button>
+            )}{' '}
+            <button
+              onClick={() => {
+                setError('');
+                setStuckPage(null);
+              }}
+            >
+              닫기
+            </button>
           </div>
         )}
         <input
@@ -1924,12 +1991,27 @@ export function App() {
             ev.target.value = '';
           }}
         />
+        {s && (
+          <WorkspaceNav
+            view={templates ? 'templates' : home ? 'home' : 'editor'}
+            projects={openTabs}
+            current={selectedTab}
+            locked={navLocked}
+            query={query}
+            searchRef={navSearch}
+            onQuery={setQuery}
+            onHome={(toTitle) => void goPage('home', toTitle)}
+            onTemplates={() => void goPage('templates')}
+            onEditor={goEditor}
+            onProject={(id) => void openTab(id)}
+          />
+        )}
         <div
           className="editor-area"
           role="tabpanel"
           id={PANEL_ID}
           aria-labelledby={selectedTab ? tabId(selectedTab) : undefined}
-          inert={home || !!linkState || collaborationBlocked}
+          inert={nonEditor || !!linkState || collaborationBlocked}
         >
         {fileKey && s && (
           <div
@@ -2507,6 +2589,16 @@ export function App() {
               />
             ))}
         </div>
+        {templates && (
+          // TODO(stub): TPL-1b 카탈로그 탐색(Gallery)이 이 자리를 대신한다
+          <section className="templates" aria-labelledby="templates-title" data-canvas-keys="off">
+            <h1 id="templates-title" tabIndex={-1}>템플릿</h1>
+            <div className="home-empty">
+              <p>아직 고를 수 있는 템플릿이 없어요</p>
+              <button onClick={() => void goPage('home')}>최근 항목 보기</button>
+            </div>
+          </section>
+        )}
         {home && s && (
           <HomeView
             key={account}
@@ -2518,6 +2610,11 @@ export function App() {
             locked={s.busy}
             canDelete={s.projects.length > 1}
             uploading={uploading}
+            query={query}
+            onResetQuery={() => {
+              setQuery('');
+              navSearch.current?.focus();
+            }}
             onNew={newProject}
             onOpen={(id) => void openItem(id)}
             onRename={renameProject}
@@ -2527,7 +2624,7 @@ export function App() {
             onShare={openShare}
           />
         )}
-        {!home && collaborationBlocked && (
+        {!nonEditor && collaborationBlocked && (
           <section className="collaboration-offline" role="status">
             <h2>프로젝트 연결이 끊겼어요</h2>
             <p>접근 권한을 확인할 때까지 프로젝트 보기를 잠갔어요.</p>
@@ -2536,7 +2633,7 @@ export function App() {
             }}>다시 시도</button>
           </section>
         )}
-        {visibleShare && shareTarget && cloudApi && (home || !collaborationBlocked) && (
+        {visibleShare && shareTarget && cloudApi && (nonEditor || !collaborationBlocked) && (
           <SharingDialog key={visibleShare.pid} api={cloudApi} pid={visibleShare.pid} userId={account}
             name={shareTarget.name} pulse={collaboration?.pulse ?? 0} presence={collaboration?.presence ?? null}
             connecting={collaboration?.state === 'connecting'}
@@ -2580,7 +2677,7 @@ export function App() {
             ]}
           />
         )}
-        {conflict && s && !home && !collaborationBlocked && (
+        {conflict && s && !nonEditor && !collaborationBlocked && (
           <CloudDialog
             title="다른 기기에서 먼저 바뀌었어요"
             body={conflictBody(conflict.target, activeFile?.title, s.doc)}
