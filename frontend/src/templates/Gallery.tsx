@@ -13,7 +13,7 @@ import {
 const LOAD_LIMIT = 10000;
 
 type View = Query & { detail: string | null; scroll: number; focus: string | null };
-type Entry = { prev: string | null; next: string | null; view: View };
+type Entry = { prev: string | null; next: string | null; view: View; detached?: boolean };
 /** 계정 하나의 탐색 기록. App이 계정이 바뀔 때 새로 만든다. */
 export type GalleryMemory = { entries: Map<string, Entry>; last: string | null; catalog: Catalog | null };
 
@@ -32,12 +32,22 @@ const stamped = (id: string) => ({ ...window.history.state, dyhPage: 'templates'
 /** 지금 브라우저 기록의 항목을 찾고, 없으면 마지막 모습으로 새로 시작한다. 두 번 불러도 같은 항목이다. */
 function enter(memory: GalleryMemory) {
   const at = stampOf();
-  if (typeof at === 'string' && memory.entries.has(at)) return at;
+  if (typeof at === 'string' && memory.entries.has(at)) {
+    memory.entries.get(at)!.detached = false;
+    return at;
+  }
   const id = newId();
-  const view = (memory.last && memory.entries.get(memory.last)?.view) || FIRST;
+  const view = (memory.last ? memory.entries.get(memory.last)?.view : undefined) ?? FIRST;
   memory.entries.set(id, { prev: null, next: null, view });
   window.history.replaceState(stamped(id), '');
   return id;
+}
+
+/** 브라우저 기록 슬롯이 템플릿 외 화면으로 덮어씌워지면 앞뒤 화살표에서 이 슬롯을 비운다. */
+export function detachGalleryEntry(memory: GalleryMemory, id: unknown) {
+  if (typeof id !== 'string') return;
+  const entry = memory.entries.get(id);
+  if (entry) entry.detached = true;
 }
 
 const SLOT_LABEL: Record<string, string> = { list: '목록', search: '검색' };
@@ -234,11 +244,13 @@ export function Gallery({ memory, onHome }: { memory: GalleryMemory; onHome: () 
     >
       <div className="tpl-bar">
         <nav className="tpl-path" aria-label="템플릿 경로">
-          <button className="tpl-arrow" aria-label="이전" title="이전" disabled={!entry.prev}
+          <button className="tpl-arrow" aria-label="이전" title="이전"
+            disabled={!entry.prev || !!memory.entries.get(entry.prev)?.detached}
             data-align-group="tpl-path:center-y" onClick={() => window.history.back()}>
             <Svg>{ARROW.back}</Svg>
           </button>
-          <button className="tpl-arrow" aria-label="다음" title="다음" disabled={!entry.next}
+          <button className="tpl-arrow" aria-label="다음" title="다음"
+            disabled={!entry.next || !!memory.entries.get(entry.next)?.detached}
             data-align-group="tpl-path:center-y" onClick={() => window.history.forward()}>
             <Svg>{ARROW.next}</Svg>
           </button>
@@ -298,57 +310,59 @@ export function Gallery({ memory, onHome }: { memory: GalleryMemory; onHome: () 
         </>
       ) : detail ? (
         <Detail item={detail} all={all} headRef={heading} />
-      ) : !total ? (
-        <div className="home-empty">
-          <p>아직 고를 수 있는 템플릿이 없어요</p>
-          <button onClick={onHome}>최근 항목 보기</button>
-        </div>
       ) : (
         <>
-          <div className="tpl-tools">
-            <div className="tpl-chips" role="group" aria-label="분류" data-align-group="tpl-tools:center-y">
-              {[null, ...categories].map((c) => (
-                <button key={c ?? ''} aria-pressed={view.category === c} onClick={() => chooseCategory(c)}>
-                  {c ?? '전체'}
-                </button>
-              ))}
-            </div>
-            <div className="tpl-filter"
-              onKeyDown={(ev) => {
-                if (ev.key !== 'Escape' || !panel) return;
-                ev.stopPropagation();
-                setPanel(false);
-                filterTrigger.current?.focus();
-              }}>
-              <button ref={filterTrigger} className="home-sort" aria-expanded={panel} data-align-group="tpl-tools:center-y"
-                onClick={() => setPanel(!panel)}>
-                필터{filterCount > 0 && ' ' + filterCount}
-              </button>
-              {panel && (
-                <div ref={filterPanel} className="tpl-filter-panel" role="group" aria-label="필터 조건"
-                  data-layout-ignore="G1 G2 G7a: 필터 버튼 아래 덮개, 체크는 28px 행(label) 전체가 누르는 자리">
-                  {group<Kind>('종류', ['screen', 'part', 'pattern'], (v) => KIND_LABEL[v], view.kinds, (kinds) => update({ kinds }))}
-                  {group<number>('폭', [...new Set(all.flatMap((i) => i.widths ?? []))].sort((a, b) => b - a),
-                    (v) => v + 'px', view.widths, (widths) => update({ widths }))}
-                  {group<string>('상태', Object.keys(STATE_LABEL), (v) => STATE_LABEL[v], view.states, (states) => update({ states }))}
-                  {group<Editable>('편집', ['edit', 'text'], (v) => EDIT_LABEL[v], view.editable, (editable) => update({ editable }))}
-                </div>
-              )}
-            </div>
-            <select className="home-sort" aria-label="템플릿 정렬" value={view.sort} data-align-group="tpl-tools:center-y"
-              onChange={(ev) => update({ sort: ev.target.value as SortKey })}>
-              <option value="rank">추천순</option>
-              <option value="updated">최신순</option>
-              <option value="name">이름순</option>
-            </select>
-          </div>
           {catalog.dropped > 0 && (
             <div className="home-banner" role="status">
               <span>열 수 없는 템플릿 {catalog.dropped}개를 뺐어요</span>
               <button onClick={reload}>다시 읽기</button>
             </div>
           )}
-          <p ref={results} className="tpl-count" tabIndex={-1} aria-live="polite">{shown.length}개</p>
+          {!total ? (
+            <div className="home-empty">
+              <p>아직 고를 수 있는 템플릿이 없어요</p>
+              <button onClick={onHome}>최근 항목 보기</button>
+            </div>
+          ) : (
+            <>
+              <div className="tpl-tools">
+                <div className="tpl-chips" role="group" aria-label="분류" data-align-group="tpl-tools:center-y">
+                  {[null, ...categories].map((c) => (
+                    <button key={c ?? ''} aria-pressed={view.category === c} onClick={() => chooseCategory(c)}>
+                      {c ?? '전체'}
+                    </button>
+                  ))}
+                </div>
+                <div className="tpl-filter"
+                  onKeyDown={(ev) => {
+                    if (ev.key !== 'Escape' || !panel) return;
+                    ev.stopPropagation();
+                    setPanel(false);
+                    filterTrigger.current?.focus();
+                  }}>
+                  <button ref={filterTrigger} className="home-sort" aria-expanded={panel} data-align-group="tpl-tools:center-y"
+                    onClick={() => setPanel(!panel)}>
+                    필터{filterCount > 0 && ' ' + filterCount}
+                  </button>
+                  {panel && (
+                    <div ref={filterPanel} className="tpl-filter-panel" role="group" aria-label="필터 조건"
+                      data-layout-ignore="G1 G2 G7a: 필터 버튼 아래 덮개, 체크는 28px 행(label) 전체가 누르는 자리">
+                      {group<Kind>('종류', ['screen', 'part', 'pattern'], (v) => KIND_LABEL[v], view.kinds, (kinds) => update({ kinds }))}
+                      {group<number>('폭', [...new Set(all.flatMap((i) => i.widths ?? []))].sort((a, b) => b - a),
+                        (v) => v + 'px', view.widths, (widths) => update({ widths }))}
+                      {group<string>('상태', Object.keys(STATE_LABEL), (v) => STATE_LABEL[v], view.states, (states) => update({ states }))}
+                      {group<Editable>('편집', ['edit', 'text'], (v) => EDIT_LABEL[v], view.editable, (editable) => update({ editable }))}
+                    </div>
+                  )}
+                </div>
+                <select className="home-sort" aria-label="템플릿 정렬" value={view.sort} data-align-group="tpl-tools:center-y"
+                  onChange={(ev) => update({ sort: ev.target.value as SortKey })}>
+                  <option value="rank">추천순</option>
+                  <option value="updated">최신순</option>
+                  <option value="name">이름순</option>
+                </select>
+              </div>
+              <p ref={results} className="tpl-count" tabIndex={-1} aria-live="polite">{shown.length}개</p>
           {shown.length === 0 ? (
             <div className="home-empty">
               <p>조건에 맞는 템플릿이 없어요</p>
@@ -385,6 +399,8 @@ export function Gallery({ memory, onHome }: { memory: GalleryMemory; onHome: () 
                 </li>
               ))}
             </ul>
+          )}
+            </>
           )}
         </>
       )}

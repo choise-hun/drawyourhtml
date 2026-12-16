@@ -67,6 +67,18 @@ function validItem(v: unknown): v is Item {
   if (![v.title, v.author, v.license, v.category, v.summary].every(text) || !listOf(v.tags, text)) return false;
   if (!(typeof v.updatedAt === 'string' && UTC.test(v.updatedAt) && !Number.isNaN(Date.parse(v.updatedAt)))) return false;
   if (!listOf(v.requires, isRef) || !listOf(v.excludes, isRef)) return false;
+  if (
+    (v.thumbnailKey !== undefined && !key(v.thumbnailKey)) ||
+    (v.sourceKey !== undefined && !key(v.sourceKey)) ||
+    (v.widths !== undefined && !listOf(v.widths, (x): x is number => whole(x, 1))) ||
+    (v.states !== undefined && !listOf(v.states, (x): x is string => typeof x === 'string' && Object.hasOwn(STATE_LABEL, x))) ||
+    (v.presetRefs !== undefined && !listOf(v.presetRefs, isRef)) ||
+    (v.appliesTo !== undefined && !listOf(v.appliesTo, text)) ||
+    (v.trigger !== undefined && !text(v.trigger)) ||
+    (v.behavior !== undefined && !text(v.behavior)) ||
+    (v.stateRules !== undefined && !text(v.stateRules)) ||
+    (v.accessibility !== undefined && !text(v.accessibility))
+  ) return false;
   const framed = () =>
     key(v.thumbnailKey) && key(v.sourceKey) &&
     listOf(v.widths, (x): x is number => whole(x, 1)) && (v.widths as number[]).length > 0 &&

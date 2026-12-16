@@ -29,7 +29,7 @@ import { PANEL_ID, Icon, Svg, TopTabBar, tabId } from './TopTabBar';
 import { MenuButton, NAME_MAX, NameDialog, useOutside, type MenuEntry } from './ProjectMenu';
 import { HomeView, type HomeItem } from './HomeView';
 import { WorkspaceNav } from './templates/WorkspaceNav';
-import { Gallery, newGalleryMemory } from './templates/Gallery';
+import { Gallery, detachGalleryEntry, newGalleryMemory } from './templates/Gallery';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
 
@@ -1274,6 +1274,8 @@ export function App() {
       if (ps.status === 'error') setStuckPage(page);
       return;
     }
+    if (viewRef.current === 'templates' && page !== 'templates')
+      detachGalleryEntry(galleryMemory, window.history.state?.dyhTpl);
     focusTitle.current = toTitle;
     setView(page);
     writeFileUrl(null, false, page === 'templates');
@@ -1585,7 +1587,8 @@ export function App() {
   // 템플릿 검색·필터 기록도 계정이 바뀌면 버린다
   const galleryMemory = useMemo(newGalleryMemory, [account]);
   useLayoutEffect(() => {
-    if (focusTitle.current && view !== 'editor') document.getElementById(view + '-title')?.focus();
+    if (focusTitle.current && view !== 'editor')
+      document.getElementById(view + '-title')?.focus({ preventScroll: view === 'templates' });
     focusTitle.current = false;
   }, [view]);
   useEffect(() => {

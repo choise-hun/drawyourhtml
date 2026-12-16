@@ -164,6 +164,61 @@ test('TPL V2 읽기 실패는 다시 읽고, 손상 항목만 빼며, 그림 실
   await expect(card(page, '그림 없는 화면')).toContainText('미리보기 없음');
 });
 
+test('TPL V2 pattern의 잘못된 선택 필드는 해당 항목만 빼고, 전량 손상에도 경고와 다시 읽기를 남긴다', async ({ page }) => {
+  let calls = 0;
+  await page.route('**/templates/catalog.json', (route) => {
+    calls++;
+    if (calls === 1) {
+      return route.fulfill({
+        json: {
+          schema: 'dyh.catalog/v1',
+          version: 1,
+          items: [
+            item('bad-pat-1', {
+              kind: 'pattern', title: '잘못된 참조 필드', thumbnailKey: undefined, sourceKey: undefined,
+              widths: undefined, states: undefined, presetRefs: {}, appliesTo: ['list'],
+              trigger: 't', behavior: 'b', stateRules: 's', accessibility: 'a',
+            }),
+            item('bad-pat-2', {
+              kind: 'pattern', title: '잘못된 폭 필드', thumbnailKey: undefined, sourceKey: undefined,
+              widths: 1280, states: undefined, presetRefs: undefined, appliesTo: ['list'],
+              trigger: 't', behavior: 'b', stateRules: 's', accessibility: 'a',
+            }),
+          ],
+        },
+      });
+    }
+    return route.fulfill({
+      json: { schema: 'dyh.catalog/v1', version: 1, items: [item('good', { title: '정상 화면' })] },
+    });
+  });
+  await open(page);
+  await expect(page.getByText('열 수 없는 템플릿 2개를 뺐어요')).toBeVisible();
+  await expect(page.getByText('아직 고를 수 있는 템플릿이 없어요')).toBeVisible();
+  await page.getByRole('button', { name: '다시 읽기' }).click();
+  await expect.poll(() => titles(page)).toEqual(['정상 화면']);
+});
+
+test('TPL V2 스크롤 복원 시 제목 포커스가 스크롤을 덮지 않고, 덮어쓴 다음 기록은 비활성화된다', async ({ page }) => {
+  await page.setViewportSize({ width: 1150, height: 600 });
+  await catalogWith(page, Array.from({ length: 12 }, (_, i) =>
+    item('item-' + i, { title: '화면 ' + String(i).padStart(2, '0'), rank: i })));
+  await open(page);
+  await page.locator('.templates').evaluate((el) => (el.scrollTop = 400));
+  await expect.poll(() => scrollTop(page)).toBe(400);
+  await nav(page).getByRole('button', { name: '최근 항목' }).click();
+  await nav(page).getByRole('button', { name: '템플릿', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '템플릿', exact: true })).toBeFocused();
+  expect(await scrollTop(page)).toBe(400);
+
+  await card(page, '화면 00').evaluate((el) => el.click());
+  await expect(page.getByRole('heading', { name: '화면 00' })).toBeVisible();
+  await nav(page).getByRole('button', { name: '최근 항목' }).click();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: '템플릿', exact: true })).toBeVisible();
+  await expect(forward(page)).toBeDisabled();
+});
+
 test('TPL V2 형식이 다른 카탈로그는 열지 않고, 읽는 동안에는 골격을 보인다', async ({ page }) => {
   let release;
   const gate = new Promise((r) => (release = r));
