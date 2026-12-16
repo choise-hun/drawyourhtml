@@ -20,7 +20,7 @@
 | TPL-0 | 명세 검토(P1~P7 대조) 및 화면 시안 확정 | 시니어 | `명세/TPL_템플릿_AI_통합_구현명세.md`, `DESIGN.md` | `결과/TPL_명세검토_시안확정.md`, `시안/TPL_시안.html` | P1~P7 검증, 시안·§8 확정 반영, PR·CI 통과 | 높음 | **완료 (PR #57)** |
 | TPL-1a | 좌측 사이드바·홈/템플릿/편집기 전환·`nonEditor` 가드 | 시니어 직접 구현 | `진행_TPL.md`, `명세/TPL_템플릿_AI_통합_구현명세.md` §2·§7, `시안/TPL_시안.html` | `결과/TPL-1a_사이드바_전환.md` | V1 통과(저장 실패 유지, 숨은 캔버스 `inert`/단축키 차단, 44px 레일+덮개) | 높음 | **완료 (PR #58)** |
 | TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | **완료 (PR #59)** |
-| TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | 대기 |
+| TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | **구현 완료 · 4단계 대기** |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | 대기 |
 | TPL-2a~c | 선택함·테마 프리셋·기획/초안 요청(`partial_fit` 3단계)·조립 프리뷰 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§4 | `결과/TPL-2_AI조립.md` | V7~V9·V12 통과(1순위 적재 준수, 미지정 보완 확인) | 높음 | 대기 |
 | TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
@@ -126,16 +126,52 @@
 - `feat`(`7968dda`)·`test`(`8275b8f`)·`docs`(`88cb1e8`) 커밋 분리·push 후 PR #59 생성.
 - `pr-wait.sh 59` 기준 체크 20/20 통과, `chatgpt-codex-connector[bot]` P2 지적 4건 확인(선택 필드 검증 누락, 덮어쓴 히스토리 슬롯 화살표, 제목 포커스 스크롤 덮어쓰기, 전량 손상 시 경고 배너 누락) → 4건 모두 수정·회귀 테스트 추가 후 `tsc`/`design_rules`·`guardrail_checklist`(9건)/`build`/타깃 E2E(19 passed, 8.8s) 통과.
 
+## 3-3. TPL-1c 인계 기록 (2026-12-16, win)
+
+**상태:** 브랜치 `step/TPL-1c`(기준 `d4f57dc`, PR #59 머지 확인 뒤 `main` fast-forward). **전부 미커밋.** 커밋·push·PR·CI·결과 파일은 하지 않았다.
+
+**변경 파일:** `frontend/src/App.tsx`, `frontend/src/styles/templates.css`, `frontend/src/templates/Gallery.tsx`, `frontend/src/templates/catalog.ts`, `frontend/src/templates/importTemplate.ts`(신규), `frontend/src/templates/ImportTarget.tsx`(신규), `frontend/src/templates/SourcePreview.tsx`(신규), `frontend/public/templates/sources/*.html` 8개(신규), `test/e2e/templates-import.spec.js`(신규), `test/e2e/layout/templates-gallery.spec.js`, `개발산출물/명세/화면계약_TPL_템플릿_탐색.md`, `개발산출물/진행_TPL.md`
+
+**동작과 결정**
+- 원본은 `/templates/sources/<sourceKey>.html`(자체 제작 화면 5·부품 3)이고 `data-dyh-template="키@버전"`이 목록과 같아야 읽는다. 없는 파일에 앱 화면이 200으로 와도 원본으로 쓰지 않는다.
+- 상세: 폭·후보(A/B/C)·상태 전환 미리보기(정제 뒤 `sandbox=""` iframe), 화면은 `편집기로 가져오기`, 부품은 `파츠로 추가`, 동작(설명)은 둘 다 없음. 모바일 폭은 390×844 한 장이 16:9 틀에 다 보이게 줄인다.
+- 가져올 폭은 미리보기에서 고른 폭이다. 대상 창은 편집 가능한 설치 프로젝트(최근순)와 `새 프로젝트`를 보여 준다. 원본 준비 → 대상 진입 → 권한·파일 추가 가능 확인 → `addImportedDocument` 또는 `addPart` 순서이고, 취소·뒤로·계정 교체는 커밋 전 추가 0건이다. 기존 문서 교체 경로는 쓰지 않는다.
+- 파츠를 더하면 편집기의 `파츠` 탭을 열고 알림을 띄운다.
+- 정제·렌더 도구와 미리보기는 지연 로드한다(주 번들 808.77 kB).
+- **구현 중 찾아 고친 결함:** 같은 iframe의 `srcDoc`을 바꾸면 브라우저 기록이 쌓여 `뒤로`·`전체`가 먹지 않았다. 문서마다 iframe을 새로 만든다(회귀 테스트 있음).
+- **원본 작성 주의(기존 가져오기의 특성, 고치지 않음):** 안쪽 여백만 있는 글자 칸(`td`)은 편집기에서 왼쪽·위로 붙고, 글자 폭에 딱 맞는 버튼은 두 줄로 꺾인다. 원본은 칸 글자를 `span`으로 감싸고 버튼에 여유 폭을 줘서 피했다. 사용자가 올린 HTML에도 같은 일이 생길 수 있어 별도 확인이 필요하다.
+
+**넣지 않은 것:** `조합에 추가`·후보 체크·선택함(`TPL-2a`), 테마 전환(`TPL-2`), 이 기기에 설치되지 않은 원격 전용 프로젝트를 대상 목록에 넣기(최근 항목에서 한 번 열면 나온다).
+
+**검증 (Git Bash, 실제 결과)**
+
+| 명령 | 결과 |
+| --- | --- |
+| `PW_PORT=3201 npx playwright test templates-import` (V3·V4·V7) | 8 통과 |
+| `PW_PORT=3201 npx playwright test test/e2e/templates-import test/e2e/templates-gallery test/e2e/layout test/e2e/templates-nav test/e2e/home-tabs test/e2e/design-files-cloud test/e2e/projects test/e2e/frames-view test/e2e/parts` | 135 통과 |
+| `npm run build` | 성공(기존 500kB 청크 경고), `frontend/dist/templates/sources` 8개 |
+| `node --test test/design_rules.test.js test/guardrail_checklist.test.js` | 9 통과 |
+| `git diff --check` | 출력 없음 |
+| 변이 3종: iframe 키, 진입 뒤 쓰기 권한 재확인, 파일 추가 가능 확인을 무력화 | 3종 모두 테스트 실패로 잡음. 원상 복구함 |
+| 로컬 dev 서버(테스트 모드 아님) 1280 조작 | 표준 시안 미리보기 → 가져오기 → 주문 목록 가져오기 → 검색 바 파츠 추가, 파일 2개, 콘솔 오류 0 |
+
+- 흔들림 1건: 24건 실행(워커 3)에서 `TPL V2 상세에서 돌아오면…`의 스크롤 복원이 400 대신 0으로 한 번 실패했다. 그 spec 5회 반복 40건과 135건 2회에서는 재현되지 않았다. 원인은 확인하지 못했다.
+
+**흐름 점검(자체):** 카드 → `편집기로 가져오기` → 프로젝트 선택(3번 누름)으로 새 파일이 열린다. 실패·취소는 템플릿 상세에 남고 창을 닫으면 누른 버튼으로 초점이 돌아온다.
+
+**미실행:** 전체 회귀(`TPL-1d` 4단계에서 일괄), 전체 `npm test`, `canvas`·`cloud`·`editor` 등 나머지 E2E, 로그인 상태의 표준 시안 동기화와 협업(editor 역할) 대상, 배포 호스팅의 `/templates/sources/` 응답, 실제 클라우드 계정, mac·Safari, 다른 모델의 적대적 리뷰.
+
 ## 4. 다음 세션 시작 지시
 
-- **선행 조건:** PR #59 머지 확인 및 `main` 안전 동기화(`git status --short` 확인 후 `git checkout main; git pull --ff-only`).
-- **다음 작업:** `TPL-1c` 시니어 직접 구현(화면·파츠 원본 적재 및 기존 세션 비파괴 추가, `?deviceFiles=1`). 전체 회귀는 `TPL-1d`의 4단계에서 일괄 실행한다.
+- **다음 작업:** `TPL-1c` 주니어 4단계 마감(최소 step). 그 PR이 머지되면 `TPL-1d` 시니어 구현(전체 회귀는 `TPL-1d` 4단계에서 일괄).
 
 ```text
-# 시니어 (Claude) - TPL-1c 구현
-AGENTS.md, 개발산출물/진행_TPL.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §3·§6.1을 읽고 TPL-1c를 구현한다.
-- 이번 세션 범위: 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1` 포함). 사용자 변경을 보존하고 TPL-1b PR 머지 확인 및 main 안전 동기화를 먼저 확인한다.
-- 금지 범위: 승인 밖 계약·TPL-1d/TPL-2 구현·전체 회귀·커밋·push·PR 생성·CI 대기·머지·배포.
-- 완료 조건: 바꾼 코드의 타깃 테스트(V3·V4·V7) 통과, 앱 변경 시 표준 빌드와 산출물 확인, 진행 파일에 변경 파일·명령·실제 결과·미실행 범위·미커밋 상태 기록.
-- 다음 담당: 주니어 4단계(.team_docs/프롬프트_템플릿_4단계.md §4 템플릿 사용, 마감 종류: 최소 step).
+# Gemini(주니어) — TPL-1c 4단계 문서·PR/CI 마무리
+AGENTS.md와 .team_docs/프롬프트_템플릿_4단계.md §4를 따른다. 마감 종류: 최소 step(전체 회귀는 하지 않는다).
+목표: step/TPL-1c의 미커밋 변경(진행_TPL.md §3-3)을 커밋·push하고 main 대상 PR의 CI·리뷰까지 마친다.
+기준: 개발산출물/진행_TPL.md §3-3, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §6.1
+선행 조건: PR #59 머지 반영 완료(기준 d4f57dc). git status로 §3-3의 변경 파일과 같은지 확인한다.
+범위: 결과 파일 개발산출물/결과/TPL-1c_편집기_가져오기.md 작성, 타당한 리뷰 지적 수정과 타깃 재검증. TPL-1d·TPL-2 구현은 하지 않는다.
+완료 기준: bash ~/config/bin/pr-wait.sh <PR 번호>로 최신 커밋 CI와 리뷰를 확인하고 판정을 기록한다.
+Git 처리: feat·test·docs 커밋 분리 → push → PR 생성. 머지는 사용자.
 ```
