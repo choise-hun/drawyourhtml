@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useReducer, useCallback, useLayoutEffect } from 'react';
+import React, { useState, useRef, useEffect, useReducer, useCallback, useLayoutEffect, useMemo } from 'react';
 import { Editor } from './canvas/editor';
 import { download, sceneFor, type ExportFrame } from './export/download';
 import { Inspector } from './Inspector';
@@ -29,6 +29,7 @@ import { PANEL_ID, Icon, Svg, TopTabBar, tabId } from './TopTabBar';
 import { MenuButton, NAME_MAX, NameDialog, useOutside, type MenuEntry } from './ProjectMenu';
 import { HomeView, type HomeItem } from './HomeView';
 import { WorkspaceNav } from './templates/WorkspaceNav';
+import { Gallery, detachGalleryEntry, newGalleryMemory } from './templates/Gallery';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
 
@@ -73,6 +74,8 @@ function writeFileUrl(link: FileLink | null, replace = false, templates = false)
     url.searchParams.set('documentId', link.documentId);
   }
   const state = { ...window.history.state, dyhPage: templates ? 'templates' : undefined };
+  // 새 기록에는 템플릿 탐색 항목 ID를 넘기지 않는다(그 앞 기록이 템플릿이 아니다)
+  if (url.href !== location.href && !replace) delete state.dyhTpl;
   if (url.href !== location.href) window.history[replace ? 'replaceState' : 'pushState'](state, '', url);
   else if (atTemplates() !== templates) window.history.replaceState(state, '', url);
 }
@@ -449,6 +452,8 @@ export function App() {
     retryLink.current = () => void followLink();
     const pop = () => {
       s.cancelOpen();
+      // 템플릿 안의 뒤로·앞으로는 Gallery가 맡는다
+      if (!fileLink() && atTemplates() && viewRef.current === 'templates') return;
       if (fileLink()) void followLink();
       else {
         const seq = ++navSeq.current;
@@ -1269,6 +1274,8 @@ export function App() {
       if (ps.status === 'error') setStuckPage(page);
       return;
     }
+    if (viewRef.current === 'templates' && page !== 'templates')
+      detachGalleryEntry(galleryMemory, window.history.state?.dyhTpl);
     focusTitle.current = toTitle;
     setView(page);
     writeFileUrl(null, false, page === 'templates');
@@ -1577,8 +1584,11 @@ export function App() {
   useLayoutEffect(() => { setShareCache({}); }, [cloudApi]);
   // 검색어는 탐색하는 동안만 유지한다. 편집기에 들어가거나 계정이 바뀌면 비운다.
   useLayoutEffect(() => setQuery(''), [account, nonEditor]);
+  // 템플릿 검색·필터 기록도 계정이 바뀌면 버린다
+  const galleryMemory = useMemo(newGalleryMemory, [account]);
   useLayoutEffect(() => {
-    if (focusTitle.current && view !== 'editor') document.getElementById(view + '-title')?.focus();
+    if (focusTitle.current && view !== 'editor')
+      document.getElementById(view + '-title')?.focus({ preventScroll: view === 'templates' });
     focusTitle.current = false;
   }, [view]);
   useEffect(() => {
@@ -2589,16 +2599,7 @@ export function App() {
               />
             ))}
         </div>
-        {templates && (
-          // TODO(stub): TPL-1b 카탈로그 탐색(Gallery)이 이 자리를 대신한다
-          <section className="templates" aria-labelledby="templates-title" data-canvas-keys="off">
-            <h1 id="templates-title" tabIndex={-1}>템플릿</h1>
-            <div className="home-empty">
-              <p>아직 고를 수 있는 템플릿이 없어요</p>
-              <button onClick={() => void goPage('home')}>최근 항목 보기</button>
-            </div>
-          </section>
-        )}
+        {templates && <Gallery key={account} memory={galleryMemory} onHome={() => void goPage('home')} />}
         {home && s && (
           <HomeView
             key={account}

@@ -135,20 +135,269 @@
 .ws-head strong {
   font-weight: 500;
 }
-/* 템플릿 화면 틀(목록은 TPL-1b). 기준선은 최근 항목과 같다 */
+/* TPL-1b 템플릿 탐색(시안 정할 것 2 후보 A). 기준선은 최근 항목과 같다 */
 .templates {
   position: absolute;
   z-index: 1;
   top: 40px;
   right: 0;
   bottom: 0;
-  padding: 24px 32px 32px;
+  padding: 16px 32px 32px;
   overflow: auto;
   background: var(--frost);
 }
 .templates h1 {
+  margin: 16px 0 0;
+  color: var(--muted);
+}
+.tpl-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+/* 전역 nav(캔버스 도구 막대)의 떠 있는 판 모양을 되돌린다 */
+.templates .tpl-path {
+  position: static;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+  padding: 0;
+  transform: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.templates .tpl-arrow {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+}
+.tpl-path ol {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0 0 0 8px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--muted);
+  list-style: none;
+}
+.tpl-path li {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.tpl-path li:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.tpl-path li + li::before {
+  content: '/';
+  padding-left: 4px;
+}
+.tpl-path li span {
+  padding: 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.templates .tpl-path li button {
+  height: 28px;
+  padding: 0 4px;
+  color: var(--muted);
+}
+.templates .tpl-path li button[aria-current='page'],
+.tpl-path li[aria-current='page'] {
+  color: var(--ink);
+}
+.tpl-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.tpl-chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tpl-chips button {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  background: var(--paper);
+  border-radius: var(--radius-pill);
+}
+.tpl-chips button[aria-pressed='true'] {
+  color: var(--cream);
+  background: var(--strong);
+}
+.tpl-filter {
+  position: relative;
+}
+.tpl-filter-panel {
+  position: absolute;
+  z-index: 3;
+  top: 36px;
+  right: 0;
+  display: grid;
+  gap: 8px;
+  width: 200px;
+  max-height: 60vh;
+  padding: 8px;
+  overflow-y: auto;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.tpl-filter-panel fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tpl-filter-panel legend {
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.tpl-filter-panel label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-block);
+  cursor: pointer;
+}
+.tpl-filter-panel label:hover,
+.tpl-filter-panel label:focus-within {
+  background: var(--panel);
+}
+.tpl-filter-panel input {
+  margin: 0;
+  accent-color: var(--strong);
+}
+.tpl-count {
+  margin: 12px 0 0;
+  font-size: 12px;
   color: var(--muted);
 }
 .templates .home-empty {
-  margin-top: 24px;
+  margin-top: 48px;
+}
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.tpl-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+}
+.tpl-card button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-info);
+}
+.tpl-card button:focus-visible {
+  outline: 2px solid var(--strong);
+  outline-offset: -2px;
+}
+.tpl-thumb {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--paper);
+  border-bottom: 1px solid var(--seam);
+}
+.tpl-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tpl-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 12px 12px;
+}
+.tpl-name,
+.tpl-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tpl-name {
+  font-weight: 500;
+}
+.tpl-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.tpl-skeleton i {
+  display: block;
+  width: 60%;
+  height: 12px;
+  margin: 4px 0;
+  background: var(--panel);
+  border-radius: var(--radius-block);
+}
+.tpl-skeleton i + i {
+  width: 40%;
+}
+.tpl-detail {
+  max-width: 880px;
+  margin-top: 16px;
+}
+.tpl-detail h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.tpl-detail p {
+  margin: 4px 0 16px;
+  color: var(--muted);
+}
+.tpl-detail .tpl-thumb {
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.tpl-detail dl {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 16px 0 0;
+}
+.tpl-detail dt {
+  color: var(--muted);
+}
+.tpl-detail dd {
+  margin: 0;
 }

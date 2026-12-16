@@ -19,7 +19,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | TPL-0 | 명세 검토(P1~P7 대조) 및 화면 시안 확정 | 시니어 | `명세/TPL_템플릿_AI_통합_구현명세.md`, `DESIGN.md` | `결과/TPL_명세검토_시안확정.md`, `시안/TPL_시안.html` | P1~P7 검증, 시안·§8 확정 반영, PR·CI 통과 | 높음 | **완료 (PR #57)** |
 | TPL-1a | 좌측 사이드바·홈/템플릿/편집기 전환·`nonEditor` 가드 | 시니어 직접 구현 | `진행_TPL.md`, `명세/TPL_템플릿_AI_통합_구현명세.md` §2·§7, `시안/TPL_시안.html` | `결과/TPL-1a_사이드바_전환.md` | V1 통과(저장 실패 유지, 숨은 캔버스 `inert`/단축키 차단, 44px 레일+덮개) | 높음 | **완료 (PR #58)** |
-| TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | 대기 |
+| TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | **완료 (PR #59)** |
 | TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | 대기 |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | 대기 |
 | TPL-2a~c | 선택함·테마 프리셋·기획/초안 요청(`partial_fit` 3단계)·조립 프리뷰 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§4 | `결과/TPL-2_AI조립.md` | V7~V9·V12 통과(1순위 적재 준수, 미지정 보완 확인) | 높음 | 대기 |
@@ -87,18 +87,55 @@
 - CI에서 `align.spec.js`·`groups.spec.js`가 좌측 44px 레일 추가로 인한 무대 폭 감소(`189%`)로 `200%` 단언에 실패 → `setViewportSize` `1272` → `1316`px(`1272+44`) 갱신 후 로컬 7건 통과 및 커밋(`0386fdb`)·push.
 - `pr-wait.sh 58` 기준 체크 20/20 통과, `chatgpt-codex-connector[bot]` 리뷰 findings 0건 확인.
 
+## 3-2. TPL-1b 인계 기록 (2026-12-16, win)
+
+**상태:** 브랜치 `step/TPL-1b`(기준 `0a118a2`, PR #58 머지 확인). **전부 미커밋.** 커밋·push·PR·CI·결과 파일은 하지 않았다.
+
+**변경 파일:** `frontend/src/App.tsx`, `frontend/src/styles/templates.css`, `frontend/src/templates/Gallery.tsx`(신규), `frontend/src/templates/catalog.ts`(신규), `frontend/public/templates/catalog.json`·`thumbs/*.svg` 8개(신규), `test/e2e/templates-gallery.spec.js`(신규), `test/e2e/layout/templates-gallery.spec.js`(신규), `test/e2e/support/catalog.js`(신규), `test/e2e/templates-nav.spec.js`, `개발산출물/명세/화면계약_TPL_템플릿_탐색.md`(신규), `개발산출물/진행_TPL.md`
+
+**동작과 결정**
+- 카탈로그는 `/templates/catalog.json`(화면 5·부품 3·동작 3, 모두 자체 제작). 그림은 리소스 키로만 찾는다. 목록 형식이 다르면 `템플릿을 열 수 없어요`, 손상·중복·누락 참조·순환 항목만 뺀다. 10초가 지나면 읽기를 중단한다.
+- 상세는 본문 전환. 검색·분류·필터·정렬·스크롤·초점은 탭 메모리에 두고 `history.state`에는 항목 ID(`dyhTpl`)만 남긴다. 계정이 바뀌면 버린다. 상세·분류는 기록을 더하고 검색·필터·정렬은 지금 항목을 갱신한다.
+- `App.tsx` 뒤로/앞으로: 템플릿 안 이동은 Gallery가 맡고, 새 기록에는 `dyhTpl`을 넘기지 않는다.
+- 사이드바로 돌아오면 마지막에 보던 상태, 새로고침은 처음 목록이다.
+
+**승인 경계에 따라 넣지 않은 것**
+- 카드 `+/✓` 체크·`선택함`(시안 정할 것 2): 단계 표에 따라 `TPL-2a`. 그래서 V2의 `선택 수` 복원은 `TPL-2a`에서 검사한다.
+- `편집기로 가져오기`, 원본 HTML, 상세의 상태·폭·테마 전환 미리보기: `TPL-1c`(지금은 대표 그림 한 장과 지원 폭·상태 목록).
+- 테마(preset) 4종·슬롯: `TPL-2`. 화면의 `presetRefs`·`slots`는 비어 있고 `defaultPreset`은 `null`이다. 명세 §3.1의 필수 조건 검증도 그때 더한다.
+- 표준 A/B/C는 `mobile-checkout` 항목(`spec-v1`)만 있고 원본 파일은 `TPL-1c`에서 만든다.
+
+**검증 (Git Bash, 실제 결과)**
+
+| 명령 | 결과 |
+| --- | --- |
+| `PW_PORT=3201 npx playwright test templates-gallery` (구현 전) | 12 실패 |
+| `PW_PORT=3201 npx playwright test test/e2e/templates-gallery test/e2e/layout test/e2e/templates-nav test/e2e/home-tabs test/e2e/design-files-cloud test/e2e/projects test/e2e/frames-view` | 114 통과 |
+| 맞춤 그룹 이름 변경 뒤 `playwright test templates-gallery` · `npx tsc --noEmit` | 12 통과 · 오류 0 |
+| `npm run build` | 성공(기존 500kB 청크 경고), `dist/templates` 포함 확인 |
+| `node --test test/design_rules.test.js test/guardrail_checklist.test.js` | 9 통과 |
+| 로컬 dev 서버(테스트 모드 아님) 1280 조작 | 분류 → 한글 검색 → 상세 → 브라우저 뒤로(카드 초점) → 편집기 → 템플릿 → 동작 상세, 콘솔 오류 0 |
+
+**기존 테스트 기대값 변경:** `templates-nav.spec.js`의 템플릿 화면 검색칸 수 단언을 `프로젝트 검색` 하나로 좁혔다(확정 시안의 `템플릿 검색`이 더해짐).
+
+**화면 검토(자체 점검 — 최종 판정은 사용자):** 시안 대비 3열 16:9·경로·검색·분류 칩·필터·정렬·본문 상세는 같음. 카드 체크·선택함은 다름(위 경계). 레이아웃 예외: 카드 제목·정보 말줄임 `G3`, 본문 세로 스크롤 `G1`, 필터 덮개 `G1 G2 G7a`.
+
+**미실행:** 전체 회귀(`TPL-1d`에서 일괄), 전체 `npm test`, `canvas`·`cloud`·`parts`·`editor` 등 나머지 E2E, 배포 호스팅에서의 `/templates/` 응답, 실제 클라우드 계정 전환, mac·Safari, 변이 검사, 다른 모델의 적대적 리뷰. 동작 상세의 그림 제거·적용 대상 한글 표기는 114건 실행에 포함됐다.
+
+**4단계 주니어 마감 (2026-12-16, PR #59):**
+- `feat`(`7968dda`)·`test`(`8275b8f`)·`docs`(`88cb1e8`) 커밋 분리·push 후 PR #59 생성.
+- `pr-wait.sh 59` 기준 체크 20/20 통과, `chatgpt-codex-connector[bot]` P2 지적 4건 확인(선택 필드 검증 누락, 덮어쓴 히스토리 슬롯 화살표, 제목 포커스 스크롤 덮어쓰기, 전량 손상 시 경고 배너 누락) → 4건 모두 수정·회귀 테스트 추가 후 `tsc`/`design_rules`·`guardrail_checklist`(9건)/`build`/타깃 E2E(19 passed, 8.8s) 통과.
+
 ## 4. 다음 세션 시작 지시
 
-- **선행 조건:** `TPL-1a` PR #58 머지 완료 확인 및 `main` 안전 동기화(`git checkout main && git pull --ff-only`).
-- **권장 Effort / 추천 모델:** `중간` / 시니어 모델(Claude Opus급 또는 시니어 모드)
-- **다음 작업:** `TPL-1b` (버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세). 시니어가 구현·타깃 테스트까지 하고, 커밋·push·PR·CI 대기·리뷰 코멘트 대기·결과 파일은 주니어 4단계가 맡는다. 전체 회귀는 `TPL-1d`의 4단계에서 일괄 실행한다.
-- **시작 멘트 1 — 시니어 구현:**
+- **선행 조건:** PR #59 머지 확인 및 `main` 안전 동기화(`git status --short` 확인 후 `git checkout main; git pull --ff-only`).
+- **다음 작업:** `TPL-1c` 시니어 직접 구현(화면·파츠 원본 적재 및 기존 세션 비파괴 추가, `?deviceFiles=1`). 전체 회귀는 `TPL-1d`의 4단계에서 일괄 실행한다.
 
 ```text
-# 시니어 (Claude Opus급·중간) - TPL-1b 구현
-AGENTS.md(또는 CLAUDE.md), 개발산출물/진행_TPL.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §2·§3, 개발산출물/시안/TPL_시안.html을 읽고 TPL-1b(버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세)를 구현한다.
-- 이번 세션 범위: 진행_TPL.md TPL-1b 행의 구현과 타깃 테스트까지. 먼저 git status·브랜치를 확인해 사용자 변경을 보존하고, TPL-1a PR #58 머지 확인 후 main을 `git pull --ff-only`로 동기화한 뒤 `step/TPL-1b` 브랜치에서 작업한다.
-- 금지 범위: 승인 밖 계약 변경, TPL-1c 이후 구현, 전체 회귀, 커밋·push·PR 생성·CI 대기, 머지·배포.
-- 완료 조건: 화면 변경 규칙대로 배치 약속→spec 실패 확인→구현→통과→스크린샷 검토. V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태). 바꾼 코드의 타깃 테스트만 실행. 진행_TPL.md에 변경 파일·명령·실제 결과·미실행 범위·미커밋 상태를 기록한다.
-- 다음 담당: 주니어 4단계. 커밋·push·PR 생성·CI/리뷰 대기·결과 파일 갱신용 4단계 시작 멘트에 변경 파일 목록을 채워 코드 블록으로 준다.
+# 시니어 (Claude) - TPL-1c 구현
+AGENTS.md, 개발산출물/진행_TPL.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §3·§6.1을 읽고 TPL-1c를 구현한다.
+- 이번 세션 범위: 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1` 포함). 사용자 변경을 보존하고 TPL-1b PR 머지 확인 및 main 안전 동기화를 먼저 확인한다.
+- 금지 범위: 승인 밖 계약·TPL-1d/TPL-2 구현·전체 회귀·커밋·push·PR 생성·CI 대기·머지·배포.
+- 완료 조건: 바꾼 코드의 타깃 테스트(V3·V4·V7) 통과, 앱 변경 시 표준 빌드와 산출물 확인, 진행 파일에 변경 파일·명령·실제 결과·미실행 범위·미커밋 상태 기록.
+- 다음 담당: 주니어 4단계(.team_docs/프롬프트_템플릿_4단계.md §4 템플릿 사용, 마감 종류: 최소 step).
 ```
