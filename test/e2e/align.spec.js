@@ -8,9 +8,9 @@ const source =
   '<button style="left:300px;top:260px;width:60px;height:30px">다</button>';
 const read = (p) => p.evaluate(() => window.__DYH_TEST__.getScene());
 const box = async (p, i) => (await read(p)).nodes[i].bbox;
-/** 무대 1272px → 무대 812px, 390px 보드 폭 맞춤 = (812 - 32) / 390 = 정확히 2배. */
+/** 뷰포트 1316px(레일 44 + 패널 460) → 무대 812px, 390px 보드 폭 맞춤 = (812 - 32) / 390 = 정확히 2배. */
 async function setup(page) {
-  await page.setViewportSize({ width: 1272, height: 800 });
+  await page.setViewportSize({ width: 1316, height: 800 });
   await page.goto('/');
   await setRenderWidth(page, 390);
   await page.locator('input[type=file]').setInputFiles({
