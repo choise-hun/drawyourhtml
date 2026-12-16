@@ -845,9 +845,9 @@ export class ProjectSession {
   }
 
   /** 열린 클라우드 프로젝트를 서버 최신으로 맞춘다(§5). 깨끗한 프레임·문서만 바꾸고 바뀌면 화면을 다시 연다. */
-  private refreshActive(pid: string, verifyAccess = false): Promise<void> {
+  private refreshActive(pid: string, verifyAccess = false): Promise<boolean> {
     const cloud = this.cloud;
-    if (!cloud || !this.linkOf(pid) || !this.canWriteProject(pid)) return Promise.resolve();
+    if (!cloud || !this.linkOf(pid) || !this.canWriteProject(pid)) return Promise.resolve(false);
     this.refreshCtl?.abort();
     const ctl = new AbortController();
     this.refreshCtl = ctl;
@@ -878,15 +878,17 @@ export class ProjectSession {
       if (verifyAccess) {
         const allowed = await this.checkCollaboration(pid, ctl.signal, false, false);
         if (!allowed || ctl.signal.aborted || cloud !== this.cloud || this.parked ||
-            this.active?.id !== pid || this.doc?.documentId !== documentId || !this.canWriteProject(pid)) return;
+            this.active?.id !== pid || this.doc?.documentId !== documentId || !this.canWriteProject(pid)) return false;
       }
       const job = cloud.sync.refresh(pid, ctl.signal, apply, documentId);
       void this.refreshParts();
       await job;
+      return !ctl.signal.aborted && cloud === this.cloud && !cloud.sync.stopped &&
+        this.active?.id === pid && this.doc?.documentId === documentId;
     };
     return refresh().catch((err) => {
-      if (ctl.signal.aborted || cloud !== this.cloud || (err as Error)?.name === 'AbortError') return;
-      this.onError(message(err));
+      if (!ctl.signal.aborted && cloud === this.cloud && (err as Error)?.name !== 'AbortError') this.onError(message(err));
+      return false;
     });
   }
 
@@ -1064,19 +1066,19 @@ export class ProjectSession {
    * F6-3 E5: 창이 다시 보일 때 활성 클라우드 프로젝트의 소유자는 최소 5초 간격으로 자동 갱신한다.
    * AI가 쓴 새 revision은 기존 갱신 경로(R6/R8)로 받고, 로컬 편집과 겹치면 기존 충돌 처리(그 프레임만 막음)를 따른다.
    */
-  refreshOnReturn(now = Date.now()): Promise<void> {
+  refreshOnReturn(now = Date.now()): Promise<boolean> {
     const pid = this.active?.id;
     const cloud = this.cloud;
-    if (!pid || this.parked || !cloud || cloud.sync.stopped || this.linkOf(pid)?.role !== 'owner') return Promise.resolve();
-    if (now - this.lastReturn < 5000) return Promise.resolve();
+    if (!pid || this.parked || !cloud || cloud.sync.stopped || this.linkOf(pid)?.role !== 'owner') return Promise.resolve(false);
+    if (now - this.lastReturn < 5000) return Promise.resolve(false);
     this.lastReturn = now;
     return this.refreshActive(pid, true);
   }
 
   /** 활성 클라우드 프로젝트를 서버 최신으로 맞춘다(이력 409 뒤 `최신 상태 불러오기`) */
-  refreshHistoryTarget(): Promise<void> {
+  refreshHistoryTarget(): Promise<boolean> {
     const pid = this.active?.id;
-    return pid && this.linkOf(pid) ? this.refreshActive(pid) : Promise.resolve();
+    return pid && this.linkOf(pid) ? this.refreshActive(pid) : Promise.resolve(false);
   }
 
   /** R17 */

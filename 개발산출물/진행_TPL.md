@@ -21,7 +21,7 @@
 | TPL-1a | 좌측 사이드바·홈/템플릿/편집기 전환·`nonEditor` 가드 | 시니어 직접 구현 | `진행_TPL.md`, `명세/TPL_템플릿_AI_통합_구현명세.md` §2·§7, `시안/TPL_시안.html` | `결과/TPL-1a_사이드바_전환.md` | V1 통과(저장 실패 유지, 숨은 캔버스 `inert`/단축키 차단, 44px 레일+덮개) | 높음 | **완료 (PR #58)** |
 | TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | **완료 (PR #59)** |
 | TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | **완료 (PR #60)** |
-| TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | 대기 |
+| TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | **완료 대기 (PR #61)** |
 | TPL-2a~c | 선택함·테마 프리셋·기획/초안 요청(`partial_fit` 3단계)·조립 프리뷰 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§4 | `결과/TPL-2_AI조립.md` | V7~V9·V12 통과(1순위 적재 준수, 미지정 보완 확인) | 높음 | 대기 |
 | TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
 
@@ -167,15 +167,53 @@
 - `Gallery.tsx` `openItem`에서 `box.current?.scrollTop` 즉시 저장 및 `App.tsx`→`Session.addPart`→`Sync.addPart`/`DB.putPart` 취소 시그널 전파 수정 + 회귀 테스트 추가 후 `tsc`/`design_rules`·`guardrail_checklist`(9건)/`build`/타깃 E2E(23 passed, 21.8s) 통과.
 - 수정 커밋(`9c49929`) push 후 `pr-wait.sh 60` 기준 체크 20/20 통과, 미해결 리뷰 지적 판정 완료.
 
+## 3-4. TPL-1d 인계 기록 (2026-12-16, win)
+
+**상태:** 브랜치 `step/TPL-1d`(기준 `64d3bc5`, PR #60 머지 확인 뒤 `main` fast-forward). **전부 미커밋.** 커밋·push·PR·CI·결과 파일·전체 회귀는 하지 않았다.
+
+**변경 파일:** `frontend/src/App.tsx`, `frontend/src/export/download.ts`, `frontend/src/styles/app.css`, `frontend/src/styles/templates.css`, `frontend/src/templates/ImplementationRequest.tsx`(신규), `frontend/src/templates/handoff.ts`(신규), `test/e2e/templates-request.spec.js`(신규), `test/e2e/layout/templates-request.spec.js`(신규), `개발산출물/명세/화면계약_TPL_AI구현요청.md`(신규), `개발산출물/진행_TPL.md`, `개발산출물/인수인계_메모.md`
+
+**동작과 결정**
+- 속성 패널 머리의 `내보내기` **아래** 36px `AI 구현 요청`. 시안 후보 A는 `옆`이지만, 옆에 두면 `내보내기`가 전폭 224px(D10, `layout/home-tabs.spec.js` 단언)를 잃는다. 기존 단언을 지키려고 아래에 두었다. **사용자 확인 대상.**
+- 명령 입력은 `구현 목표`·`대상 저장소 내 범위` 두 칸(각 공백 제외 1~2000자, 명세 §6.2). 시안 그림의 한 칸과 다르다.
+- 입력은 창 안에만 있다. 계정·프로젝트·파일·프레임이 바뀌거나 보기 전용·이력·비교·미리보기·연결 차단이 되면 창을 닫고 버린다.
+- 파일 전달은 기존 내보내기 경로(`exportSnapshot`)를 같이 쓴다. `download()`는 이제 저장한 장면을 돌려준다. 저장 중 창을 닫으면 파일도 복사문도 만들지 않는다.
+- MCP는 `historyTarget()` + 동기화 상태 `synced`일 때만 만든다. 복사 직전에 `refreshHistoryTarget()`으로 다시 읽고 revision이 달라졌으면 복사하지 않는다. 서버·DB·MCP 도구 변경은 없다.
+- 조립 규격(프리셋·패턴) 연결은 `TPL-2` 범위라 본문에 언급하지 않는다.
+
+**검증 (Git Bash, 실제 결과)**
+
+| 명령 | 결과 |
+| --- | --- |
+| `PW_PORT=3201 npx playwright test templates-request` (V5·V6·V7·배치) | 10 통과 |
+| `PW_PORT=3201 npx playwright test templates-request test/e2e/export-view test/e2e/layout test/e2e/frames-view test/e2e/history test/e2e/templates-nav test/e2e/editor test/e2e/cloud.spec test/e2e/design-files-cloud` | 157 통과 |
+| `npx tsc --noEmit` · `npm run build` | 오류 0 · 성공 |
+| `node --test test/design_rules.test.js test/guardrail_checklist.test.js` | 9 통과 |
+| `git diff --check` | 출력 없음 |
+| 변이 5종: revision 비교·dirty/sync 차단·늦은 응답 폐기·보기 전용 차단·내보내기 화면 확인 제거 | 5종 모두 테스트 실패로 잡음. 원상 복구함 |
+| 로컬 dev 서버(테스트 모드 아님) 1280 조작 | 가져오기 → 창 → 파일 2개 저장·복사 → MCP 탭(게시 전 안내) → Esc로 버튼에 초점 복귀, 콘솔 오류 0 |
+
+- 157건 실행 뒤 `.impl-dialog .share-feedback .invite-actions` 여백 1줄만 더했다(그 뒤 재실행 없음).
+
+**흐름 점검(자체 — 최종 판정은 사용자):** 편집 → `AI 구현 요청` → 두 칸 입력 → `파일 저장 + 지시 복사`(입력 외 2번 누름). 실패·변경은 창 안에 남고 입력이 유지된다. 배치 예외 없음.
+
+**미실행:** 실제 외부 AI·MCP 클라이언트 전달(V12 성격), 실제 클라우드 계정의 MCP 경로, 1280 외 폭의 로컬 수동 조작, mac·Safari(클립보드 사용자 동작 만료 포함), 다른 모델의 적대적 리뷰.
+
+**4단계 주니어 마감 (2026-12-16, PR #61):**
+- 전체 회귀 실행: `npm run build` 성공, `npm test` 59/59 통과, `npm run test:e2e` 238/239 통과(실패 1건 `design-files-cloud.spec.js:178` 8 workers 부하 timeout → 단독 재실행 3/3, 7.7s 통과).
+- `feat`(`a1bf52e`)·`test`(`032d34c`)·`docs`(`a3567a5`) 커밋·push 후 PR #61 생성.
+- `pr-wait.sh 61` 기준 CI 20/20 통과, `chatgpt-codex-connector[bot]` P2 지적 2건(`App.tsx:1641` MCP revision 갱신 실패 시 fail-closed, `ImplementationRequest.tsx:160` busy 중 입력 비활성화) 확인 → 수정·회귀 테스트 추가 후 `build`/`npm test`(59/59)/`templates-request.spec.js`(8/8) 통과, 수정 커밋(`adef750`) push 후 `pr-wait.sh 61` CI 20/20 통과 및 지적 2건 `outdated` 확인.
+
 ## 4. 다음 세션 시작 지시
 
-- **다음 작업:** PR #60 머지 확인 및 `main` 동기화 후 `TPL-1d` 시니어 직접 구현(편집기 `AI 구현 요청` 모달, 전체 회귀는 `TPL-1d` 4단계에서 일괄).
+- **다음 작업:** PR #61 머지 뒤 `TPL-1` 관문(구현 모델과 다른 회사 고성능 모델의 적대적 리뷰, `.team_docs/하네스_엔지니어링_규칙.md` §5), 그다음 `TPL-2a`.
 
 ```text
-# Claude(시니어) — TPL-1d 직접 구현 (편집기 AI 구현 요청 모달)
-AGENTS.md와 .team_docs/협업_시니어주니어.md를 따른다.
-선행 조건: PR #60 머지 확인 및 git checkout main; git pull --ff-only 동기화 후 step/TPL-1d 브랜치를 생성한다.
-목표: 편집기 내 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기, dirty/revision 차단, AI 명령 안내 문구)을 구현하고 타깃 테스트(V5·V6·V7)를 통과시킨다.
-기준: 개발산출물/진행_TPL.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §6.2·§6.3, 개발산출물/시안/TPL_시안.html
-완료 기준: 타깃 테스트 통과, 변경 파일·실행 결과를 진행_TPL.md에 기록하고 주니어 4단계(중간 step 끝 — 전체 회귀 포함) 시작 멘트를 작성한다. 커밋·push·PR·전체 회귀는 하지 않는다.
+# 적대적 리뷰어 (Codex/GPT 등 비-Gemini/비-Claude 고성능 모델) — 대기능 TPL-1 관문 리뷰
+
+.team_docs/하네스_엔지니어링_규칙.md §5·§5.1을 따른다.
+선행 조건: PR #61 머지 완료 및 로컬 main 최신화(git checkout main && git pull --ff-only) 확인.
+대상: 대기능 TPL-1 (TPL-1a PR #58, TPL-1b PR #59, TPL-1c PR #60, TPL-1d PR #61), 명세 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md, 화면계약 3종, 진행 파일 개발산출물/진행_TPL.md
+범위: 대상 커밋의 코드·테스트·문서. 공격 테스트와 재실행은 허용, 수정은 S1·S2 결함의 재현 테스트+최소 수정만.
+권장 Effort: 높음
 ```

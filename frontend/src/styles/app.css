@@ -956,6 +956,16 @@ header.tabbar {
 .export-head .primary.main {
   width: 100%;
 }
+/* TPL-1d: 주 버튼 아래 보조 버튼. 주 버튼은 D10의 전폭 224를 지킨다 */
+.export-row {
+  display: grid;
+  gap: 8px;
+}
+.export-head .impl-open {
+  height: 36px;
+  font-size: 13px;
+  border-radius: var(--radius-pill);
+}
 .export-float {
   position: absolute;
   z-index: 3;
