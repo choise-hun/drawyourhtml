@@ -1637,7 +1637,9 @@ export function App() {
   async function readMcpTarget(refresh: boolean): Promise<McpRead> {
     const unpublished = { blocked: '클라우드에 올려 동기화한 파일만 MCP로 읽을 수 있어요' };
     if (!s?.cloud) return unpublished;
-    if (refresh) await s.refreshHistoryTarget();
+    if (refresh && !(await s.refreshHistoryTarget())) {
+      return { blocked: '최신 동기화 상태를 확인하지 못했어요. 다시 확인해 주세요' };
+    }
     const target = await s.historyTarget();
     if (!target) return unpublished;
     const sync = s.cloud.sync.status(target.projectId, target.documentId);

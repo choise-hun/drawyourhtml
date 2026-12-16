@@ -155,8 +155,8 @@ export function ImplementationRequest({ frame, version, syncKey, preview, onSave
     return (
       <div className="impl-field">
         <label htmlFor={id}>{label}</label>
-        <textarea id={id} ref={ref} rows={2} value={value} placeholder={placeholder} aria-describedby="impl-guide"
-          aria-invalid={n > COMMAND_MAX} onChange={(ev) => {
+        <textarea id={id} ref={ref} rows={2} value={value} placeholder={placeholder} disabled={busy}
+          aria-describedby="impl-guide" aria-invalid={n > COMMAND_MAX} onChange={(ev) => {
             set(ev.target.value);
             setStatus('');
             setError('');

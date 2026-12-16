@@ -287,3 +287,31 @@ test('TPL V7 보기 전용이 되면 내보내기만 남고 새 요청은 만들
   await expect(open(page)).toBeDisabled();
   await expect(page.getByRole('button', { name: '내보내기', exact: true })).toBeEnabled();
 });
+
+test('TPL V7 MCP 확인 중 입력을 잠그고, 최신 revision 확인이 실패하면 복사하지 않는다', async ({ page }) => {
+  const { cloud } = await cloudFile(page);
+  await open(page).click();
+  await fill(page);
+  await mcpTab(page).click();
+  await expect(mcpCopy(page)).toBeEnabled();
+  await setClipboard(page, '그대로');
+
+  const held = Promise.withResolvers();
+  let waiting = 0;
+  cloud.beforeResponse = (req) => (req.method === 'GET' ? (waiting++, held.promise) : undefined);
+  await mcpCopy(page).click();
+  await expect.poll(() => waiting).toBeGreaterThan(0);
+  await expect(goal(page)).toBeDisabled();
+  await expect(scope(page)).toBeDisabled();
+  cloud.beforeResponse = null;
+  held.resolve();
+  await expect(dialog(page).getByRole('status')).toContainText('복사했어요');
+
+  await setClipboard(page, '그대로');
+  cloud.hooks.push((req) => (req.method === 'GET' ? 'drop-before' : undefined));
+  await mcpCopy(page).click();
+  await expect(dialog(page).getByRole('status')).toContainText('최신 동기화 상태를 확인하지 못했어요');
+  expect(await clipboard(page)).toBe('그대로');
+  await expect(goal(page)).toBeEnabled();
+  await expect(scope(page)).toBeEnabled();
+});
