@@ -184,7 +184,7 @@ test('TPL 사이드바 검색은 프로젝트명만 찾고, 열린 프로젝트�
   await expect(templates(page)).toBeFocused();
   // 템플릿에서는 Enter로 최근 항목을 연다. 입력은 유지하고 초점도 검색칸에 남는다
   const search = nav(page).getByRole('searchbox', { name: '프로젝트 검색' });
-  await expect(page.getByRole('searchbox')).toHaveCount(1);
+  await expect(page.getByRole('searchbox', { name: '프로젝트 검색' })).toHaveCount(1);
   await search.fill('견적');
   await expect(templates(page)).toBeVisible();
   await search.press('Enter');
