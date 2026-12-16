@@ -18,7 +18,7 @@
 | Step | 작업 내용 | 담당 | 입력 파일 | 결과 파일 | 완료 기준 | 권장 Effort | 상태 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | TPL-0 | 명세 검토(P1~P7 대조) 및 화면 시안 확정 | 시니어 | `명세/TPL_템플릿_AI_통합_구현명세.md`, `DESIGN.md` | `결과/TPL_명세검토_시안확정.md`, `시안/TPL_시안.html` | P1~P7 검증, 시안·§8 확정 반영, PR·CI 통과 | 높음 | **완료 (PR #57)** |
-| TPL-1a | 좌측 사이드바·홈/템플릿/편집기 전환·`nonEditor` 가드 | 시니어 직접 구현 | `진행_TPL.md`, `명세/TPL_템플릿_AI_통합_구현명세.md` §2·§7, `시안/TPL_시안.html` | `결과/TPL-1a_사이드바_전환.md` | V1 통과(저장 실패 유지, 숨은 캔버스 `inert`/단축키 차단, 44px 레일+덮개) | 높음 | **시니어 구현·타깃 테스트 완료(2026-12-16), 미커밋 — 주니어 4단계 대기** |
+| TPL-1a | 좌측 사이드바·홈/템플릿/편집기 전환·`nonEditor` 가드 | 시니어 직접 구현 | `진행_TPL.md`, `명세/TPL_템플릿_AI_통합_구현명세.md` §2·§7, `시안/TPL_시안.html` | `결과/TPL-1a_사이드바_전환.md` | V1 통과(저장 실패 유지, 숨은 캔버스 `inert`/단축키 차단, 44px 레일+덮개) | 높음 | **완료 (PR #58)** |
 | TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | 대기 |
 | TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | 대기 |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | 대기 |
@@ -82,30 +82,23 @@
 
 **미실행:** 전체 회귀(`TPL-1d`에서 일괄), 전체 `npm test`, `npm run build` 스크립트 자체(`tsc`와 `vite build`는 따로 통과), `cloud.spec` 나머지와 `parts`·`parts-drop`·`editor`·`glass`·`groups`·`history`·`export-view`·`frames-import`·`align`·`mcp-settings`·`local-design` spec, 실제 클라우드 계정, mac·Safari, 다른 모델의 적대적 리뷰.
 
+**4단계 주니어 마감 (2026-12-16, PR #58):**
+- `layout/frames`·`cloud.spec` 타깃 19건 재실행 통과 확인 후 시니어 변경 12개 파일 커밋(`dddd735`)·push 및 PR #58 생성.
+- CI에서 `align.spec.js`·`groups.spec.js`가 좌측 44px 레일 추가로 인한 무대 폭 감소(`189%`)로 `200%` 단언에 실패 → `setViewportSize` `1272` → `1316`px(`1272+44`) 갱신 후 로컬 7건 통과 및 커밋(`0386fdb`)·push.
+- `pr-wait.sh 58` 기준 체크 20/20 통과, `chatgpt-codex-connector[bot]` 리뷰 findings 0건 확인.
+
 ## 4. 다음 세션 시작 지시
 
-- **선행 조건:** `TPL-0` PR 머지 완료 및 `main` 최신 동기화(`git checkout main && git pull --ff-only`).
-- **권장 Effort / 추천 모델:** `높음` / 시니어 모델(Claude Opus급 또는 시니어 모드)
-- **다음 작업:** `TPL-1a` (좌측 사이드바·홈/템플릿/편집기 전환 및 `nonEditor` 가드 구현). 시니어가 구현·타깃 테스트까지 하고, 커밋·push·PR·CI 대기·리뷰 코멘트 대기·결과 파일은 주니어 4단계가 맡는다. 전체 회귀도 주니어가 맡되 `TPL-1a`~`TPL-1c`에서는 하지 않고 `TPL-1d`의 4단계에서 한 번 일괄 실행한다.
+- **선행 조건:** `TPL-1a` PR #58 머지 완료 확인 및 `main` 안전 동기화(`git checkout main && git pull --ff-only`).
+- **권장 Effort / 추천 모델:** `중간` / 시니어 모델(Claude Opus급 또는 시니어 모드)
+- **다음 작업:** `TPL-1b` (버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세). 시니어가 구현·타깃 테스트까지 하고, 커밋·push·PR·CI 대기·리뷰 코멘트 대기·결과 파일은 주니어 4단계가 맡는다. 전체 회귀는 `TPL-1d`의 4단계에서 일괄 실행한다.
 - **시작 멘트 1 — 시니어 구현:**
 
 ```text
-# 시니어 (Claude Opus급·높음) - TPL-1a 구현
-AGENTS.md(또는 CLAUDE.md), 개발산출물/진행_TPL.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §2·§7, 개발산출물/시안/TPL_시안.html을 읽고 TPL-1a(좌측 사이드바·홈/템플릿/편집기 전환·nonEditor 가드)를 구현한다.
-- 이번 세션 범위: 진행_TPL.md TPL-1a 행의 구현과 타깃 테스트까지. 먼저 git status·브랜치를 확인해 사용자 변경을 보존하고, TPL-0 PR #57 머지 확인 후 main을 `git pull --ff-only`로 동기화한 뒤 `step/TPL-1a` 브랜치에서 작업한다.
-- 금지 범위: 승인 밖 계약 변경, TPL-1b 이후 구현, 전체 회귀, 커밋·push·PR 생성·CI 대기, 머지·배포.
-- 완료 조건: 화면 변경 규칙대로 배치 약속→spec 실패 확인→구현→통과→스크린샷 검토. V1 통과(저장 실패 유지, 숨은 캔버스 inert/단축키 차단, 44px 레일+덮개). 바꾼 코드의 타깃 테스트만 실행. 진행_TPL.md에 변경 파일·명령·실제 결과·미실행 범위·미커밋 상태를 기록한다.
-- 다음 담당: 주니어 4단계. 진행_TPL.md의 "시작 멘트 2"에 변경 파일 목록을 채워 코드 블록으로 준다.
-```
-
-- **시작 멘트 2 — 주니어 마무리 (시니어 구현이 끝난 뒤):**
-
-```text
-# Gemini(주니어) — TPL-1a 4단계 커밋·PR·CI/리뷰 마무리
-마감 종류: 최소 step (전체 회귀는 하지 않는다. TPL-1d의 4단계에서 일괄)
-.team_docs/프롬프트_템플릿_4단계.md §4와 개발산출물/진행_TPL.md의 TPL-1a 인계 기록을 따른다.
-- 이번 세션 범위: 시니어가 `step/TPL-1a` 작업 트리에 남긴 변경 파일 12개(frontend/src/App.tsx, frontend/src/HomeView.tsx, frontend/src/canvas/editor.ts, frontend/src/main.tsx, frontend/src/templates/WorkspaceNav.tsx, frontend/src/styles/templates.css, test/e2e/templates-nav.spec.js, test/e2e/layout/workspace-nav.spec.js, test/e2e/layout/home-tabs.spec.js, test/e2e/layout/frames.spec.js, 개발산출물/명세/화면계약_TPL_작업공간.md, 개발산출물/진행_TPL.md)의 커밋·push, main 대상 PR 생성, CI 종료 대기, 에이전트 리뷰 코멘트 대기·판정, 결과 파일 갱신. 목록 밖 사용자 변경은 보존하고 커밋에서 제외한다.
-- CI·리뷰 대기: `bash ~/config/bin/pr-wait.sh <PR 번호>`. CI Completed만 보고 끝내지 않는다. 종료 코드 3이면 지적마다 판정하고, 단순 결함은 직접 수정·타깃 테스트·push 후 다시 실행한다. 복잡한 설계 판단만 시니어에게 넘긴다.
-- 금지 범위: 전체 회귀, TPL-1b 구현, 머지·배포.
-- 완료 조건: 개발산출물/결과/TPL-1a_사이드바_전환.md·진행_TPL.md·인수인계_메모.md 갱신, PR 링크·최신 커밋 CI·리뷰 판정·미실행 범위 보고, 사용자 머지 확인을 선행 조건으로 넣은 TPL-1b 시니어 시작 멘트 제공.
+# 시니어 (Claude Opus급·중간) - TPL-1b 구현
+AGENTS.md(또는 CLAUDE.md), 개발산출물/진행_TPL.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §2·§3, 개발산출물/시안/TPL_시안.html을 읽고 TPL-1b(버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세)를 구현한다.
+- 이번 세션 범위: 진행_TPL.md TPL-1b 행의 구현과 타깃 테스트까지. 먼저 git status·브랜치를 확인해 사용자 변경을 보존하고, TPL-1a PR #58 머지 확인 후 main을 `git pull --ff-only`로 동기화한 뒤 `step/TPL-1b` 브랜치에서 작업한다.
+- 금지 범위: 승인 밖 계약 변경, TPL-1c 이후 구현, 전체 회귀, 커밋·push·PR 생성·CI 대기, 머지·배포.
+- 완료 조건: 화면 변경 규칙대로 배치 약속→spec 실패 확인→구현→통과→스크린샷 검토. V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태). 바꾼 코드의 타깃 테스트만 실행. 진행_TPL.md에 변경 파일·명령·실제 결과·미실행 범위·미커밋 상태를 기록한다.
+- 다음 담당: 주니어 4단계. 커밋·push·PR 생성·CI/리뷰 대기·결과 파일 갱신용 4단계 시작 멘트에 변경 파일 목록을 채워 코드 블록으로 준다.
 ```
