@@ -226,7 +226,7 @@ export function Gallery({ memory, onHome, onImport }: {
     else chooseCategory(category);
   };
   const openItem = (item: Item) => {
-    update({ focus: item.id });
+    update({ focus: item.id, scroll: box.current?.scrollTop ?? entry.view.scroll });
     push({ detail: item.id, scroll: 0 });
   };
   const reload = () => {

@@ -881,7 +881,7 @@ export class CloudSync {
   }
 
   /** 연결 프로젝트에 파츠 저장 + put 표시를 함께 커밋한다(§8 등록). 연결이 없으면 로컬 저장만. */
-  async addPart(part: Part) {
+  async addPart(part: Part, signal?: AbortSignal) {
     const pid = part.projectId;
     await this.store.atomic(pid, (s, w) => {
       if (!s.project) throw new Error('프로젝트를 찾을 수 없어요.');
@@ -894,7 +894,7 @@ export class CloudSync {
           partsRevision: (s.link.partsRevision ?? 0) + 1,
           partOps: { ...(s.link.partOps ?? {}), [part.id]: { kind: 'put', body: null, deleteAfterPut: false } },
         });
-    });
+    }, signal);
     this.saved(pid);
   }
 

@@ -1457,12 +1457,12 @@ export class ProjectSession {
    * 파츠를 지금 프로젝트에 저장한다. 등록 도중 다른 프로젝트로 바뀌었으면 목록은 그대로 둔다
    * (레코드는 등록을 시작한 프로젝트 것이다). 실패는 호출자에게 던진다.
    */
-  async addPart(part: Part) {
+  async addPart(part: Part, signal?: AbortSignal) {
     const cloud = this.cloud;
     if (!this.canWriteProject(part.projectId)) return;
     // 클라우드 프로젝트면 파츠 저장과 업로드 대기 표시를 한 트랜잭션으로(§8).
-    if (cloud && this.linkOf(part.projectId)) await cloud.sync.addPart(part);
-    else await this.need().putPart(part);
+    if (cloud && this.linkOf(part.projectId)) await cloud.sync.addPart(part, signal);
+    else await this.need().putPart(part, signal);
     if (
       this.active?.id === part.projectId &&
       !this.parts.some((p) => p.id === part.id)

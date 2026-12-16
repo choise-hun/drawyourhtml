@@ -256,3 +256,39 @@ test('TPL V7 대상 창을 연 뒤 보기 전용이 되면 쓰지 않고, 다시
   await target(page).getByRole('button', { name: '취소' }).click();
   await expect(importButton(page)).toBeFocused();
 });
+
+test('TPL V4 파츠 저장 트랜잭션 진행 중 취소하면 커밋되지 않고 파츠가 추가되지 않는다', async ({ page }) => {
+  await start(page);
+  await addFile(page, 'Alpha');
+  await detail(page, '검색 바');
+  await page.evaluate(() => {
+    window.__partPutEntered = false;
+    let release;
+    window.__releasePartTx = () => release?.();
+    const origPut = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      const req = origPut.apply(this, args);
+      if (this.name === 'parts') {
+        window.__partPutEntered = true;
+        const store = this;
+        let held = true;
+        release = () => { held = false; };
+        const spin = () => {
+          if (!held) return;
+          try { store.get('__hold__').onsuccess = spin; } catch {}
+        };
+        spin();
+      }
+      return req;
+    };
+  });
+  await page.getByRole('button', { name: '파츠로 추가' }).click();
+  await targets(page).first().click();
+  await expect.poll(() => page.evaluate(() => window.__partPutEntered)).toBe(true);
+  await target(page).getByRole('button', { name: '취소' }).click();
+  await expect(target(page)).toHaveCount(0);
+  await page.evaluate(() => window.__releasePartTx());
+  await nav(page).getByRole('button', { name: '편집기', exact: true }).click();
+  await page.getByRole('tab', { name: '파츠' }).click();
+  await expect(page.getByRole('tabpanel', { name: '파츠' })).not.toContainText('검색 바');
+});

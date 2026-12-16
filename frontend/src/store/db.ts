@@ -295,16 +295,18 @@ export class Store {
     );
     return all.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : -1));
   }
-  /** 파츠를 쓴다. 지워진 프로젝트면 쓰지 않고 실패로 알린다. */
-  async putPart(part: Part) {
+  /** 파츠를 쓴다. 지워진 프로젝트면 쓰지 않고 실패로 알린다. 커밋 전에 `signal`이 취소되면 중단한다. */
+  async putPart(part: Part, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const tx = this.db.transaction(['projects', 'parts'], 'readwrite');
+    const result = signal ? this.abortable(tx, signal).done : done(tx);
     let missing = false;
     const getReq = tx.objectStore('projects').get(part.projectId);
     getReq.onsuccess = () => {
       if (getReq.result) tx.objectStore('parts').put(part);
       else missing = true;
     };
-    await done(tx);
+    await result;
     if (missing) throw new StorageError('프로젝트를 찾을 수 없어요.');
   }
   /** 파츠 기본 키는 전역 id라 소속 프로젝트를 같은 트랜잭션에서 다시 확인한다(F5-4 P4). */

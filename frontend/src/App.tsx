@@ -1326,7 +1326,7 @@ export function App() {
         throw Error(unavailable);
       if (prepared.kind === 'part') {
         const part = makePart(id, request.item.title, 'html', prepared.leaves);
-        await ps.addPart(part);
+        await ps.addPart(part, job.signal);
         done = ps.parts.some((p) => p.id === part.id);
         if (done) ps.notice = `‘${part.name}’ 파츠를 추가했어요. 파츠 목록에서 캔버스로 끌어 놓을 수 있어요.`;
       } else {
