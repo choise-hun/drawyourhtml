@@ -1,0 +1,393 @@
+// TPL-1b 템플릿 탐색·상세(명세 §2, 시안 정할 것 2 후보 A, 화면계약_TPL_템플릿_탐색.md).
+// 상세는 본문 전환이다. 분류·검색·필터·정렬·스크롤·초점은 탭 메모리에만 두고, 브라우저 기록에는 항목 ID만 남긴다.
+// TODO(stub): `편집기로 가져오기`(TPL-1c), 후보 체크·선택함(TPL-2a)
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useOutside } from '../ProjectMenu';
+import { Icon, Svg } from '../TopTabBar';
+import {
+  EDIT_LABEL, KIND_LABEL, STATE_LABEL, filterCatalog, loadCatalog, thumbUrl,
+  type Catalog, type Editable, type Item, type Kind, type Query, type SortKey,
+} from './catalog';
+
+/** 읽기가 이보다 길면 중단하고 다시 읽게 한다(S-10) */
+const LOAD_LIMIT = 10000;
+
+type View = Query & { detail: string | null; scroll: number; focus: string | null };
+type Entry = { prev: string | null; next: string | null; view: View };
+/** 계정 하나의 탐색 기록. App이 계정이 바뀔 때 새로 만든다. */
+export type GalleryMemory = { entries: Map<string, Entry>; last: string | null; catalog: Catalog | null };
+
+export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null });
+
+const FIRST: View = {
+  text: '', category: null, kinds: [], widths: [], states: [], editable: [], sort: 'rank',
+  detail: null, scroll: 0, focus: null,
+};
+const NO_FILTER = { kinds: [], widths: [], states: [], editable: [] };
+
+const newId = () => 'tpl-' + Math.random().toString(36).slice(2, 10);
+const stampOf = (): unknown => window.history.state?.dyhTpl;
+const stamped = (id: string) => ({ ...window.history.state, dyhPage: 'templates', dyhTpl: id });
+
+/** 지금 브라우저 기록의 항목을 찾고, 없으면 마지막 모습으로 새로 시작한다. 두 번 불러도 같은 항목이다. */
+function enter(memory: GalleryMemory) {
+  const at = stampOf();
+  if (typeof at === 'string' && memory.entries.has(at)) return at;
+  const id = newId();
+  const view = (memory.last && memory.entries.get(memory.last)?.view) || FIRST;
+  memory.entries.set(id, { prev: null, next: null, view });
+  window.history.replaceState(stamped(id), '');
+  return id;
+}
+
+const SLOT_LABEL: Record<string, string> = { list: '목록', search: '검색' };
+
+const ARROW = {
+  back: <path d="M10 3 5 8l5 5" />,
+  next: <path d="m6 3 5 5-5 5" />,
+};
+
+function Thumb({ item }: { item: Item }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="tpl-thumb">
+      {item.thumbnailKey && !failed ? (
+        <img src={thumbUrl(item.thumbnailKey)} alt="" onError={() => setFailed(true)} />
+      ) : (
+        <span>{item.kind === 'pattern' ? '설명 전용' : '미리보기 없음'}</span>
+      )}
+    </span>
+  );
+}
+
+const meta = (i: Item) =>
+  [i.author, KIND_LABEL[i.kind], i.widths?.join('·'), i.states && i.states.length + '상태'].filter(Boolean).join(' · ');
+
+function Detail({ item, all, headRef }: { item: Item; all: Item[]; headRef: React.RefObject<HTMLHeadingElement | null> }) {
+  const needs = item.requires.map((r) => all.find((i) => i.id === r.id)?.title).filter(Boolean);
+  const rows: [string, string | undefined][] = [
+    ['제작자', item.author],
+    ['사용 조건', item.license],
+    ['종류', KIND_LABEL[item.kind]],
+    ['분류', item.category],
+    ['지원 폭', item.widths?.map((w) => w + 'px').join(', ')],
+    ['상태', item.states?.map((s) => STATE_LABEL[s]).join(', ')],
+    ['태그', item.tags.join(', ')],
+    ['함께 필요', needs.join(', ')],
+    ['적용 대상', item.appliesTo?.map((t) => SLOT_LABEL[t] ?? t).join(', ')],
+    ['언제', item.trigger],
+    ['동작', item.behavior],
+    ['상태 규칙', item.stateRules],
+    ['접근성', item.accessibility],
+  ];
+  return (
+    <article className="tpl-detail" data-layout-ignore="G1: 본문 세로 스크롤 아래로 이어지는 상세">
+      <h2 ref={headRef} tabIndex={-1}>{item.title}</h2>
+      <p>{item.summary}</p>
+      {item.kind !== 'pattern' && <Thumb key={item.id} item={item} />}
+      <dl>
+        {rows.map(([name, value]) => value && (
+          <React.Fragment key={name}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+    </article>
+  );
+}
+
+export function Gallery({ memory, onHome }: { memory: GalleryMemory; onHome: () => void }) {
+  const [id, setId] = useState(() => enter(memory));
+  const [, setTick] = useState(0);
+  const entry = memory.entries.get(id)!;
+  const view = entry.view;
+  const [catalog, setCatalog] = useState(memory.catalog);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [panel, setPanel] = useState(false);
+  const box = useRef<HTMLElement>(null),
+    heading = useRef<HTMLHeadingElement>(null),
+    results = useRef<HTMLParagraphElement>(null),
+    filterTrigger = useRef<HTMLButtonElement>(null),
+    filterPanel = useRef<HTMLDivElement>(null),
+    cardRefs = useRef(new Map<string, HTMLButtonElement>()),
+    moved = useRef(false);
+
+  useEffect(() => {
+    if (catalog) return;
+    let live = true;
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), LOAD_LIMIT);
+    setFailed(false);
+    loadCatalog(stop.signal)
+      .then((next) => {
+        if (!live) return;
+        // 일부가 빠진 목록은 남겨 두지 않아, 다시 들어오면 새로 읽는다
+        memory.catalog = next.dropped ? null : next;
+        setCatalog(next);
+      })
+      .catch(() => live && setFailed(true))
+      .finally(() => clearTimeout(timer));
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      stop.abort();
+    };
+  }, [attempt, catalog, memory]);
+
+  useEffect(() => {
+    const pop = () => {
+      if (window.history.state?.dyhPage !== 'templates') return;
+      moved.current = true;
+      setPanel(false);
+      setId(enter(memory));
+    };
+    window.addEventListener('popstate', pop);
+    return () => window.removeEventListener('popstate', pop);
+  }, [memory]);
+
+  useOutside(panel, [filterTrigger, filterPanel], () => setPanel(false));
+
+  const all = catalog?.items ?? [];
+  const detail = view.detail ? all.find((i) => i.id === view.detail) : undefined;
+  const shown = filterCatalog(all, view);
+  const total = filterCatalog(all, FIRST).length;
+  const inDetail = !!detail;
+
+  // 항목이 바뀌면 그때의 스크롤과 초점을 돌려놓는다. 목록을 다 읽기 전에는 기다린다.
+  useLayoutEffect(() => {
+    memory.last = id;
+    if (!catalog) return;
+    if (box.current) box.current.scrollTop = view.scroll;
+    if (!moved.current) return;
+    moved.current = false;
+    if (inDetail) heading.current?.focus({ preventScroll: true });
+    else if (view.focus) (cardRefs.current.get(view.focus) ?? results.current)?.focus({ preventScroll: true });
+  }, [id, catalog]);
+
+  /** 지금 항목만 고친다(검색·필터·정렬·스크롤) */
+  function update(patch: Partial<View>) {
+    entry.view = { ...entry.view, ...patch };
+    setTick((n) => n + 1);
+  }
+  /** 새 기록을 쌓는다(상세·분류·경로) */
+  function push(patch: Partial<View>) {
+    const next = newId();
+    memory.entries.set(next, { prev: id, next: null, view: { ...entry.view, ...patch } });
+    entry.next = next;
+    window.history.pushState(stamped(next), '');
+    moved.current = true;
+    setPanel(false);
+    setId(next);
+  }
+  const chooseCategory = (category: string | null) => {
+    if (inDetail || view.category !== category) push({ category, detail: null, scroll: 0, focus: null });
+  };
+  /** 경로의 분류: 바로 앞이 그 목록이면 뒤로 가고, 아니면 같은 조건의 목록을 쌓는다 */
+  const toList = (category: string | null) => {
+    const prev = entry.prev ? memory.entries.get(entry.prev)?.view : null;
+    if (inDetail && prev && !prev.detail && prev.category === category) window.history.back();
+    else chooseCategory(category);
+  };
+  const openItem = (item: Item) => {
+    update({ focus: item.id });
+    push({ detail: item.id, scroll: 0 });
+  };
+  const reload = () => {
+    memory.catalog = null;
+    setCatalog(null);
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  };
+
+  const categories = [...new Set(filterCatalog(all, FIRST).map((i) => i.category))];
+  const filterCount = view.kinds.length + view.widths.length + view.states.length + view.editable.length;
+  const group = <T extends string | number>(
+    name: string, values: T[], label: (v: T) => string, chosen: T[], set: (next: T[]) => void,
+  ) => (
+    <fieldset>
+      <legend>{name}</legend>
+      {values.map((v) => (
+        <label key={v}>
+          <input
+            type="checkbox"
+            checked={chosen.includes(v)}
+            onChange={() => set(chosen.includes(v) ? chosen.filter((x) => x !== v) : [...chosen, v])}
+          />
+          {label(v)}
+        </label>
+      ))}
+    </fieldset>
+  );
+
+  return (
+    <section
+      ref={box}
+      className="templates"
+      aria-labelledby="templates-title"
+      aria-busy={!catalog && !failed}
+      data-canvas-keys="off"
+      onScroll={(ev) => {
+        if (catalog) entry.view = { ...entry.view, scroll: ev.currentTarget.scrollTop };
+      }}
+    >
+      <div className="tpl-bar">
+        <nav className="tpl-path" aria-label="템플릿 경로">
+          <button className="tpl-arrow" aria-label="이전" title="이전" disabled={!entry.prev}
+            data-align-group="tpl-path:center-y" onClick={() => window.history.back()}>
+            <Svg>{ARROW.back}</Svg>
+          </button>
+          <button className="tpl-arrow" aria-label="다음" title="다음" disabled={!entry.next}
+            data-align-group="tpl-path:center-y" onClick={() => window.history.forward()}>
+            <Svg>{ARROW.next}</Svg>
+          </button>
+          <ol data-align-group="tpl-path:center-y">
+            <li>템플릿</li>
+            <li>
+              <button aria-current={!detail && !view.category ? 'page' : undefined} onClick={() => toList(null)}>
+                전체
+              </button>
+            </li>
+            {(detail?.category ?? view.category) && (
+              <li>
+                <button aria-current={!detail ? 'page' : undefined} onClick={() => toList(detail?.category ?? view.category)}>
+                  {detail?.category ?? view.category}
+                </button>
+              </li>
+            )}
+            {detail && (
+              <li aria-current="page">
+                <span title={detail.title} data-layout-ignore="G3: 긴 템플릿 이름 한 줄 말줄임(전체 이름은 title)">
+                  {detail.title}
+                </span>
+              </li>
+            )}
+          </ol>
+        </nav>
+        <div role="search">
+          <label className="home-search" data-align-group="tpl-path:center-y">
+            <Svg small>{Icon.search}</Svg>
+            <input type="search" aria-label="템플릿 검색" placeholder="템플릿 검색" value={view.text}
+              onChange={(ev) => {
+                if (inDetail) push({ text: ev.target.value, detail: null, scroll: 0, focus: null });
+                else update({ text: ev.target.value });
+                moved.current = false;
+              }} />
+          </label>
+        </div>
+      </div>
+      <h1 id="templates-title" tabIndex={-1}>템플릿</h1>
+
+      {failed ? (
+        <div className="home-empty" role="alert">
+          <p>템플릿을 열 수 없어요</p>
+          <button onClick={reload}>다시 읽기</button>
+        </div>
+      ) : !catalog ? (
+        <>
+          <p className="tpl-count" role="status">불러오는 중…</p>
+          <ul className="tpl-grid" aria-hidden="true">
+            {[0, 1, 2, 3, 4, 5].map((n) => (
+              <li key={n} className="tpl-card tpl-skeleton">
+                <span className="tpl-thumb" />
+                <span className="tpl-text"><i /><i /></span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : detail ? (
+        <Detail item={detail} all={all} headRef={heading} />
+      ) : !total ? (
+        <div className="home-empty">
+          <p>아직 고를 수 있는 템플릿이 없어요</p>
+          <button onClick={onHome}>최근 항목 보기</button>
+        </div>
+      ) : (
+        <>
+          <div className="tpl-tools">
+            <div className="tpl-chips" role="group" aria-label="분류" data-align-group="tpl-tools:center-y">
+              {[null, ...categories].map((c) => (
+                <button key={c ?? ''} aria-pressed={view.category === c} onClick={() => chooseCategory(c)}>
+                  {c ?? '전체'}
+                </button>
+              ))}
+            </div>
+            <div className="tpl-filter"
+              onKeyDown={(ev) => {
+                if (ev.key !== 'Escape' || !panel) return;
+                ev.stopPropagation();
+                setPanel(false);
+                filterTrigger.current?.focus();
+              }}>
+              <button ref={filterTrigger} className="home-sort" aria-expanded={panel} data-align-group="tpl-tools:center-y"
+                onClick={() => setPanel(!panel)}>
+                필터{filterCount > 0 && ' ' + filterCount}
+              </button>
+              {panel && (
+                <div ref={filterPanel} className="tpl-filter-panel" role="group" aria-label="필터 조건"
+                  data-layout-ignore="G1 G2 G7a: 필터 버튼 아래 덮개, 체크는 28px 행(label) 전체가 누르는 자리">
+                  {group<Kind>('종류', ['screen', 'part', 'pattern'], (v) => KIND_LABEL[v], view.kinds, (kinds) => update({ kinds }))}
+                  {group<number>('폭', [...new Set(all.flatMap((i) => i.widths ?? []))].sort((a, b) => b - a),
+                    (v) => v + 'px', view.widths, (widths) => update({ widths }))}
+                  {group<string>('상태', Object.keys(STATE_LABEL), (v) => STATE_LABEL[v], view.states, (states) => update({ states }))}
+                  {group<Editable>('편집', ['edit', 'text'], (v) => EDIT_LABEL[v], view.editable, (editable) => update({ editable }))}
+                </div>
+              )}
+            </div>
+            <select className="home-sort" aria-label="템플릿 정렬" value={view.sort} data-align-group="tpl-tools:center-y"
+              onChange={(ev) => update({ sort: ev.target.value as SortKey })}>
+              <option value="rank">추천순</option>
+              <option value="updated">최신순</option>
+              <option value="name">이름순</option>
+            </select>
+          </div>
+          {catalog.dropped > 0 && (
+            <div className="home-banner" role="status">
+              <span>열 수 없는 템플릿 {catalog.dropped}개를 뺐어요</span>
+              <button onClick={reload}>다시 읽기</button>
+            </div>
+          )}
+          <p ref={results} className="tpl-count" tabIndex={-1} aria-live="polite">{shown.length}개</p>
+          {shown.length === 0 ? (
+            <div className="home-empty">
+              <p>조건에 맞는 템플릿이 없어요</p>
+              <button onClick={() => {
+                update({ ...NO_FILTER, text: '', category: null });
+                results.current?.focus();
+              }}>
+                조건 초기화
+              </button>
+            </div>
+          ) : (
+            <ul className="tpl-grid" aria-label="템플릿 목록" data-layout-ignore="G1: 본문 세로 스크롤 아래로 이어지는 목록">
+              {shown.map((i) => (
+                <li key={i.id} className="tpl-card" data-align-group="tpl-grid:top,bottom,width">
+                  <button
+                    ref={(el) => {
+                      if (el) cardRefs.current.set(i.id, el);
+                      else cardRefs.current.delete(i.id);
+                    }}
+                    title={i.title}
+                    onClick={() => openItem(i)}
+                  >
+                    <Thumb item={i} />
+                    <span className="tpl-text">
+                      <span className="tpl-name" data-align-group="tpl-meta:left"
+                        data-layout-ignore="G3: 카드 제목 한 줄 말줄임(전체 이름은 title)">
+                        {i.title}
+                      </span>
+                      <span className="tpl-meta" data-layout-ignore="G3: 카드 정보 한 줄 말줄임(상세에서 전체 확인)">
+                        {meta(i)}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
