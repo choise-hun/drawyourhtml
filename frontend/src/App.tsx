@@ -30,6 +30,8 @@ import { MenuButton, NAME_MAX, NameDialog, useOutside, type MenuEntry } from './
 import { HomeView, type HomeItem } from './HomeView';
 import { WorkspaceNav } from './templates/WorkspaceNav';
 import { Gallery, detachGalleryEntry, newGalleryMemory } from './templates/Gallery';
+import { ImportTarget, type Target } from './templates/ImportTarget';
+import { SOURCE_INVALID, type Item } from './templates/catalog';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
 
@@ -304,6 +306,11 @@ export function App() {
     [stuckPage, setStuckPage] = useState<Page | null>(null),
     /** 사이드바 검색어: 최근 항목의 프로젝트명만 찾는다 */
     [query, setQuery] = useState('');
+  /** TPL-1c: 템플릿을 넣을 대상을 고르는 중. 계정이 바뀌거나 템플릿을 떠나면 버린다. */
+  const [importing, setImporting] = useState<
+    { item: Item; width: number; account: string; trigger: HTMLElement; busy: boolean; error: string } | null
+  >(null);
+  const templateJob = useRef<AbortController | null>(null);
   const navSearch = useRef<HTMLInputElement>(null),
     /** 화면 이동이 끝나면 새 화면 제목으로 초점을 옮긴다 */
     focusTitle = useRef(false);
@@ -451,6 +458,8 @@ export function App() {
     };
     retryLink.current = () => void followLink();
     const pop = () => {
+      // 뒤로·앞으로는 진행 중인 템플릿 가져오기를 취소한다(커밋 뒤에는 만든 파일을 그대로 둔다)
+      closeImport();
       s.cancelOpen();
       // 템플릿 안의 뒤로·앞으로는 Gallery가 맡는다
       if (!fileLink() && atTemplates() && viewRef.current === 'templates') return;
@@ -1281,6 +1290,71 @@ export function App() {
     writeFileUrl(null, false, page === 'templates');
     if (ps.cloud) void ps.refreshList();
   }
+  // ---------- TPL-1c 템플릿 가져오기(명세 §6.1): 원본 준비 → 대상 진입 → 권한 재확인 → 새 파일·파츠 추가 ----------
+  function closeImport() {
+    templateJob.current?.abort();
+    templateJob.current = null;
+    setImporting(null);
+  }
+  async function runImport(target: Target) {
+    const ps = session.current, request = importing;
+    if (!ps || !request || templateJob.current || ps.busy || ps.switching) return;
+    const job = new AbortController();
+    templateJob.current = job;
+    const cloud = ps.cloud;
+    let seq = navSeq.current;
+    /** 이 요청이 아직 최신이다: 취소·다른 이동·계정 교체가 없다 */
+    const live = () => !job.signal.aborted && seq === navSeq.current && cloud === ps.cloud;
+    const unavailable = '편집 가능한 프로젝트를 선택해 주세요';
+    let touched = false, done = false;
+    setError('');
+    setImporting((v) => v && { ...v, busy: true, error: '' });
+    try {
+      // 정제·렌더 도구는 가져올 때만 읽는다(주 번들에 넣지 않는다)
+      const { prepareTemplate } = await import('./templates/importTemplate');
+      const prepared = await prepareTemplate(request.item, request.width, job.signal);
+      if (!live()) return;
+      seq = ++navSeq.current;
+      touched = true;
+      const id = 'id' in target ? target.id : await ps.create(target.name);
+      if (!live()) return;
+      if (!id) throw Error('프로젝트를 만들지 못했어요. 다시 시도해 주세요.');
+      const entered = await ps.enter(id);
+      if (!live()) return;
+      if (!entered || !ps.canWriteProject(id) || ps.collaborationBlocked || ps.historyView || ps.heldDraft ||
+        ps.status === 'conflict' || (ps.linkOf(id) && ps.cloud?.sync.status(id, ps.doc?.documentId) === 'conflict'))
+        throw Error(unavailable);
+      if (prepared.kind === 'part') {
+        const part = makePart(id, request.item.title, 'html', prepared.leaves);
+        await ps.addPart(part, job.signal);
+        done = ps.parts.some((p) => p.id === part.id);
+        if (done) ps.notice = `‘${part.name}’ 파츠를 추가했어요. 파츠 목록에서 캔버스로 끌어 놓을 수 있어요.`;
+      } else {
+        // 파일을 더할 수 없으면 멈춘다. 기존 문서 교체로 넘어가지 않는다.
+        if (!ps.deviceFiles) throw Error(unavailable);
+        done = await ps.addImportedDocument(prepared.document, job.signal);
+      }
+      if (!live()) return;
+      if (!done) throw Error('저장하지 못했어요. 저장 공간이나 저장 충돌을 확인해 주세요.');
+      touch(id);
+      setTabs((t) => withTab(t, id));
+      if (prepared.kind === 'part') setTab('parts');
+      detachGalleryEntry(galleryMemory, window.history.state?.dyhTpl);
+      syncFileUrl(ps);
+      focusTitle.current = false;
+      setImporting(null);
+      setView('editor');
+      requestAnimationFrame(() => document.getElementById(tabId(id))?.focus());
+    } catch (err) {
+      if (!live()) return;
+      const text = err instanceof Error ? err.message : String(err);
+      setImporting((v) => v && { ...v, busy: false, error: text === SOURCE_INVALID ? '템플릿을 열 수 없어요. 다시 시도해 주세요.' : text });
+    } finally {
+      if (templateJob.current === job) templateJob.current = null;
+      // 가져오지 못했고 다른 이동이 없었으면 열었던 편집 잠금을 내려놓고 템플릿에 남는다
+      if (touched && !done && seq === navSeq.current && viewRef.current === 'templates') void ps.leave();
+    }
+  }
   /** 사이드바 `편집기`: 마지막으로 쓴 열린 프로젝트를 다시 연다. 없으면 최근 항목에서 고르게 한다. */
   function goEditor() {
     const last = [...shownTabs].sort((a, b) => (used.current.get(b) ?? 0) - (used.current.get(a) ?? 0))[0];
@@ -1586,6 +1660,13 @@ export function App() {
   useLayoutEffect(() => setQuery(''), [account, nonEditor]);
   // 템플릿 검색·필터 기록도 계정이 바뀌면 버린다
   const galleryMemory = useMemo(newGalleryMemory, [account]);
+  // 계정 교체·권한 철회·파일 링크처럼 템플릿을 떠나면 대상 창과 대기 중인 가져오기를 버린다
+  useLayoutEffect(() => closeImport(), [account, templates]);
+  const importShown = templates && importing?.account === account ? importing : null;
+  const importTargets = !importShown || !s ? [] : s.projects
+    .filter((p) => s.canWriteProject(p.id) && (!s.linkOf(p.id) || s.linkOf(p.id)?.role === 'owner' || signedIn))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .map((p) => ({ id: p.id, name: p.name, cloud: !!s.linkOf(p.id) }));
   useLayoutEffect(() => {
     if (focusTitle.current && view !== 'editor')
       document.getElementById(view + '-title')?.focus({ preventScroll: view === 'templates' });
@@ -2599,7 +2680,13 @@ export function App() {
               />
             ))}
         </div>
-        {templates && <Gallery key={account} memory={galleryMemory} onHome={() => void goPage('home')} />}
+        {templates && <Gallery key={account} memory={galleryMemory} onHome={() => void goPage('home')}
+          onImport={(item, width, trigger) => setImporting({ item, width, account, trigger, busy: false, error: '' })} />}
+        {importShown && s && (
+          <ImportTarget item={importShown.item} width={importShown.width} projects={importTargets}
+            suggested={'새 프로젝트 ' + (s.projects.length + 1)} busy={importShown.busy} error={importShown.error}
+            returnTo={importShown.trigger} onPick={(target) => void runImport(target)} onClose={closeImport} />
+        )}
         {home && s && (
           <HomeView
             key={account}

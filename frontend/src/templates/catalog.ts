@@ -145,6 +145,9 @@ export async function loadCatalog(signal: AbortSignal) {
   return parseCatalog(await res.json());
 }
 
+/** 원본이 없거나 형식·버전이 목록과 다를 때의 오류 이름(TPL-1c) */
+export const SOURCE_INVALID = 'SOURCE_INVALID';
+
 export const thumbUrl = (thumbnailKey: string) => '/templates/thumbs/' + thumbnailKey + '.svg';
 
 const fold = (s: string) => s.normalize('NFC').toLocaleLowerCase('ko');

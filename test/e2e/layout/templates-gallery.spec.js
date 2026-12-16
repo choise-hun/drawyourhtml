@@ -37,7 +37,15 @@ for (const width of [1150, 1280, 1413]) {
     await page.keyboard.press('Escape');
     await list.getByRole('button').first().click();
     await expect(page.locator('.tpl-detail')).toBeVisible();
+    const add = page.getByRole('button', { name: '편집기로 가져오기' });
+    await expect(add).toBeEnabled();
+    await expect(page.frameLocator('.tpl-preview iframe').getByText('주문 등록')).toBeVisible();
     await ok('detail');
+    await add.click();
+    await expect(page.getByRole('dialog', { name: '어느 프로젝트로 가져올까요?' })).toBeVisible();
+    await ok('target');
+    await page.keyboard.press('Escape');
+    await expect(add).toBeFocused();
     await page.getByRole('button', { name: '이전', exact: true }).click();
     await page.getByRole('searchbox', { name: '템플릿 검색' }).fill('없는 말');
     await ok('empty');
@@ -65,5 +73,25 @@ for (const width of [1150, 1280, 1413]) {
     release();
     await expect(page.getByRole('alert')).toBeVisible();
     await ok('error');
+  });
+}
+
+for (const width of [1150, 1280]) {
+  test('TPL 표준 시안 상세 배치 ' + width, async ({ page }, info) => {
+    const ok = shoot(page, info, width);
+    await open(page, width);
+    await page.locator('.tpl-card', { hasText: '모바일 결제 3안' }).getByRole('button').click();
+    await expect(page.getByRole('group', { name: '후보' })).toBeVisible();
+    await expect(page.frameLocator('.tpl-preview iframe').getByText('9,000원 결제하기')).toBeVisible();
+    await ok('spec');
+    await page.getByRole('group', { name: '후보' }).getByRole('button', { name: /확인 창/ }).click();
+    await page.getByRole('group', { name: '미리보기 상태' }).getByRole('button', { name: '결제 확인' }).click();
+    await expect(page.locator('.tpl-preview iframe')).toHaveCount(2);
+    await expect(page.frameLocator('.tpl-preview iframe >> nth=1').getByText('9,000원을 결제할까요?')).toBeVisible();
+    // 확인 창이 16:9 틀 안에 실제로 보인다(잘리지 않는다)
+    const box = await page.locator('.tpl-preview').boundingBox();
+    const sheet = await page.frameLocator('.tpl-preview iframe >> nth=1').locator('.sheet').boundingBox();
+    expect(sheet.y + sheet.height).toBeLessThanOrEqual(box.y + box.height);
+    await ok('spec-overlay');
   });
 }
