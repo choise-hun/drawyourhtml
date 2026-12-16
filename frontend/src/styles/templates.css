@@ -480,3 +480,62 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* TPL-1d AI 구현 요청 창(≤560px). 모양은 .sharing-dialog를 잇는다 */
+.sharing-dialog.impl-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+.sharing-dialog.impl-dialog h3 {
+  margin-top: 16px;
+}
+.impl-frame {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.impl-frame img,
+.impl-shot {
+  flex: none;
+  width: 96px;
+  height: 64px;
+  object-fit: contain;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.impl-frame p {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.impl-frame strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.impl-field {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.impl-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+  resize: vertical;
+}
+.impl-dialog .tpl-choice button[aria-pressed='true'] {
+  color: var(--paper);
+  background: var(--strong);
+}
+.impl-dialog .share-feedback .invite-actions {
+  margin-top: 8px;
+}

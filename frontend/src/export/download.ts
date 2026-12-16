@@ -124,4 +124,5 @@ export async function download(
     new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' }),
     name.replace(/\.png$/, '.json')
   );
+  return scene;
 }

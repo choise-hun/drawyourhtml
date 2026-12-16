@@ -34,6 +34,8 @@ import { ImportTarget, type Target } from './templates/ImportTarget';
 import { SOURCE_INVALID, type Item } from './templates/catalog';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
+import { ImplementationRequest, type McpRead } from './templates/ImplementationRequest';
+import type { HandoffFrame, SavedImage } from './templates/handoff';
 
 import { SharingDialog } from './SharingDialog';
 import { InviteDialog } from './InviteDialog';
@@ -293,6 +295,8 @@ export function App() {
     [conflict, setConflict] = useState<Conflict | null>(null),
     // F6-3 §5.2: `MCP AI 설정` 창(계정 메뉴) / 이 PC 첫 실행 안내(예외 7)
     [mcp, setMcp] = useState<{ mode: 'settings' | 'intro'; userId: string } | null>(null);
+  // TPL-1d `AI 구현 요청` 창: 연 때의 계정·파일·프레임에만 유효하다(렌더 때 정규화).
+  const [request, setRequest] = useState<{ key: string; trigger: HTMLElement } | null>(null);
   const conflictJob = useRef<AbortController | null>(null);
   const [linkState, setLinkState] = useState<LinkState | null>(() => fileLink() ? 'loading' : null);
   const retryLink = useRef<() => void>(() => undefined);
@@ -1583,8 +1587,9 @@ export function App() {
       </>
     );
   }
-  async function save() {
-    if (!board || !e || busy || compare || exportLock.current || s?.collaborationBlocked) return;
+  /** 지금 프레임의 PNG+JSON을 저장하고 그 장면을 돌려준다. 그 사이 화면이 바뀌었으면 저장하지 않고 null. */
+  async function exportSnapshot(alive: () => boolean) {
+    if (!board || !e || busy || compare || exportLock.current || s?.collaborationBlocked) return null;
     // 진입 시 한 스냅샷(보드·리프·그룹·프레임)을 캡처한다: 내보내는 동안 화면이 바뀌어도 ID와 PNG가 섞이지 않는다.
     const nodes = e.nodes,
       groups = e.groupList(),
@@ -1604,17 +1609,43 @@ export function App() {
     setSaving(true);
     setError('');
     try {
-      await download(board, nodes, groups, frameMeta, () => !s?.collaborationBlocked &&
+      return await download(board, nodes, groups, frameMeta, () => alive() && !s?.collaborationBlocked &&
         (!context || s?.fileContext() === context && e.epoch === epoch && (!s.linkOf(s.active?.id) ||
           s.linkOf(s.active?.id)?.role === 'owner' || auth.current?.state.status === 'signed-in' &&
-          auth.current.state.user.id === s.cloud?.user.id)));
+          auth.current.state.user.id === s.cloud?.user.id))) ?? null;
     } catch (err) {
-      if (!context || (s?.fileContext() === context && e.epoch === epoch))
-        setError('내보내기에 실패했어요: ' + String(err));
+      if (!context || (s?.fileContext() === context && e.epoch === epoch)) throw err;
+      return null;
     } finally {
       exportLock.current = false;
       setSaving(false);
     }
+  }
+  async function save() {
+    try {
+      await exportSnapshot(() => true);
+    } catch (err) {
+      setError('내보내기에 실패했어요: ' + String(err));
+    }
+  }
+  async function saveForRequest(alive: () => boolean): Promise<SavedImage | null> {
+    const epoch = e?.epoch;
+    const scene = await exportSnapshot(() => alive() && e?.epoch === epoch);
+    return scene && { ...scene.image, exportedAt: scene.exportedAt };
+  }
+  /** MCP로 읽게 할 대상(명세 §6.2): 게시·동기화가 끝난 지금 프레임만. */
+  async function readMcpTarget(refresh: boolean): Promise<McpRead> {
+    const unpublished = { blocked: '클라우드에 올려 동기화한 파일만 MCP로 읽을 수 있어요' };
+    if (!s?.cloud) return unpublished;
+    if (refresh) await s.refreshHistoryTarget();
+    const target = await s.historyTarget();
+    if (!target) return unpublished;
+    const sync = s.cloud.sync.status(target.projectId, target.documentId);
+    if (sync === 'offline') return { blocked: '오프라인이에요. 연결한 뒤 다시 확인해 주세요' };
+    if (sync === 'expired') return { blocked: '다시 로그인한 뒤 확인해 주세요' };
+    if (sync === 'conflict') return { blocked: '충돌을 먼저 해결해 주세요' };
+    if (target.dirty || sync !== 'synced') return { blocked: '동기화 후 다시 확인해 주세요' };
+    return { target };
   }
   // ---------- 렌더 때 정규화(F6-1 §4.1): 탭·이름 창은 지금 계정의 보이는 프로젝트로만 본다 ----------
   const account = s?.cloud?.user.id ?? '';
@@ -1809,6 +1840,31 @@ export function App() {
   const historyShown = history && !collaborationBlocked && !nonEditor && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
   const exportOff = collaborationBlocked || !board || busy || saving || !!switching || !!compare || !!historyView;
   const shownAsk = nameAsk && nameAsk.account === account ? nameAsk : null;
+  // AI 구현 요청은 편집할 수 있는 지금 프레임에서만 만든다(명세 §6.2). 내보내는 중(`saving`)에는 창을 닫지 않는다.
+  const requestKey = [account, active?.id, s?.doc?.documentId, s?.frameKey?.variantId, s?.frameKey?.stateId].join('/');
+  const requestAllowed = !!board && !nonEditor && !collaborationBlocked && !historyView && !compare && !previewing &&
+    !s?.readOnlyProject;
+  const requestShown = requestAllowed && request?.key === requestKey ? request : null;
+  useLayoutEffect(() => {
+    if (request && !requestShown) setRequest(null);
+  }, [request, requestShown]);
+  const requestFrame = (): HandoffFrame => {
+    const meta = s?.frameMeta;
+    const variant = doc?.variants.find((v) => v.id === meta?.variantId);
+    return {
+      fileName: board!.source.fileName,
+      width: board!.artboard.width,
+      height: board!.artboard.height,
+      state: meta && meta.variantId !== 'single' ? {
+        variantId: meta.variantId,
+        stateId: meta.stateId,
+        candidateLabel: variant?.label ?? meta.variantId,
+        stateLabel: variant?.stateLabels[variant.stateIds.indexOf(meta.stateId)] || meta.stateId,
+        kind: meta.kind,
+        baseStateId: meta.baseStateId,
+      } : null,
+    };
+  };
   // 저장할 키: 렌더마다 같은 값이면 쓰지 않는다.
   const tabsKey = shownTabs.join('\n');
   useEffect(() => {
@@ -1837,7 +1893,7 @@ export function App() {
   shortcut.current = (ev) => {
     // Ctrl/Cmd+Shift+E 내보내기: 편집기에서, 메뉴·창·입력 칸·IME 조합 밖에서만. 처리하면 기본 동작을 막는다.
     if (!(ev.ctrlKey || ev.metaKey) || !ev.shiftKey || ev.altKey || ev.code !== 'KeyE') return;
-    if (ev.isComposing || nonEditor || shownAsk || upload || conflict || compare) return;
+    if (ev.isComposing || nonEditor || shownAsk || upload || conflict || compare || requestShown) return;
     const t = ev.target as HTMLElement | null;
     if (t?.closest?.('input,textarea,select,[contenteditable=true],[role=menu],[role=dialog]')) return;
     ev.preventDefault();
@@ -2649,14 +2705,18 @@ export function App() {
               data-layout-ignore="G1: 사이드바 내부 세로 스크롤 영역(overflow: auto)"
             >
               <div className="export-head">
-                <button
-                  className="primary main"
-                  data-align-group="xCol:left,right"
-                  disabled={exportOff}
-                  onClick={save}
-                >
-                  내보내기
-                </button>
+                <div className="export-row" data-align-group="xCol:left,right">
+                  <button className="primary main" disabled={exportOff} onClick={save}>
+                    내보내기
+                  </button>
+                  <button
+                    className="impl-open"
+                    disabled={exportOff || viewLocked || !!s?.readOnlyProject}
+                    onClick={(ev) => setRequest({ key: requestKey, trigger: ev.currentTarget })}
+                  >
+                    AI 구현 요청
+                  </button>
+                </div>
               </div>
               <div className="section-title">속성</div>
               <div data-align-group="xCol:left,right">
@@ -2748,6 +2808,12 @@ export function App() {
         )}
         {compare && (
           <CompareDialog title={compare.title} cards={compare.cards} onClose={closeCompare} />
+        )}
+        {requestShown && e && (
+          <ImplementationRequest key={requestShown.key} frame={requestFrame()} version={e.epoch}
+            syncKey={cloudState + '/' + s?.status} preview={() => thumbnail(e.board!, e.nodes)}
+            onSaveFiles={saveForRequest} readMcp={readMcpTarget} returnTo={requestShown.trigger}
+            onClose={() => setRequest(null)} />
         )}
         {linkState && (
           <CloudDialog
