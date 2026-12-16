@@ -1,13 +1,16 @@
 // TPL-1b 템플릿 탐색·상세(명세 §2, 시안 정할 것 2 후보 A, 화면계약_TPL_템플릿_탐색.md).
 // 상세는 본문 전환이다. 분류·검색·필터·정렬·스크롤·초점은 탭 메모리에만 두고, 브라우저 기록에는 항목 ID만 남긴다.
-// TODO(stub): `편집기로 가져오기`(TPL-1c), 후보 체크·선택함(TPL-2a)
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+// TODO(stub): 후보 체크·선택함(TPL-2a)
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useOutside } from '../ProjectMenu';
 import { Icon, Svg } from '../TopTabBar';
 import {
   EDIT_LABEL, KIND_LABEL, STATE_LABEL, filterCatalog, loadCatalog, thumbUrl,
   type Catalog, type Editable, type Item, type Kind, type Query, type SortKey,
 } from './catalog';
+
+/** 상세를 열 때만 정제 도구와 함께 읽는다 */
+const SourcePreview = lazy(() => import('./SourcePreview').then((m) => ({ default: m.SourcePreview })));
 
 /** 읽기가 이보다 길면 중단하고 다시 읽게 한다(S-10) */
 const LOAD_LIMIT = 10000;
@@ -73,7 +76,15 @@ function Thumb({ item }: { item: Item }) {
 const meta = (i: Item) =>
   [i.author, KIND_LABEL[i.kind], i.widths?.join('·'), i.states && i.states.length + '상태'].filter(Boolean).join(' · ');
 
-function Detail({ item, all, headRef }: { item: Item; all: Item[]; headRef: React.RefObject<HTMLHeadingElement | null> }) {
+export type ImportRequest = (item: Item, width: number, trigger: HTMLElement) => void;
+
+function Detail({ item, all, headRef, onImport }: {
+  item: Item; all: Item[]; headRef: React.RefObject<HTMLHeadingElement | null>; onImport: ImportRequest;
+}) {
+  // 설명 전용(동작)은 원본이 없어 미리보기·가져오기를 두지 않는다
+  const framed = item.kind === 'screen' || item.kind === 'part';
+  const [width, setWidth] = useState(item.widths?.[0] ?? 0);
+  const [ready, setReady] = useState(false);
   const needs = item.requires.map((r) => all.find((i) => i.id === r.id)?.title).filter(Boolean);
   const rows: [string, string | undefined][] = [
     ['제작자', item.author],
@@ -92,9 +103,21 @@ function Detail({ item, all, headRef }: { item: Item; all: Item[]; headRef: Reac
   ];
   return (
     <article className="tpl-detail" data-layout-ignore="G1: 본문 세로 스크롤 아래로 이어지는 상세">
-      <h2 ref={headRef} tabIndex={-1}>{item.title}</h2>
+      <div className="tpl-detail-head">
+        <h2 ref={headRef} tabIndex={-1} data-align-group="tpl-detail-head:center-y">{item.title}</h2>
+        {framed && (
+          <button className="tpl-import" disabled={!ready} data-align-group="tpl-detail-head:center-y"
+            onClick={(ev) => onImport(item, width, ev.currentTarget)}>
+            {item.kind === 'part' ? '파츠로 추가' : '편집기로 가져오기'}
+          </button>
+        )}
+      </div>
       <p>{item.summary}</p>
-      {item.kind !== 'pattern' && <Thumb key={item.id} item={item} />}
+      {framed && (
+        <Suspense fallback={<div className="tpl-preview" aria-busy="true"><p role="status">불러오는 중…</p></div>}>
+          <SourcePreview item={item} width={width} onWidth={setWidth} onReady={setReady} />
+        </Suspense>
+      )}
       <dl>
         {rows.map(([name, value]) => value && (
           <React.Fragment key={name}>
@@ -107,7 +130,9 @@ function Detail({ item, all, headRef }: { item: Item; all: Item[]; headRef: Reac
   );
 }
 
-export function Gallery({ memory, onHome }: { memory: GalleryMemory; onHome: () => void }) {
+export function Gallery({ memory, onHome, onImport }: {
+  memory: GalleryMemory; onHome: () => void; onImport: ImportRequest;
+}) {
   const [id, setId] = useState(() => enter(memory));
   const [, setTick] = useState(0);
   const entry = memory.entries.get(id)!;
@@ -309,7 +334,7 @@ export function Gallery({ memory, onHome }: { memory: GalleryMemory; onHome: () 
           </ul>
         </>
       ) : detail ? (
-        <Detail item={detail} all={all} headRef={heading} />
+        <Detail key={detail.id} item={detail} all={all} headRef={heading} onImport={onImport} />
       ) : (
         <>
           {catalog.dropped > 0 && (

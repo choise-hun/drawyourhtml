@@ -401,3 +401,82 @@
 .tpl-detail dd {
   margin: 0;
 }
+/* TPL-1c 상세 미리보기·가져오기 */
+.tpl-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.tpl-detail-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+.templates .tpl-import {
+  flex: none;
+  height: 36px;
+  padding: 0 16px;
+  color: var(--cream);
+  background: var(--strong);
+}
+.tpl-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-bottom: 8px;
+}
+.tpl-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tpl-choice button {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.tpl-preview {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.tpl-preview p {
+  margin: 0;
+  padding: 16px;
+  font-size: 12px;
+}
+.tpl-preview iframe {
+  position: absolute;
+  top: 0;
+  border: 0;
+  transform-origin: 0 0;
+}
+.tpl-target ul {
+  display: grid;
+  gap: 4px;
+  max-height: 240px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.sharing-dialog.tpl-target li button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 4px 12px;
+  text-align: left;
+  border-radius: var(--radius-card);
+}
+.tpl-target li span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tpl-target li small {
+  font-size: 12px;
+  color: var(--muted);
+}
