@@ -23,7 +23,9 @@
 | TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | **완료 (PR #60)** |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | **완료 (PR #61)** |
 | TPL-1 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-055`~`058`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약 3종, `진행_TPL.md` §3-5 | `결과/TPL-1_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 | 높음 | **조건부 통과 (PR #62 CI·리뷰 완료)** |
-| TPL-2a~c | 선택함·테마 프리셋·기획/초안 요청(`partial_fit` 3단계)·조립 프리뷰 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§4 | `결과/TPL-2_AI조립.md` | V7~V9·V12 통과(1순위 적재 준수, 미지정 보완 확인) | 높음 | 대기 |
+| TPL-2a | 후보 체크·선택함(버전 고정·함께 필요함·선택 수 공지)·테마 프리셋 4종·슬롯 계약 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2.2·§3·§4 | `결과/TPL-2a_선택함_테마.md` | V2 선택 수 복원·V7 계정 교체 폐기 통과, 카탈로그 테마·슬롯 검증 | 높음 | **구현·타깃 테스트 완료(미커밋, 주니어 4단계 대기)** |
+| TPL-2b | 기획·초안 요청(`dyh.brief/v1` 복사)·응답 붙여넣기 검증(`validateChoice`, `selected`/`partial_fit`/`no_fit`·오류 코드·`proposedAdditions`) | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §4 | `결과/TPL-2b_기획_초안_요청.md` | V8 통과(1순위 적재 준수, 미지정 보완 확인, 응답 실패 때 기존 조합 유지), `selection.rev` 변경 시 `STALE_REQUEST` | 높음 | 대기 |
+| TPL-2c | 조립 3분할(좌 계층 요약·중 프리뷰·우 출력)·`compose.ts`·프리뷰·편집기로 가져오기 연결 | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §2.1·§3·§4·§6.1 | `결과/TPL-2c_조립_프리뷰.md` | V9 통과(문구만 반영·화면 교체 거절·같은 폭 프리뷰), TPL-2 중간 step 끝 전체 회귀 | 높음 | 대기 |
 | TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
 
 ## 2. 실행·검증 명령
@@ -229,6 +231,52 @@
 - `fix`(`82640e6`)·`test`(`448dfb2`)·`docs`(`8e094f3`) 커밋·push 후 `main` 대상 PR [#62](https://github.com/choise-hun/drawyourhtml/pull/62) 생성.
 - `pr-wait.sh 62` 기준 체크 **20/20 통과**, `chatgpt-codex-connector[bot]` 리뷰 findings **0건** 확인. [TPL-1 관문 결과](결과/TPL-1_관문.md) 반영 완료.
 
+## 3-6. TPL-2a 인계 기록 (2026-12-17, win)
+
+**상태:** 브랜치 `step/TPL-2a`(기준 `6094a28`, PR #62 머지 확인 뒤 `main` fast-forward). **전부 미커밋.** 커밋·push·PR·CI·결과 파일·전체 회귀는 하지 않았다.
+
+**TPL-2a~c 분할 경계(이번 단계 근거)**
+- **2a(이번):** 선택함(버전 고정·함께 필요함·선택 수 공지)·테마 4종·슬롯 계약·카탈로그 검증. 요청·프리뷰 없음.
+- **2b:** `brief.ts`·`ChoiceDialog.tsx` — 기획·초안 요청 복사와 응답 붙여넣기 검증. 입력은 2a의 `Selection`(`picks`·`theme`·`rev`). `rev`가 달라지면 이전 응답·복사본을 `STALE_REQUEST`로 막는다(명세 §2.2 마지막 행). 폭 선택·유효 조합 0개 차단(명세 §3.2-2 뒤 두 조건)도 여기서 한다.
+- **2c:** `compose.ts`·`Preview.tsx`·3분할 틀(좌 계층 요약·중 프리뷰·우 출력)과 사이드바 하위 항목, 응답 통과 뒤 `편집기로 가져오기`. 2a의 선택함 본문을 이어받아 확장한다. TPL-2 중간 step 끝이라 전체 회귀는 2c 4단계에서 1회.
+
+**변경 파일:** `frontend/src/templates/selection.ts`(신규), `SelectionPanel.tsx`(신규), `Gallery.tsx`, `catalog.ts`, `frontend/public/templates/catalog.json`, `frontend/src/styles/templates.css`, `test/templates-selection.test.js`(신규), `test/e2e/templates-selection.spec.js`(신규), `test/e2e/layout/templates-selection.spec.js`(신규), `개발산출물/명세/화면계약_TPL_선택함.md`(신규), `개발산출물/명세/화면계약_TPL_템플릿_탐색.md`, `개발산출물/진행_TPL.md`
+
+**동작과 결정**
+- 카드의 후보 체크는 카드 열기와 **별도 버튼**(`role="checkbox"`, 썸네일 오른쪽 위 32px). 체크를 `button`이 아닌 `checkbox` 역할로 둔 것은 접근성 의미(켜짐/꺼짐)와 기존 `카드.getByRole('button')` 선택자 보존을 함께 위한 것이다.
+- 선택은 `GalleryMemory.selection`(계정별 탭 메모리)에만 둔다. `App.tsx`는 이미 계정이 바뀌면 메모리를 새로 만들어 별도 수정이 없다. URL·`history.state`에는 기록 ID만 남는다. 새로고침 시 비워진다(명세 §3.2-3).
+- 담기는 `{id, version}` 고정. 카탈로그에서 사라지거나 버전이 달라진 담은 항목은 자동으로 바꾸거나 지우지 않고 선택함에 `지금 목록에 없어서 열 수 없어요`로 남기며 `빼기`만 준다.
+- 함께 필요함은 담은 후보의 `requires`를 끝까지 따라간 닫힘(closure)에서 직접 담지 않은 것. 함께 필요함으로만 있는 항목은 체크를 눌러도 바뀌지 않고 이유만 알린다(명세 §3.2-1 `부모를 해제해야 제거`). 직접 담은 항목은 빼도 다른 후보가 필요로 하면 함께 필요함으로 남는다.
+- 선택 수는 `.tpl-sr`(`aria-live=polite`, `role=status`는 쓰지 않음 — 기존 `getByRole('status')` 선택자와 충돌 방지)로 공지한다. 칩 이름은 `선택함 n개`.
+- 선택함은 **본문 전환**(`View.bag`)이며 템플릿 기록에 쌓인다. 상세와 같은 방식이라 브라우저 뒤로·앞으로, 이전·다음이 동작한다. 경로 `템플릿 / 전체 / 선택함`.
+- 테마는 선택함의 라디오로만 고른다(카드로 나열하지 않음). 처음 담는 화면의 기본 테마가 빈 자리를 한 번 채운다. 바꿔도 후보는 그대로이고, 지원하지 않는 후보는 이름·개수만 경고한다(`명세 §3.2-2` 자동 대체 금지).
+- 카탈로그: 테마 4종(`preset`) 추가 — 색 값은 6자리 hex만, 밝은·어두운 같은 역할 키, 폰트·그림자 등록값(`sans`/`serif`/`mono`, `none`/`soft`/`raised`), 눌러 쓰는 값은 유한 수. 화면 5개·부품 3개가 네 테마를 지원하고 주문·예약 목록에 슬롯 `search`·`list`를 선언. 슬롯은 `allowed`가 같은 `slotType` 부품이어야 하고 필수는 기본 부품이 있어야 하며 테마·동작 참조 종류를 `sound()`가 교차 검증한다. 이전 `TODO(stub)`(화면 슬롯·테마 필수 조건, preset 본문)는 해소.
+- **넣지 않은 것:** 기획 요청 복사·응답 붙여넣기(2b), 3분할 조립·프리뷰·사이드바 하위 항목(2c), 선택 JSON 저장·불러오기(3의 `config.ts`), 테마를 적용한 화면 변환(2c의 `compose`), 폭 선택·유효 조합 0개 차단(2b).
+- **시안과의 차이(사용자 확인 대상):** 시안 정할 것 3은 `선택함 클릭 → 디자인 조립 3분할`이다. 이번 단계는 요청·프리뷰·출력이 없어 3분할이 비게 되므로 본문 한 열로 두었다. 상세의 후보 버튼은 시안 `후보 적재됨 ✓` 칩 대신 상태 토글 버튼이다.
+- 선택 변경으로 `Selection.rev`가 오른다(2b의 요청 무효화 입력).
+
+**검증 (Git Bash, 실제 결과)**
+
+| 명령 | 결과 |
+| --- | --- |
+| `node --test test/templates-selection.test.js` (9건: 카탈로그 테마·슬롯 검증, 선택·테마 규칙) | 9 통과 |
+| `PW_PORT=3211 npx playwright test templates-selection` (V2 선택 수·복원, 함께 필요함, 상세 토글, 선택함, 테마, 버전 고정, V7 로그아웃 시 폐기) | 10 통과 |
+| `PW_PORT=3211 npx playwright test layout/templates-selection` (1150·1280·1413, 겹침·중앙선·32px·빈·긴 제목·경고) | 6 통과 |
+| `PW_PORT=3211 npx playwright test templates- layout/templates workspace-nav home-tabs` | 84 통과 |
+| `npx tsc --noEmit` · `npm run build` | 오류 0 · 성공(기존 500kB 청크 경고), `dist/templates` 포함 |
+| `node --test test/design_rules.test.js test/guardrail_checklist.test.js test/templates-selection.test.js` | 18 통과 |
+| `git diff --check` · CRLF 검사 | 출력 없음 |
+| 변이 3종: 함께 필요함 가드 제거, 계정 교체 시 메모리 폐기 제거(`useMemo` 키), 테마 변경 시 미지원 후보 자동 제거 | 3종 모두 단위 또는 E2E 실패로 잡음. 원상 복구함 |
+| 로컬 dev 서버(테스트 모드 아님, 5199) 1150·1280 조작 | 담기 → 선택함 → 테마 → 상세 → 뒤로, 콘솔 오류 0 |
+
+- **순서 위반 기록:** 배치 spec을 구현 뒤에 썼다(`spec 실패 확인 → 구현` 순서 미준수). 대신 변이 3종으로 단언이 실제로 실패함을 확인했다.
+- 기존 테스트 기대값 변경 없음(체크를 `checkbox` 역할로 둬서 `카드.getByRole('button')` 선택자가 그대로 맞는다).
+- 5199 dev 서버는 이전 세션(12-16)에 시작된 프로세스라 종료하지 않았다.
+
+**흐름 점검(자체 — 최종 판정은 사용자):** 화면 하나 담기 1번 누름, 담은 것 확인 1번, 테마 바꾸기 2번, 빼기 1~2번. 사용자가 담은 항목 이름으로 상세를 열고 이전으로 돌아오면 선택함이 복원된다. F5(이상 상태): 사라진 버전은 열 수 없다고 알리고 직접 뺄 수 있다.
+
+**미실행:** 전체 회귀(TPL-2 중간 step 끝 = 2c 4단계에서 일괄), 전체 `npm test`·`npm run test:e2e`, 배포 호스팅의 `/templates/catalog.json` 응답, 같은 페이지에서 계정 A→B 직접 교체(가짜 인증이 `?code=` 재진입이라 로그아웃 경로만 검사), mac·Safari, 다크 모드(Q9), 다른 모델의 적대적 리뷰, 사용자의 선택함 화면 판정.
+
 ## 4. 다음 세션 시작 지시
 
-`TPL-1` 관문 PR [#62](https://github.com/choise-hun/drawyourhtml/pull/62) 머지 및 `main` 안전 동기화(`git checkout main && git pull --ff-only`, PR #62 머지 상태 확인) 완료 후 `TPL-2a`(선택함·테마 프리셋) 시니어 구현에 착수한다. 실제 외부 MCP 전달 확인과 `AI 구현 요청` 버튼 위치(시안 `옆` vs 구현 `아래`, `DEF-059`) 사용자 화면 판정은 별도 확인 대상으로 유지한다.
+`TPL-2a` 구현·타깃 테스트가 끝났다(브랜치 `step/TPL-2a`, 미커밋). 다음은 주니어 4단계(마감 종류 **최소 step**): 시니어 변경 파일 커밋·push → `main` 대상 PR 생성 → `pr-wait.sh` → 결과 파일 `결과/TPL-2a_선택함_테마.md` 작성. 전체 회귀는 TPL-2c(중간 step 끝)에서 1회. PR 머지 뒤 `TPL-2b`(기획·초안 요청·응답 검증) 시니어 구현에 착수한다. 실제 외부 MCP 전달, `AI 구현 요청` 버튼 위치(시안 `옆` vs 구현 `아래`, `DEF-059`), 선택함이 시안의 3분할이 아니라 본문 한 열이라는 점은 사용자 화면 판정 대상으로 유지한다.
