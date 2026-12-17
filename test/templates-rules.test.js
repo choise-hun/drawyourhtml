@@ -142,6 +142,13 @@ test('0단계와 명세 분리는 충돌하고, 단계마다 기대는 팩이 �
     assert.deepEqual(at(stage, []).files, []);
     assert.deepEqual(codes(at(stage, ['pack-' + need])), [], stage);
   }
+  const four = t.get('pack-four-stage'), split = t.get('pack-spec-split');
+  const excludedNeed = t.editPack(t.make({ targets: ['gpt'], stage: '3' }, ['pack-four-stage']), four, { targets: ['claude'] });
+  assert.ok(codes(t.solve(excludedNeed)).includes('STAGE_PACK_MISSING'), '다른 모델에만 넣은 팩은 현재 모델의 단계 요건을 채우지 못한다');
+  assert.deepEqual(t.solve(excludedNeed).files, []);
+  const excludedConflict = t.editPack(t.make({ targets: ['gpt'], stage: '0' }, ['pack-spec-split']), split, { targets: ['claude'] });
+  assert.ok(!codes(t.solve(excludedConflict)).includes('STAGE_CONFLICT'), '다른 모델에만 넣은 팩은 현재 모델의 단계 충돌을 일으키지 않는다');
+  assert.equal(t.solve(excludedConflict).files.length, 1);
 });
 
 test('팩의 의존·배제·버전·중복을 검사한다', async () => {

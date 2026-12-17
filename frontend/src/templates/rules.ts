@@ -155,10 +155,14 @@ export function resolveRules(set: RuleSet, items: Item[], theme: Item | null): R
         add('PACK_CONFLICT', `${item.title} 팩과 ${titleOf(r.id)} 팩은 함께 쓸 수 없어요`, pair);
       }
     }
-    if (set.stage === '0' && seen.has(SPLIT))
+    const applies = (m: Model, id: string) =>
+      packs.some(({ item, pick }) => item.id === id && item.targets!.includes(m) && pick.targets.includes(m));
+    const hasConflict = set.targets.length ? set.targets.some((m) => applies(m, SPLIT)) : seen.has(SPLIT);
+    if (set.stage === '0' && hasConflict)
       add('STAGE_CONFLICT', `0단계는 바로 구현해서 ${titleOf(SPLIT)} 팩과 함께 쓸 수 없어요`, [SPLIT]);
     const need = set.stage && STAGE_PACK[set.stage];
-    if (need && !seen.has(need)) add('STAGE_PACK_MISSING', `${STAGE_LABEL[set.stage!]}에는 ${titleOf(need)} 팩이 필요해요`, [need]);
+    const missingNeed = need && (set.targets.length ? set.targets.some((m) => !applies(m, need)) : !seen.has(need));
+    if (missingNeed) add('STAGE_PACK_MISSING', `${STAGE_LABEL[set.stage!]}에는 ${titleOf(need)} 팩이 필요해요`, [need]);
   }
 
   const blocked = (t: Track) => !on(t) || issues.some((i) => i.level === 'block' && i.tracks.includes(t));
