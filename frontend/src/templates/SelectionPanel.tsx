@@ -1,7 +1,8 @@
 // TPL-2a 선택함 본문(명세 §3.2, 화면계약_TPL_선택함.md): 담은 후보·함께 필요함·테마 하나.
-// TODO(stub): 기획 요청 복사·응답 붙여넣기(TPL-2b)와 3분할 조립·프리뷰(TPL-2c)는 이 본문을 이어받는다. 갈 곳이 없는 버튼을 먼저 두지 않는다.
+// TPL-2b: `AI 요청`(기획·초안 요청 복사와 응답 검증)을 연다. TODO(stub): 3분할 조립·프리뷰·편집기로 가져오기(TPL-2c)는 이 본문을 이어받는다. 갈 곳이 없는 버튼을 먼저 두지 않는다.
 import React from 'react';
 import { KIND_LABEL, refKey, type Item, type Ref } from './catalog';
+import type { BriefMemory } from './brief';
 import { summarize, type Resolved } from './selection';
 
 type Props = {
@@ -12,11 +13,15 @@ type Props = {
   onDropLost: (ref: Ref) => void;
   onTheme: (theme: Item) => void;
   onFind: () => void;
+  brief: BriefMemory;
+  /** AI 요청 창을 연다. 누른 버튼을 넘겨 닫을 때 초점을 돌려준다 */
+  onAsk: (from: HTMLElement) => void;
+  rev: number;
 };
 
 const SWATCH = ['bg1', 'text1', 'accent'] as const;
 
-export function SelectionPanel({ resolved, headRef, onOpen, onRemove, onDropLost, onTheme, onFind }: Props) {
+export function SelectionPanel({ resolved, headRef, onOpen, onRemove, onDropLost, onTheme, onFind, brief, onAsk, rev }: Props) {
   const { picked, lost, needed, required, themes, theme, unsupported } = resolved;
   const sum = summarize(resolved);
   const empty = !picked.length && !lost.length;
@@ -31,7 +36,10 @@ export function SelectionPanel({ resolved, headRef, onOpen, onRemove, onDropLost
 
   return (
     <div className="tpl-bag" data-layout-ignore="G1: 본문 세로 스크롤 아래로 이어지는 선택함">
-      <h2 ref={headRef} tabIndex={-1}>선택함</h2>
+      <div className="tpl-bag-head">
+        <h2 ref={headRef} tabIndex={-1}>선택함</h2>
+        {!empty && <button className="tpl-ask" onClick={(ev) => onAsk(ev.currentTarget)}>AI 요청</button>}
+      </div>
       {empty ? (
         <div className="home-empty">
           <p>아직 담은 후보가 없어요</p>
@@ -42,6 +50,15 @@ export function SelectionPanel({ resolved, headRef, onOpen, onRemove, onDropLost
           <p className="tpl-bag-sum">
             화면 {sum.screen} · 부품 {sum.part} · 동작 {sum.pattern}{sum.needed > 0 && ` · 함께 필요 ${sum.needed}`}
           </p>
+          {(['plan', 'draft'] as const).map((ph) => {
+            const a = brief.accepted[ph];
+            return a && a.rev === rev && (
+              <p key={ph} className="tpl-bag-hint" data-accepted={ph}>
+                {ph === 'plan' ? '기획' : '초안'} 응답 통과 · {picked.find((i) => i.id === a.screen.id)?.title ?? a.screen.id}
+                {a.result === 'partial_fit' && ' (AI 보완 항목 있음)'}
+              </p>
+            );
+          })}
           <section aria-labelledby="tpl-bag-picked">
             <h3 id="tpl-bag-picked">담은 후보</h3>
             <ul className="tpl-bag-list">
