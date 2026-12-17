@@ -219,6 +219,19 @@ test('TPL V2 스크롤 복원 시 제목 포커스가 스크롤을 덮지 않고
   await expect(forward(page)).toBeDisabled();
 });
 
+test('TPL V2 모순된 의존성·중복 참조와 그 의존 항목을 제외한다', async ({ page }) => {
+  const good = { id: 'good', version: 1 };
+  await catalogWith(page, [
+    item('good', { title: '정상 화면', version: 1 }),
+    item('bad', { requires: [good], excludes: [good], version: 1 }),
+    item('child', { requires: [{ id: 'bad', version: 1 }] }),
+    item('duplicate', { requires: [good, good] }),
+    item('self', { version: 1, excludes: [{ id: 'self', version: 1 }] }),
+  ]);
+  await open(page);
+  await expect.poll(() => titles(page)).toEqual(['정상 화면']);
+});
+
 test('TPL V2 형식이 다른 카탈로그는 열지 않고, 읽는 동안에는 골격을 보인다', async ({ page }) => {
   let release;
   const gate = new Promise((r) => (release = r));

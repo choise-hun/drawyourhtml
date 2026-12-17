@@ -39,18 +39,24 @@ async function fill(page) {
   await goal(page).fill('예약 관리 화면을 구현해 주세요');
   await scope(page).fill('예약 목록 페이지만');
 }
-/** PNG 만들기를 붙잡는다: `release()`로 풀 때까지 내보내기가 끝나지 않는다 */
+/** 실제 PNG 인코딩을 시작한 뒤 결과 전달만 붙잡는다. 취소 후 콜백 종료까지 관측한다. */
 const holdPng = (page) => page.evaluate(() => {
   const real = HTMLCanvasElement.prototype.toBlob;
   const held = [];
-  HTMLCanvasElement.prototype.toBlob = function (...args) {
-    held.push(() => real.apply(this, args));
+  const gate = Promise.withResolvers();
+  HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+    const encoded = new Promise((resolve) => real.call(this, resolve, ...args));
+    held.push(Promise.all([encoded, gate.promise]).then(([blob]) => {
+      if (!blob || blob.type !== 'image/png') throw Error('PNG 생성 실패');
+      callback(blob);
+    }));
   };
   window.__png = {
     count: () => held.length,
     release() {
       HTMLCanvasElement.prototype.toBlob = real;
-      held.splice(0).forEach((job) => job());
+      gate.resolve();
+      return Promise.all(held);
     },
   };
 });
@@ -129,6 +135,7 @@ test('TPL V5 내보내는 중 창을 닫고 프레임을 바꾸면 파일도 복
   await save(page).click();
   await expect.poll(() => page.evaluate(() => window.__png.count())).toBe(1);
   await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
   await page.evaluate(() => window.__png.release());
   await expect(open(page)).toBeEnabled();
   expect(downloads).toBe(0);
@@ -181,6 +188,18 @@ test('TPL V6 게시 전 파일은 MCP 지시를 만들지 않고 파일 전달�
   await dialog(page).getByRole('button', { name: '파일로 전달' }).click();
   await expect(save(page)).toBeEnabled();
   await expect(goal(page)).toHaveValue('예약 관리 화면을 구현해 주세요');
+});
+
+test('TPL V6 선택한 MCP 읽기를 다시 눌러도 확인한 대상과 복사 기능을 유지한다', async ({ page }) => {
+  await cloudFile(page);
+  await open(page).click();
+  await fill(page);
+  await mcpTab(page).click();
+  await expect(mcpCopy(page)).toBeEnabled();
+  const body = await full(page).inputValue();
+  await mcpTab(page).click();
+  await expect(mcpCopy(page)).toBeEnabled();
+  await expect(full(page)).toHaveValue(body);
 });
 
 test('TPL V6 동기화 전에는 막고, revision이 바뀌면 이전 본문을 버린다', async ({ page }) => {
@@ -245,6 +264,47 @@ test('TPL V6 서버에 올리는 중에는 MCP 지시를 만들지 않는다', a
   await expect(mcpCopy(page)).toBeEnabled();
 });
 
+/** 파츠 등 배경 요청이 먼저 와도 해당 시안의 revision 조회까지 기다린다. */
+async function holdMcpRead(page, cloud, pid) {
+  const path = '/projects/' + pid + '/documents/' + cloud.projects.get(pid).documentId;
+  const held = Promise.withResolvers();
+  let waiting = false;
+  cloud.beforeResponse = (req) => {
+    if (req.method === 'GET' && req.path === path) {
+      waiting = true;
+      return held.promise;
+    }
+  };
+  await mcpCopy(page).click();
+  await expect.poll(() => waiting).toBe(true);
+  return () => {
+    cloud.beforeResponse = null;
+    held.resolve();
+  };
+}
+
+test('TPL V7 A의 MCP 확인을 보류한 채 B로 로그인해도 A의 본문을 복사하거나 다시 읽지 않는다', async ({ page }) => {
+  const { cloud, pid } = await cloudFile(page);
+  await open(page).click();
+  await fill(page);
+  await mcpTab(page).click();
+  await expect(full(page)).toHaveValue(new RegExp(pid));
+  await setClipboard(page, '그대로');
+  const release = await holdMcpRead(page, cloud, pid);
+  await page.evaluate((id) => {
+    localStorage.setItem('dyh-fake-user', 'u2');
+    localStorage.setItem('dyh:uploadAsked:' + id, '1');
+  }, cloud.users.u2.id);
+  await page.goto('/?code=fake-google');
+  await expect(page.getByRole('button', { name: '계정: Lee' })).toBeVisible();
+  release();
+  await idle(page);
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText('order.html');
+  expect(await clipboard(page)).toBe('그대로');
+  expect(cloud.log.some((r) => r.user === 'u2' && r.path.includes(pid))).toBe(false);
+});
+
 test('TPL V7 확인 중에 창을 닫고 파일을 바꾸면 늦은 응답이 앞 파일 정보를 남기지 않는다', async ({ page }) => {
   const { cloud, pid } = await cloudFile(page);
   const first = cloud.projects.get(pid).documentId;
@@ -254,18 +314,13 @@ test('TPL V7 확인 중에 창을 닫고 파일을 바꾸면 늦은 응답이 �
   await expect(mcpCopy(page)).toBeEnabled();
   await setClipboard(page, '그대로');
 
-  const held = Promise.withResolvers();
-  let waiting = 0;
-  cloud.beforeResponse = (req) => (req.method === 'GET' ? (waiting++, held.promise) : undefined);
-  await mcpCopy(page).click();
-  await expect.poll(() => waiting).toBeGreaterThan(0);
+  const release = await holdMcpRead(page, cloud, pid);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
-  cloud.beforeResponse = null;
   await page.locator('input[type=file]').setInputFiles({
     name: 'other.html', mimeType: 'text/html', buffer: Buffer.from('<body style="margin:0;height:400px"><button>다른 파일</button></body>'),
   });
-  held.resolve();
+  release();
   await expect.poll(async () => (await scene(page))?.source.fileName).toBe('other.html');
   await expect(page.locator('.save-state')).toHaveText('저장됨 · 동기화됨');
   expect(await clipboard(page)).toBe('그대로');
@@ -289,22 +344,17 @@ test('TPL V7 보기 전용이 되면 내보내기만 남고 새 요청은 만들
 });
 
 test('TPL V7 MCP 확인 중 입력을 잠그고, 최신 revision 확인이 실패하면 복사하지 않는다', async ({ page }) => {
-  const { cloud } = await cloudFile(page);
+  const { cloud, pid } = await cloudFile(page);
   await open(page).click();
   await fill(page);
   await mcpTab(page).click();
   await expect(mcpCopy(page)).toBeEnabled();
   await setClipboard(page, '그대로');
 
-  const held = Promise.withResolvers();
-  let waiting = 0;
-  cloud.beforeResponse = (req) => (req.method === 'GET' ? (waiting++, held.promise) : undefined);
-  await mcpCopy(page).click();
-  await expect.poll(() => waiting).toBeGreaterThan(0);
+  const release = await holdMcpRead(page, cloud, pid);
   await expect(goal(page)).toBeDisabled();
   await expect(scope(page)).toBeDisabled();
-  cloud.beforeResponse = null;
-  held.resolve();
+  release();
   await expect(dialog(page).getByRole('status')).toContainText('복사했어요');
 
   await setClipboard(page, '그대로');

@@ -181,6 +181,18 @@ test('TPL V4 손상 원본은 미리보기와 가져오기에서 막고 새 프�
   await expect(targets(page)).toHaveCount(1);
 });
 
+test('TPL V4 주석에만 일치하는 버전 표식이 있어도 다른 원본을 가져오지 않는다', async ({ page }) => {
+  await start(page);
+  await detail(page, '주문 목록');
+  await page.route('**/templates/sources/order-list.html', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: '<html data-dyh-template="order-list@2"><!-- data-dyh-template="order-list@1" --><body><button>다른 버전</button></body></html>',
+  }));
+  await importButton(page).click();
+  await targets(page).first().click();
+  await expect(target(page).getByRole('alert')).toContainText('템플릿을 열 수 없어요');
+});
+
 test('TPL V4 저장 실패는 부분 파일 없이 창에 남고 다시 고르면 한 번만 더해진다', async ({ page }) => {
   await start(page);
   await addFile(page, 'Alpha');
