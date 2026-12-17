@@ -26,11 +26,7 @@ export function SourcePreview({ item, width, onWidth, onReady }: {
 }) {
   const [source, setSource] = useState<Source | null>(null),
     [failed, setFailed] = useState(false),
-    [attempt, setAttempt] = useState(0),
-    [variantId, setVariant] = useState(''),
-    [stateId, setState] = useState('default'),
-    [box, setBox] = useState(0);
-  const frame = useRef<HTMLDivElement>(null);
+    [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const stop = new AbortController();
@@ -40,26 +36,13 @@ export function SourcePreview({ item, width, onWidth, onReady }: {
     loadSource(item, stop.signal)
       .then((text) => {
         if (stop.signal.aborted) return;
-        const next = readPreview(text);
-        setSource(next);
-        setVariant(next.plan?.variants.find((v) => v.recommended)?.id ?? '');
-        setState('default');
+        setSource(readPreview(text));
         onReady(true);
       })
       .catch(() => !stop.signal.aborted && setFailed(true));
     return () => stop.abort();
   }, [item.id, item.version, item.sourceKey, attempt]);
 
-  useLayoutEffect(() => {
-    const el = frame.current;
-    if (!el) return;
-    const watch = new ResizeObserver(() => setBox(el.clientWidth));
-    watch.observe(el);
-    setBox(el.clientWidth);
-    return () => watch.disconnect();
-  }, [failed]);
-
-  const layers = useMemo(() => (source ? previewLayers(source, variantId, stateId) : []), [source, variantId, stateId]);
   if (failed)
     return (
       <div className="home-empty" role="alert">
@@ -67,8 +50,37 @@ export function SourcePreview({ item, width, onWidth, onReady }: {
         <button onClick={() => setAttempt((n) => n + 1)}>다시 읽기</button>
       </div>
     );
+  return (
+    <SourceView item={item} source={source} width={width} lead={
+      <Choice name="미리보기 폭" value={String(width)} onPick={(v) => onWidth(Number(v))}
+        options={(item.widths ?? []).map((w) => ({ value: String(w), label: w + 'px' }))} />
+    } />
+  );
+}
 
-  const variant = source?.plan?.variants.find((v) => v.id === variantId);
+/** TPL-2c 조립한 문서. 밝기·문구가 바뀌어도 보던 후보·상태는 그대로 둔다 */
+export function ComposedPreview({ item, html, width, lead }: { item: Item; html: string; width: number; lead: React.ReactNode }) {
+  const source = useMemo(() => readPreview(html), [html]);
+  return <SourceView key={item.id} item={item} source={source} width={width} lead={lead} />;
+}
+
+/** 줄여 보여 주는 틀과 후보·상태 전환. `lead`는 같은 줄 앞쪽에 두는 전환이다 */
+function SourceView({ item, source, width, lead }: { item: Item; source: Source | null; width: number; lead: React.ReactNode }) {
+  const [variantAt, setVariant] = useState(''),
+    [stateId, setState] = useState('default'),
+    [box, setBox] = useState(0);
+  const frame = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = frame.current!;
+    const watch = new ResizeObserver(() => setBox(el.clientWidth));
+    watch.observe(el);
+    setBox(el.clientWidth);
+    return () => watch.disconnect();
+  }, []);
+
+  const variant = source?.plan?.variants.find((v) => v.id === variantAt) ?? source?.plan?.variants.find((v) => v.recommended);
+  const variantId = variant?.id ?? '';
+  const layers = useMemo(() => (source ? previewLayers(source, variantId, stateId) : []), [source, variantId, stateId]);
   const states = variant
     ? variant.states.map((s) => ({ value: s.id, label: s.label }))
     : (item.states ?? []).map((s) => ({ value: s, label: STATE_LABEL[s] }));
@@ -78,8 +90,7 @@ export function SourcePreview({ item, width, onWidth, onReady }: {
   return (
     <>
       <div className="tpl-choices">
-        <Choice name="미리보기 폭" value={String(width)} onPick={(v) => onWidth(Number(v))}
-          options={(item.widths ?? []).map((w) => ({ value: String(w), label: w + 'px' }))} />
+        {lead}
         <Choice name="후보" value={variantId} onPick={(v) => { setVariant(v); setState('default'); }}
           options={(source?.plan?.variants ?? []).map((v) => ({ value: v.id, label: v.id + ' · ' + v.label }))} />
         <Choice name="미리보기 상태" value={stateId} onPick={setState} options={states} />
@@ -88,7 +99,7 @@ export function SourcePreview({ item, width, onWidth, onReady }: {
         {!source && <p role="status">불러오는 중…</p>}
         {/* 같은 iframe의 srcDoc을 바꾸면 브라우저 기록이 쌓여 `뒤로`를 가로챈다. 문서마다 새로 만든다 */}
         {scale > 0 && layers.map((html, i) => (
-          <iframe key={variantId + '/' + stateId + '/' + i} title={item.title + ' 미리보기' + (i ? ' 겹침' : '')} sandbox="" srcDoc={html} tabIndex={-1}
+          <iframe key={i + html} title={item.title + ' 미리보기' + (i ? ' 겹침' : '')} sandbox="" srcDoc={html} tabIndex={-1}
             style={{
               width,
               height,

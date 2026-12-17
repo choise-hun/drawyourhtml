@@ -10,7 +10,9 @@ import {
 } from './catalog';
 import { ChoiceDialog } from './ChoiceDialog';
 import { newBriefMemory, type BriefMemory } from './brief';
+import type { Combo } from './compose';
 import { SelectionPanel } from './SelectionPanel';
+import { useKit } from './useKit';
 import {
   chooseTheme, dropPick, emptySelection, resolveSelection, togglePick,
   type Change, type Resolved, type Selection,
@@ -89,7 +91,8 @@ function Thumb({ item }: { item: Item }) {
 const meta = (i: Item) =>
   [i.author, KIND_LABEL[i.kind], i.widths?.join('·'), i.states && i.states.length + '상태'].filter(Boolean).join(' · ');
 
-export type ImportRequest = (item: Item, width: number, trigger: HTMLElement) => void;
+/** combo가 있으면 응답이 통과한 조합으로 조립한 화면을 가져온다(TPL-2c) */
+export type ImportRequest = (item: Item, width: number, trigger: HTMLElement, combo?: Combo) => void;
 
 type PickState = 'none' | 'picked' | 'needed';
 
@@ -223,6 +226,8 @@ export function Gallery({ memory, onHome, onImport }: {
   const inBag = !detail && view.bag;
   const selection = memory.selection;
   const resolved: Resolved = resolveSelection(selection, all);
+  // 원본은 선택함을 열었을 때만 읽는다(카드는 메타와 축소 그림만, 명세 §3.1)
+  const source = useKit(inBag ? [...resolved.picked, ...resolved.needed.map((n) => n.item)] : []);
   const neededKeys = new Set(resolved.needed.map((n) => refKey(n.item)));
   const pickOf = (i: Item): PickState =>
     selection.picks.some((r) => r.id === i.id && r.version === i.version) ? 'picked' : neededKeys.has(refKey(i)) ? 'needed' : 'none';
@@ -404,6 +409,9 @@ export function Gallery({ memory, onHome, onImport }: {
           brief={memory.brief}
           onAsk={(from) => setAsk({ from })}
           rev={selection.rev}
+          items={all}
+          source={source}
+          onImport={onImport}
         />
       ) : (
         <>
@@ -508,7 +516,7 @@ export function Gallery({ memory, onHome, onImport }: {
       )}
       {ask && catalog && inBag && (
         <ChoiceDialog memory={memory.brief} resolved={resolved} selection={selection} items={all}
-          catalogVersion={catalog.version} returnTo={ask.from} onClose={() => setAsk(null)}
+          catalogVersion={catalog.version} source={source} returnTo={ask.from} onClose={() => setAsk(null)}
           onChange={() => setTick((n) => n + 1)} />
       )}
     </section>
