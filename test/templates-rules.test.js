@@ -110,7 +110,7 @@ test('팩의 강도·모델·본문만 고칠 수 있고 잠긴 규칙은 고르
   const [claude, gpt] = t.solve(set).files;
   assert.ok(!ids(claude).includes(pack.id));
   assert.equal(claude.limit, null, '팩을 쓰지 않는 모델에는 상한도 없다');
-  assert.deepEqual(gpt.lines.at(-1), { ref: { id: pack.id, version: 1 }, title: pack.title, strength: '필수', body: '우리 팀은 두 단계로 나눈다.', locked: false });
+  assert.deepEqual(gpt.lines.at(-1), { ref: { id: pack.id, version: 1 }, title: pack.title, group: 'pack', strength: '필수', body: '우리 팀은 두 단계로 나눈다.', locked: false });
   assert.equal(t.editPack(set, pack, { body: pack.body }).packs[0].body, null, '원문과 같으면 고치지 않은 것');
 
   assert.equal(t.togglePack(set, locked), set);

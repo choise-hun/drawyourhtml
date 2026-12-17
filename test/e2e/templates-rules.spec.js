@@ -8,7 +8,12 @@ const button = (p, name) => p.getByRole('button', { name, exact: true });
 const box = (p, name) => p.getByRole('checkbox', { name, exact: true });
 const tab = (p, name) => p.getByRole('navigation', { name: '조립' }).getByRole('button', { name });
 const title = (p, name) => p.getByRole('heading', { name, level: 2, exact: true });
-const file = (p, name) => p.getByRole('region', { name, exact: true });
+// 3b부터 파일은 탭이다. file()은 그 파일의 탭, 내용은 탭을 눌러 열린 패널(shown)로 본다
+const file = (p, name) => p.getByRole('tab', { name, exact: true });
+const shown = async (p, name) => {
+  await file(p, name).click();
+  return p.getByRole('tabpanel');
+};
 const problems = (p) => p.getByRole('region', { name: '확인할 점' });
 
 async function templates(page) {
@@ -35,9 +40,9 @@ test('TPL V10 후보·테마 없이 모델과 팩만 골라도 모델별 규칙�
   await box(page, 'Local').check();
   await expect(problems(page)).toHaveCount(0);
   await box(page, '골디락스 단계 크기').check();
-  await expect(file(page, 'CLAUDE.md')).toContainText('규칙 10개');
-  await expect(file(page, 'CLAUDE.md')).toContainText('파일 7개 · diff 700줄');
-  await expect(file(page, 'LOCAL_LLM_RULES.md')).toContainText('파일 3개 · diff 300줄');
+  await expect(await shown(page, 'CLAUDE.md')).toContainText('규칙 10개');
+  await expect(await shown(page, 'CLAUDE.md')).toContainText('파일 7개 · diff 700줄');
+  await expect(await shown(page, 'LOCAL_LLM_RULES.md')).toContainText('파일 3개 · diff 300줄');
   await expect(file(page, 'AGENTS.md')).toHaveCount(0);
   await box(page, 'Claude').uncheck();
   await expect(file(page, 'CLAUDE.md')).toHaveCount(0);
@@ -65,8 +70,8 @@ test('TPL V10 팩의 강도·모델·본문을 고치고 원문으로 되돌린�
   const edit = page.getByRole('group', { name: name + ' 고치기' });
   await edit.getByRole('combobox', { name: '강도' }).selectOption('필수');
   await edit.getByRole('checkbox', { name: 'Gemini' }).uncheck();
-  await expect(file(page, 'CLAUDE.md')).toContainText('규칙 10개');
-  await expect(file(page, 'GEMINI.md')).toContainText('규칙 9개');
+  await expect(await shown(page, 'CLAUDE.md')).toContainText('규칙 10개');
+  await expect(await shown(page, 'GEMINI.md')).toContainText('규칙 9개');
   const body = edit.getByRole('textbox', { name: '본문' });
   const original = await body.inputValue();
   await body.fill('<b>굵게</b>');
@@ -76,8 +81,8 @@ test('TPL V10 팩의 강도·모델·본문을 고치고 원문으로 되돌린�
   await expect(body).toHaveValue('<b>굵게</b>');
   await body.fill('우리 팀 문서는 세 가지만 쓴다.');
   await expect(problems(page)).toHaveCount(0);
-  await file(page, 'CLAUDE.md').locator('summary').click();
-  await expect(file(page, 'CLAUDE.md')).toContainText('우리 팀 문서는 세 가지만 쓴다.');
+  await file(page, 'CLAUDE.md').click();
+  await expect(page.getByRole('tabpanel').getByRole('textbox')).toHaveValue(/우리 팀 문서는 세 가지만 쓴다\./);
   await edit.getByRole('button', { name: '원문으로' }).click();
   await expect(body).toHaveValue(original);
   await expect(body).toBeFocused();
@@ -142,7 +147,7 @@ test('TPL 로컬 경량형은 상태 3종을 후보에 담고, 테마가 없으�
   await expect(page.getByRole('button', { name: '선택함 3개' })).toBeVisible();
   await page.getByRole('combobox', { name: '테마' }).selectOption({ label: 'Warm Editorial' });
   await expect(problems(page)).toHaveCount(0);
-  await expect(file(page, 'DESIGN.md')).toContainText('Warm Editorial');
+  await expect(await shown(page, 'DESIGN.md')).toContainText('Warm Editorial');
   await tab(page, '디자인 조립').click();
   await expect(page.getByRole('radio', { name: /Warm Editorial/ })).toBeChecked();
 });
@@ -154,7 +159,7 @@ test('TPL V10 후보가 하나도 없어도 디자인 규격만 만들 수 있�
   await box(page, 'AI 규칙').uncheck();
   await page.getByRole('combobox', { name: '테마' }).selectOption({ label: 'Cool Mineral Block' });
   await expect(problems(page)).toHaveCount(0);
-  await expect(file(page, 'DESIGN.md')).toContainText('Cool Mineral Block · 규칙 6개');
+  await expect(await shown(page, 'DESIGN.md')).toContainText('Cool Mineral Block · 규칙 6개');
   await expect(page.getByRole('button', { name: '선택함 0개' })).toBeVisible();
 });
 

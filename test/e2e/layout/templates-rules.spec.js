@@ -58,7 +58,28 @@ for (const width of [1150, 1280, 1413]) {
     await page.getByRole('button', { name: '원문으로' }).click();
     await page.locator('.rule-fixed summary').click();
     await ok('fixed', '.rule-fixed li:last-child');
-    await page.locator('.asm-out summary').first().click();
-    await ok('file');
+    await page.getByRole('tab', { name: 'LOCAL_LLM_RULES.md', exact: true }).click();
+    await ok('file', '.rule-body');
+    // TPL-3b: 파일 탭은 출력 칸 안에서 줄을 바꾸고, 본문·버튼은 칸을 넘지 않는다
+    const outBox = await rect('.asm-out');
+    const inside = await page.locator('.asm-out .rule-tabs button, .asm-out .rule-body, .asm-out .rule-panel .rule-actions button').evaluateAll(
+      (all, bounds) => all.map((el) => { const r = el.getBoundingClientRect(); return r.left >= bounds.left - 0.5 && r.right <= bounds.right + 0.5; }),
+      { left: outBox.left, right: outBox.right });
+    expect(inside.every(Boolean)).toBe(true);
+    const tabTops = await page.locator('.rule-tabs button').evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top)));
+    expect(new Set(tabTops).size, '4개 모델+DESIGN이면 두 줄 이상').toBeGreaterThan(1);
+    // 같은 줄의 탭은 윗선이 같고 높이도 같다
+    const tabBox = await page.locator('.rule-tabs button').evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; }));
+    expect(new Set(tabBox.map((b) => b[1]))).toEqual(new Set([28]));
+    // 설정 파일: 읽지 못한 이유와 가져오기 확인이 왼쪽 칸 안에 들어간다
+    await page.locator('.rule-config summary').click();
+    const picker = page.locator('.rule-config input[type=file]');
+    await picker.setInputFiles({ name: 'x.json', mimeType: 'application/json', buffer: Buffer.from('{') });
+    await expect(page.locator('.rule-config').getByRole('alert')).toContainText('JSON 형식이 아니에요');
+    await ok('config-error', '.rule-config');
+    await page.getByRole('button', { name: '설정 저장' }).click();
+    const leftBox = await rect('.asm-left');
+    const wide = await page.locator('.rule-config *').evaluateAll((all, bounds) => all.filter((el) => el.getBoundingClientRect().right > bounds + 0.5).length, leftBox.right);
+    expect(wide, '설정 파일 칸이 왼쪽 칸을 넘지 않는다').toBe(0);
   });
 }
