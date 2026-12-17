@@ -33,6 +33,7 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
   const [, setTick] = useState(0);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [status, setStatus] = useState('');
+  const [copying, setCopying] = useState(false);
   const [error, setError] = useState('');
   const box = useRef<HTMLDialogElement>(null),
     first = useRef<HTMLTextAreaElement>(null),
@@ -70,13 +71,15 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
   };
   const edit = (patch: Partial<BriefInput>) => {
     memory.input = { ...memory.input, ...patch };
+    setCopying(false);
     setStatus('');
     setError('');
     sync();
   };
 
   const copy = async () => {
-    if (stops.length || problems.length || !theme || width === null || !kit) return;
+    if (copying || stops.length || problems.length || !theme || width === null || !kit) return;
+    setCopying(true);
     const next = buildBrief({ ...input, width }, resolved, theme, selection.rev, catalogVersion,
       input.phase === 'draft' ? plan : null, undefined, (item) => {
         const text = kit.texts.get(refKey(item));
@@ -85,20 +88,25 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
     // 새로 복사하면 이전 요청의 응답은 받지 않는다
     memory.request = next;
     memory.input = { ...memory.input, width };
+    // 다시 복사하거나 입력을 고치면 앞선 복사의 알림도 폐기한다.
+    const copiedInput = memory.input;
+    const current = () => alive.current && memory.request === next && memory.input === copiedInput;
     setVerdict(null);
     setError('');
     setStatus('');
     sync();
     try {
       await navigator.clipboard.writeText(next.text);
-      if (alive.current) setStatus(COPIED);
+      if (current()) setStatus(COPIED);
     } catch {
-      if (alive.current) setError(COPY_FAILED);
+      if (current()) setError(COPY_FAILED);
+    } finally {
+      if (current()) setCopying(false);
     }
   };
 
   const check = () => {
-    if (!kit) return;
+    if (!kit || failed.length) return;
     const out = validateChoice(memory.paste, {
       request, selection, items, resolved, theme, catalogVersion,
       copyKeys: (screen, parts) => kit.lib.copyKeysOf(kit.texts, screen, parts),
@@ -135,7 +143,7 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
         <h2 id="choice-title">AI 요청</h2>
         <button aria-label="닫기" onClick={onClose}>×</button>
       </div>
-      <p>담은 후보 안에서만 고르도록 외부 AI에 요청하고, 받은 응답을 앱이 검증해요. 키 입력이나 유료 호출은 없어요.</p>
+      <p>담은 후보 안에서만 고르도록 외부 AI에 요청하고, 받은 응답을 앱이 검증해요. 키 입력이나 유료 호출은 없어요. 브라우저 밖에 복사하거나 저장한 자료는 회수할 수 없어요.</p>
       <div className="tpl-choice" role="group" aria-label="요청 단계">
         {(['plan', 'draft'] as const).map((p) => (
           <button key={p} aria-pressed={input.phase === p} onClick={() => edit({ phase: p })}>{PHASE_LABEL[p]}</button>
@@ -167,7 +175,7 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
       {staleCopy && <p className="choice-note" role="status">선택이 바뀌었어요. 요청을 다시 복사해 주세요</p>}
       {problems.length > 0 && !stops.length && <p className="choice-note">목적·대상 사용자·주요 행동을 모두 적으면 복사할 수 있어요</p>}
       <div className="invite-actions">
-        <button className="primary" disabled={stops.length > 0 || problems.length > 0} onClick={() => void copy()}>
+        <button className="primary" disabled={copying || stops.length > 0 || problems.length > 0} onClick={() => void copy()}>
           {PHASE_LABEL[input.phase]} 요청 복사
         </button>
         <button onClick={onClose}>닫기</button>
@@ -193,7 +201,7 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
           }} />
       </div>
       <div className="invite-actions">
-        <button disabled={!memory.paste.trim() || !kit} onClick={check}>응답 확인</button>
+        <button disabled={!memory.paste.trim() || !kit || failed.length > 0} onClick={check}>응답 확인</button>
       </div>
       <div id="choice-result" className="choice-result" role="status" aria-live="polite">
         <Result verdict={verdict} items={items} />

@@ -23,9 +23,10 @@
 | TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | **완료 (PR #60)** |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | **완료 (PR #61)** |
 | TPL-1 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-055`~`058`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약 3종, `진행_TPL.md` §3-5 | `결과/TPL-1_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 | 높음 | **조건부 통과 (PR #62 CI·리뷰 완료)** |
-| TPL-2a | 후보 체크·선택함(버전 고정·함께 필요함·선택 수 공지)·테마 프리셋 4종·슬롯 계약 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2.2·§3·§4 | `결과/TPL-2a_선택함_테마.md` | V2 선택 수 복원·V7 계정 교체 폐기 통과, 카탈로그 테마·슬롯 검증 | 높음 | **완료 (PR #63 CI·리뷰 완료)** |
+| TPL-2a | 후보 체크·선택함(버전 고정·함께 필요함·선택 수 공지)·테마 프리셋 4종·슬롯 계약 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2.2·§3·§4 | `결과/TPL-2a_선택함_테마.md` | V2 선택 수 복원·V7 계정 교체 폐기 통과, 카탈로그 테마·슬롯 검증 | 높음 | **완료 (PR #63 머지 `1a56a49`)** |
 | TPL-2b | 기획·초안 요청(`dyh.brief/v1` 복사)·응답 붙여넣기 검증(`validateChoice`, `selected`/`partial_fit`/`no_fit`·오류 코드·`proposedAdditions`) | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §4 | `결과/TPL-2b_기획_초안_요청.md` | V8 통과(1순위 적재 준수, 미지정 보완 확인, 응답 실패 때 기존 조합 유지), `selection.rev` 변경 시 `STALE_REQUEST` | 높음 | **완료 (PR #64 머지 `9d67e6b`)** |
-| TPL-2c | 조립 3분할(좌 계층 요약·중 프리뷰·우 출력)·`compose.ts`·프리뷰·편집기로 가져오기 연결 | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §2.1·§3·§4·§6.1 | `결과/TPL-2c_조립_프리뷰.md` | V9 통과(문구만 반영·화면 교체 거절·같은 폭 프리뷰), TPL-2 중간 step 끝 전체 회귀 | 높음 | **완료 (PR #65 CI·리뷰 완료)** |
+| TPL-2c | 조립 3분할(좌 계층 요약·중 프리뷰·우 출력)·`compose.ts`·프리뷰·편집기로 가져오기 연결 | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §2.1·§3·§4·§6.1 | `결과/TPL-2c_조립_프리뷰.md` | V9 통과(문구만 반영·화면 교체 거절·같은 폭 프리뷰), TPL-2 중간 step 끝 전체 회귀 | 높음 | **완료 (PR #65 머지 `1a659de`)** |
+| TPL-2 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-060`~`063`, `064`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약_TPL_선택함, `진행_TPL.md` §3-9 | `결과/TPL-2_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 (V12 외부 AI·사용자 판정 별도) | 높음 | **조건부 통과 (PR #66 CI·리뷰 완료)** |
 | TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
 
 ## 2. 실행·검증 명령
@@ -382,26 +383,29 @@
 - 리뷰 반영: `chatgpt-codex-connector[bot]` P2 1건(원본 일부만 실패 시 미리보기 `다시 읽기` 미노출) 타당 판정 후 `Preview.tsx` 수정 및 `templates-assembly.spec.js` 회귀 테스트 추가(`b707d00`), `build`(378ms)·`npm test`(92/92)·`templates-assembly`+`layout/templates-assembly`(10/10, 11.4s) 통과.
 - CI: `pr-wait.sh 65` 기준 `b707d00` 체크 20/20 통과([Run 49991172370](https://github.com/choise-hun/drawyourhtml/actions/runs/49991172370) — 초기 shard 6 `home-tabs.spec.js:119` 일시적 Escape 실패는 로컬 3회 반복 통과 및 실패 잡 재실행으로 통과 확인), 지적 1건 `outdated` 해소. [TPL-2c 결과](결과/TPL-2c_조립_프리뷰.md) 반영 완료.
 
+## 3-9. TPL-2 관문 (2026-12-17 15:29~15:38 KST, Windows, OpenAI Codex/GPT)
+
+**조건부 통과.** #63 1a56a49 → #64 9d67e6b → #65 1a659de. `gh pr view 65 --json state,mergeCommit` MERGED 확인 후 `git checkout main`, `git pull --ff-only`. [관문 결과](결과/TPL-2_관문.md)에 하네스 7항목·변이·수정 diff·검수 공백 기록.
+
+- DEF-060 S1 복사 역순·연타, DEF-061 S2 원본 일부 실패, DEF-062 S2 회수 제한 안내를 frontend/src/templates/ChoiceDialog.tsx에서 수정. DEF-063 S2 §3-8의 미구현 파일 연결을 frontend/src/App.tsx에서 보완. test/e2e/templates-brief.spec.js와 templates-assembly.spec.js에서 실패 재현 후 통과. 미해결 S1·S2 0건. DEF-064 S3 머지·V12 기록 정합.
+- `git show --stat` 17개, 실제 변이 5/5 실패 후 복원 33/33. `npm run build` 성공(청크 경고), `node --test test/design_rules.test.js test/guardrail_checklist.test.js test/templates-*.test.js` 42/42, `PW_PORT=3276 npx playwright test templates- layout/templates workspace-nav home-tabs layout/f7 --output=test-results/gateverified` 110/110.
+- 계획 31·46행 V12 두 여정 실제 외부 AI 왕복, §3-8 사용자 확인·DEF-059·필수 UX 해석, 앱 다크·Safari, 연결된 공유 파일의 실환경 철회 미검증. 주니어 4단계에 제품 변경 후 전체 회귀·게시·최신 CI와 리뷰를 인계. 현재 로컬 미커밋, analyze_telline.py 보존.
+
+**4단계 주니어 마감 (2026-12-17, PR [#66](https://github.com/choise-hun/drawyourhtml/pull/66)):**
+- 마감 종류: 중간 step 끝 관문 수정 후 전체 회귀 1회.
+- 결함별 커밋: `DEF-060`(`02ea864`), `DEF-061`(`3b8f90a`), `DEF-062`(`51f4494`), `DEF-063`(`0aba666`) (로컬 전용 하네스·`analyze_telline.py` 제외).
+- 전체 회귀(`0aba666` 기준): `git diff --check` 출력 없음, `npm run build` 성공(495ms, `tsc` 오류 0, 500kB 청크 경고), `npm test` **92/92 통과**, `PW_PORT=3277 npm run test:e2e` **284/284 통과(1.5m)**.
+- CI·리뷰(`40a3bfe` 기준): `pr-wait.sh 66` 기준 체크 **20/20 통과**, 미해결 리뷰 스레드 0건, `chatgpt-codex-connector[bot]` 자동 리뷰 완료(`has_any_findings: false`).
+- 미실행(조건부 통과 사유 유지): 실제 외부 AI 두 여정 V12 왕복(모의 응답으로 대체 판정하지 않음), 사용자 화면 판정(§3-8·`DEF-059`·필수 UX 세트 `requires` 해석·배치 차이), 앱 다크 모드(Q9), mac·Safari, 연결된 공유 프로젝트의 실환경 철회, 운영·배포.
+
 ## 4. 다음 세션 시작 지시
 
-`TPL-2c` 주니어 4단계 마감이 완료되었고 PR [#65](https://github.com/choise-hun/drawyourhtml/pull/65) 사용자 머지 대기 중이다. 머지 후 다음 작업은 **TPL-2 관문(구현과 다른 회사 고성능 모델의 적대적 리뷰)**이다. 사용자 화면 판정 대상은 §3-8 "사용자 확인 대상"과 `DEF-059`, "필수 UX 세트"를 `requires` 닫힘으로 해석한 점이다.
+TPL-2 관문 PR [#66](https://github.com/choise-hun/drawyourhtml/pull/66) 머지 후 다음 작업은 **TPL-3(`TPL-3a` 모델·규칙·디자인 조립 명세·구현)**이다. 착수 전 `계획/상용_서비스_계획.md` 32행(출력·설정 검토)과 TPL-2 사용자 확인 대상(실제 외부 AI V12 왕복, `DEF-059`, `AI 요청` 창·출력 칸 배치, `partial_fit` 보완, "필수 UX 세트" 해석)을 점검한다.
 
-```
-# 적대적 리뷰어 (Codex/GPT 등 구현과 다른 회사 고성능 모델) — 대기능 TPL-2 관문 리뷰
+```text
+# Claude(시니어) — TPL-3 착수 전 검토 및 TPL-3a 명세/구현
 권장 Effort: 높음
-
-.team_docs/하네스_엔지니어링_규칙.md §5·§5.1과 .team_docs/프롬프트_템플릿_4단계.md §5를 따른다.
-선행 조건: 사용자가 PR #65(`TPL-2c`)를 `main`에 머지했는지 `gh pr view 65 --json state,mergeCommit`으로 먼저 확인한다. 미머지 상태면 멈추고 알린다. 머지 확인 후 `git checkout main` 및 `git pull --ff-only`로 안전 동기화한다(`analyze_telline.py` 등 미추적 작업 트리 파일 보존).
-대상: 대기능 TPL-2 (`TPL-2a` PR #63, `TPL-2b` PR #64, `TPL-2c` PR #65), 명세 `개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md` · `개발산출물/명세/화면계약_TPL_선택함.md`, 진행 파일 `개발산출물/진행_TPL.md` §3-6~§3-8.
-범위: 대상 커밋의 코드·테스트·문서. 공격 테스트와 재실행은 허용, 수정은 S1·S2 결함의 재현 테스트+최소 수정만.
-Git 처리: 리뷰어는 로컬 수정·표적 검증·기록까지. 게시와 최신 CI·리뷰 확인은 승인 범위에서 주니어 4단계가 맡는다. 수정 커밋은 `fix(tpl): TPL-2 <DEF-ID>` 형식으로 원 커밋 뒤에 쌓는다. 머지·배포는 하지 않는다.
-
-진행 방법:
-1. 구현 세션의 작업 기록을 믿지 않고 하네스 §5의 7항목 명령을 직접 다시 실행한다.
-2. 핵심 가드 최소 3곳(예: `selection.ts` 함께 필요함 가드, `brief.ts` `STALE_REQUEST`/`LOCKED_CHOICE`/허용 목록 가드, `compose.ts` 미선언 키·허용 부품·버전 고정 가드, `Preview.tsx` `source.failed` 차단)을 직접 변형해 테스트가 실패하는지 보고 되돌린다. 변형 내용·명령·실패 단언·복원 결과를 남긴다.
-3. 결함마다 S1/S2/S3로 판정하고 `.team_docs/하네스_엔지니어링_규칙.md` §6에 `DEF-*`로 등록한다.
-4. 승인 범위의 S1·S2는 같은 세션에서 실패 재현 → 최소 수정 → 표적 회귀까지 처리한다.
-5. 결과(수행 모델·일시·명령·발견·수정 diff·판정)를 `개발산출물/결과/TPL-2_관문.md` 및 `개발산출물/진행_TPL.md`에 남기고, 주니어가 맡을 마무리(전체 회귀·Git·PR·CI/리뷰)가 있으면 §4 인계 하나에 담는다.
-
-완료 기준: S1 0건, S2 전부 수정 또는 기한 기록. 판정은 통과 / 조건부 통과 / 차단 중 하나.
+선행 조건: 사용자가 PR #66(TPL-2 관문)을 main에 머지했는지 `gh pr view 66 --json state,mergeCommit`으로 먼저 확인하고, 미머지 상태면 멈추고 알린다. 머지 확인 후 `git checkout main` 및 `git pull --ff-only`로 안전 동기화한다(`analyze_telline.py` 등 미추적 작업 트리 파일 보존).
+입력: 계획/상용_서비스_계획.md 32·47~49행, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §5·§7, 개발산출물/진행_TPL.md, 개발산출물/결과/TPL-2_관문.md
+목표: TPL-2 선택 계약 확정 상태에서 TPL-3a(4모델·11팩·3번들·고정 규칙·충돌 판정) 명세·설계·구현을 진행한다.
 ```

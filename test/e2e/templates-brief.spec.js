@@ -52,6 +52,33 @@ const paste = async (page, value) => {
 };
 const copyBtn = (p) => dialog(p).getByRole('button', { name: /요청 복사$/ });
 
+test('TPL DEF-060 새 복사가 실패한 뒤 도착한 이전 성공은 표시하지 않는다', async ({ page }) => {
+  await openAsk(page);
+  await fill(page);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => window.finishFirst
+      ? Promise.reject(new Error('denied'))
+      : new Promise((resolve) => { window.finishFirst = resolve; });
+  });
+  await copyBtn(page).click();
+  await expect(copyBtn(page)).toBeDisabled();
+  await dialog(page).getByLabel('목적').fill('수정한 요청');
+  await copyBtn(page).click();
+  const failure = dialog(page).getByText('복사하지 못했어요');
+  await expect(failure).toBeVisible();
+  await page.evaluate(async () => {
+    window.finishFirst();
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  });
+  await expect(failure).toBeVisible();
+  await expect(dialog(page).getByText('복사했어요. 외부 AI에')).toHaveCount(0);
+});
+
+test('TPL DEF-062 요청 복사 전에 외부 자료 회수 제한을 알린다', async ({ page }) => {
+  await openAsk(page);
+  await expect(dialog(page).getByText(/회수할 수 없/)).toBeVisible();
+});
+
 test('TPL V8 입력을 채우고 폭을 고를 때까지 복사할 수 없고, 복사하면 dyh.brief/v1이 클립보드에 담긴다', async ({ page }) => {
   await openAsk(page);
   await expect(copyBtn(page)).toBeDisabled();

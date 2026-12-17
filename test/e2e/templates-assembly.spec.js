@@ -104,6 +104,11 @@ test('TPL V9 기획을 고정한 초안은 문구만 반영하고 화면 교체�
   await expect.poll(async () => (await scene(page))?.source.fileName).toBe('주문 목록.html');
   const now = await scene(page);
   expect(now.source.viewportWidth).toBe(1280);
+  const link = await hook(page, 'activeTemplateLink');
+  expect(link).toMatchObject({
+    projectId: await hook(page, 'projectsIdle'), mode: 'light',
+    choice: { screen: ref('order-list'), patterns: [ref('error-retry')], copy: { 'page-title': '예약 관리' } },
+  });
   const got = await texts(page);
   for (const t of ['예약 관리', '예약자 이름', '주문 등록', 'A-1042']) expect(got).toContain(t);
   for (const t of ['주문 목록', '몰래 바꿈', '다시 시도']) expect(got).not.toContain(t);
@@ -117,6 +122,18 @@ test('TPL V9 기획을 고정한 초안은 문구만 반영하고 화면 교체�
   await files.filter({ hasText: 'Alpha.html' }).click();
   await expect.poll(async () => (await scene(page))?.source.fileName).toBe('Alpha.html');
   expect((await scene(page)).nodes).toEqual(alpha.nodes);
+  expect(await hook(page, 'activeTemplateLink')).toBeNull();
+  await page.getByRole('button', { name: /^시안 파일 목록/ }).click();
+  await files.filter({ hasText: '주문 목록.html' }).click();
+  await expect.poll(() => hook(page, 'activeTemplateLink')).toEqual(link);
+  const fileId = (await hook(page, 'frameState')).documentId;
+  await page.reload();
+  await page.waitForFunction(() => window.__DYH_TEST__);
+  await hook(page, 'projectsIdle');
+  await page.getByRole('button', { name: /^시안 파일 목록/ }).click();
+  await files.filter({ hasText: '주문 목록.html' }).click();
+  await expect.poll(async () => (await hook(page, 'frameState'))?.documentId).toBe(fileId);
+  expect(await hook(page, 'activeTemplateLink')).toBeNull();
 });
 
 test('TPL V9 미리보기와 편집기의 글자 위치가 같고, 어둡게 본 것은 어둡게 가져온다', async ({ page }) => {
@@ -192,6 +209,34 @@ test('TPL 응답 전 미리보기: 담은 화면·폭·상태를 바꾸고, 만�
   // 미리보기를 바꿔도 기록이 쌓이지 않아 뒤로 한 번에 목록이다
   await page.goBack();
   await expect(page.getByRole('list', { name: '템플릿 목록' })).toBeVisible();
+});
+
+test('TPL DEF-061 초안 요청 후 재진입 때 원본 실패 시 응답 검증을 막고 재시도한다', async ({ page }) => {
+  await start(page);
+  await bag(page);
+  const draft = await request(page, '초안');
+  await page.keyboard.press('Escape');
+  await nav(page).getByRole('button', { name: '최근 항목' }).click();
+  await expect(page.locator('.templates')).toHaveCount(0);
+  const url = '**/templates/sources/order-list.html';
+  await page.route(url, (route) => route.abort());
+  await nav(page).getByRole('button', { name: '템플릿', exact: true }).click();
+  await expect(mid(page).or(page.locator('.tpl-card').first())).toBeVisible();
+  if (await page.locator('.tpl-card').count()) await chip(page).click();
+  await expect(mid(page).getByRole('status')).toHaveText('템플릿을 열 수 없어요');
+  const ask = page.getByRole('button', { name: 'AI 요청' });
+  await ask.click();
+  const response = answer(draft, { copy: { 'page-title': '복구 후' } });
+  await dialog(page).getByLabel('응답(JSON)').fill(JSON.stringify(response));
+  const verify = dialog(page).getByRole('button', { name: '응답 확인' });
+  await expect(verify).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.unroute(url);
+  await mid(page).getByRole('button', { name: '다시 읽기' }).click();
+  await expect(view(page).getByRole('heading', { name: '주문 목록' })).toBeVisible();
+  await ask.click();
+  await verify.click();
+  await expect(dialog(page).getByText('응답이 통과했어요')).toBeVisible();
 });
 
 test('TPL 원본을 못 읽으면 미리보기와 요청을 막고, 다시 읽으면 이어진다', async ({ page }) => {

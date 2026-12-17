@@ -33,6 +33,7 @@ import { Gallery, detachGalleryEntry, newGalleryMemory } from './templates/Galle
 import { ImportTarget, type Target } from './templates/ImportTarget';
 import { SOURCE_INVALID, type Item } from './templates/catalog';
 import type { Combo } from './templates/compose';
+import { activeChoice, type Accepted } from './templates/brief';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
 import { ImplementationRequest, type McpRead } from './templates/ImplementationRequest';
@@ -316,6 +317,9 @@ export function App() {
     { item: Item; width: number; combo?: Combo; account: string; trigger: HTMLElement; busy: boolean; error: string } | null
   >(null);
   const templateJob = useRef<AbortController | null>(null);
+  const templateLinks = useRef(new Map<string, {
+    projectId: string; shared: boolean; choice: Accepted; mode: Combo['mode'];
+  }>());
   const navSearch = useRef<HTMLInputElement>(null),
     /** 화면 이동이 끝나면 새 화면 제목으로 초점을 옮긴다 */
     focusTitle = useRef(false);
@@ -654,6 +658,7 @@ export function App() {
           ) =>
             (await import('./import/spec')).pixelAt(docLatest.current, v, st, layer, x, y),
           documentsSettled: () => docsSettled.current,
+          activeTemplateLink: () => s.doc ? templateLinks.current.get(s.doc.documentId) ?? null : null,
           // 다음 프레임 촬영 count개를 붙잡았다가 풀기(뒤 요청은 그대로 지나감). fail이면 붙잡힌 프레임을 실패시킨다.
           holdDocument: async (count = 1) => {
             const gate = (await import('./import/spec')).specGate;
@@ -1337,7 +1342,17 @@ export function App() {
       } else {
         // 파일을 더할 수 없으면 멈춘다. 기존 문서 교체로 넘어가지 않는다.
         if (!ps.deviceFiles) throw Error(unavailable);
+        const previous = ps.doc?.documentId;
+        const choice = request.combo && activeChoice(galleryMemory.brief, galleryMemory.selection.rev);
         done = await ps.addImportedDocument(prepared.document, job.signal);
+        // 커밋 뒤 이동한 경우에도 저장은 성공할 수 있다. 기존 파일에는 연결하지 않는다.
+        const file = ps.doc;
+        if (live() && done && request.combo && choice && file?.projectId === id && file.documentId !== previous) {
+          const role = ps.linkOf(id)?.role;
+          templateLinks.current.set(file.documentId, {
+            projectId: id, shared: !!role && role !== 'owner', choice, mode: request.combo.mode,
+          });
+        }
       }
       if (!live()) return;
       if (!done) throw Error('저장하지 못했어요. 저장 공간이나 저장 충돌을 확인해 주세요.');
@@ -1673,8 +1688,11 @@ export function App() {
       s && pid ? s.checkCollaboration(pid, signal, lock) : Promise.resolve(false));
   const collaborationBlocked = !!s?.collaborationBlocked ||
     !!(active && s?.linkOf(active.id) && s.linkOf(active.id)?.role !== 'owner' && !cloudApi);
+  const [galleryEpoch, resetGallery] = useReducer((n: number) => n + 1, 0);
   useLayoutEffect(() => {
     if (!s?.revokedActive) return;
+    templateLinks.current.clear();
+    resetGallery();
     const denied = s.revokedActive;
     s.revokedActive = null;
     ++navSeq.current;
@@ -1693,9 +1711,23 @@ export function App() {
   // 검색어는 탐색하는 동안만 유지한다. 편집기에 들어가거나 계정이 바뀌면 비운다.
   useLayoutEffect(() => setQuery(''), [account, nonEditor]);
   // 템플릿 검색·필터 기록도 계정이 바뀌면 버린다
-  const galleryMemory = useMemo(newGalleryMemory, [account]);
+  const galleryMemory = useMemo(newGalleryMemory, [account, galleryEpoch]);
+  useLayoutEffect(() => { templateLinks.current.clear(); }, [account]);
+  useLayoutEffect(() => {
+    // 비활성 프로젝트의 접근 철회도 프로젝트 목록에 반영된다.
+    if (!s) return;
+    for (const [fileId, link] of templateLinks.current) {
+      if (s.projects.some((p) => p.id === link.projectId)) continue;
+      if (link.shared) {
+        templateLinks.current.clear();
+        resetGallery();
+        return;
+      }
+      templateLinks.current.delete(fileId);
+    }
+  });
   // 계정 교체·권한 철회·파일 링크처럼 템플릿을 떠나면 대상 창과 대기 중인 가져오기를 버린다
-  useLayoutEffect(() => closeImport(), [account, templates]);
+  useLayoutEffect(() => closeImport(), [account, templates, galleryEpoch]);
   const importShown = templates && importing?.account === account ? importing : null;
   const importTargets = !importShown || !s ? [] : s.projects
     .filter((p) => s.canWriteProject(p.id) && (!s.linkOf(p.id) || s.linkOf(p.id)?.role === 'owner' || signedIn))
@@ -2743,7 +2775,7 @@ export function App() {
               />
             ))}
         </div>
-        {templates && <Gallery key={account} memory={galleryMemory} onHome={() => void goPage('home')}
+        {templates && <Gallery key={account + '/' + galleryEpoch} memory={galleryMemory} onHome={() => void goPage('home')}
           onImport={(item, width, trigger, combo) => setImporting({ item, width, combo, account, trigger, busy: false, error: '' })} />}
         {importShown && s && (
           <ImportTarget item={importShown.item} width={importShown.width} projects={importTargets}
