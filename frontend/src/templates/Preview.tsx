@@ -52,7 +52,8 @@ export function useAssembly(resolved: Resolved, rev: number, choice: Accepted | 
       if ('why' in start) return no(`${width}px로 만들 수 없어요 · ${start.why}`);
       combo = { screen: picked, width, theme, mode, parts: start.parts, copy: {} };
     }
-    if (!kit || !combo) return no(source.failed.length ? SOURCE_FAILED : '');
+    if (source.failed.length) return no(SOURCE_FAILED);
+    if (!kit || !combo) return no('');
     try {
       return { combo, html: kit.lib.compose(combo, kit.texts), why: '' };
     } catch (err) {

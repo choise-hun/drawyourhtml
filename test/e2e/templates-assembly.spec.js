@@ -203,7 +203,10 @@ test('TPL 원본을 못 읽으면 미리보기와 요청을 막고, 다시 읽�
   await expect(dialog(page).getByRole('status', { name: '요청을 만들 수 없는 이유' })).toContainText('템플릿을 열 수 없어요: 데이터 표');
   await expect(dialog(page).getByRole('button', { name: '기획 요청 복사' })).toBeDisabled();
   await page.keyboard.press('Escape');
+  await expect(mid(page).getByRole('status')).toHaveText('템플릿을 열 수 없어요');
   await page.unroute('**/templates/sources/data-table.html', broken);
+  await mid(page).getByRole('button', { name: '다시 읽기' }).click();
+  await expect(view(page).getByRole('heading', { name: '주문 목록' })).toBeVisible();
   await page.route('**/templates/sources/order-list.html', broken);
   await page.reload();
   await hook(page, 'projectsIdle');
