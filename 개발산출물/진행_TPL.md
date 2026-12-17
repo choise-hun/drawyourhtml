@@ -22,7 +22,7 @@
 | TPL-1b | 버전 카탈로그·3열 16:9 탐색·검색/필터/정렬·본문 상세 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2·§3 | `결과/TPL-1b_카탈로그_탐색.md` | V2 통과(1413/1280/1150 정렬, 뒤로 복원, 빈/오류 상태) | 중간 | **완료 (PR #59)** |
 | TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | **완료 (PR #60)** |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | **완료 (PR #61)** |
-| TPL-1 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-055`~`058`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약 3종, `진행_TPL.md` §3-5 | `결과/TPL-1_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 | 높음 | **조건부 통과 (PR 생성 중)** |
+| TPL-1 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-055`~`058`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약 3종, `진행_TPL.md` §3-5 | `결과/TPL-1_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 | 높음 | **조건부 통과 (PR #62 CI·리뷰 완료)** |
 | TPL-2a~c | 선택함·테마 프리셋·기획/초안 요청(`partial_fit` 3단계)·조립 프리뷰 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§4 | `결과/TPL-2_AI조립.md` | V7~V9·V12 통과(1순위 적재 준수, 미지정 보완 확인) | 높음 | 대기 |
 | TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
 
@@ -223,11 +223,12 @@
 - DEF-055 모순·중복 참조 제외, DEF-056 주석의 가짜 버전 거부, DEF-057 MCP 재선택 시 대상 유지. frontend/src/templates/{catalog.ts,importTemplate.ts,ImplementationRequest.tsx} 및 test/e2e/templates-{gallery,import,request}.spec.js. DEF-058 같은 request 테스트에 PNG 실제 인코딩 콜백 완료, 특정 문서 조회 보류와 A→B 추가. 기록은 .team_docs/하네스_엔지니어링_규칙.md 및 이 파일. 신규 의존성·공개 계약 변경 없음.
 - 전체 회귀·결과 파일·Git 게시·CI/리뷰는 주니어 담당. 실제 클라우드·MCP 클라이언트·외부 AI·Safari·배포 미실행. 모의 V6를 실제 전달로 세지 않는다.
 
-**4단계 주니어 마감 (2026-12-17, `fix/tpl1-gate`):**
+**4단계 주니어 마감 (2026-12-17, PR #62):**
 - `fix/tpl1-gate` 브랜치 생성 및 시니어 미커밋 변경 7개 보존 확인(`.team_docs/` Git 제외 유지).
 - 전체 회귀 1회 실행: `npx tsc --noEmit` 오류 0, `npm run build` 성공(`362ms`), `npm test` 59/59 통과, `PW_PORT=3205 npm run test:e2e` **244/244 통과(1.5m)**.
-- [TPL-1 관문 결과](결과/TPL-1_관문.md) 작성 및 `인수인계_메모.md` 갱신 완료(PR·CI·리뷰 확인 후 최종 갱신 예정).
+- `fix`(`82640e6`)·`test`(`448dfb2`)·`docs`(`8e094f3`) 커밋·push 후 `main` 대상 PR [#62](https://github.com/choise-hun/drawyourhtml/pull/62) 생성.
+- `pr-wait.sh 62` 기준 체크 **20/20 통과**, `chatgpt-codex-connector[bot]` 리뷰 findings **0건** 확인. [TPL-1 관문 결과](결과/TPL-1_관문.md) 반영 완료.
 
 ## 4. 다음 세션 시작 지시
 
-`TPL-1` 관문 PR 머지 및 `main` 안전 동기화(`git checkout main && git pull --ff-only`, PR 머지 상태 확인) 완료 후 `TPL-2a`(선택함·테마 프리셋) 시니어 구현에 착수한다. 실제 외부 MCP 전달 확인과 `AI 구현 요청` 버튼 위치(시안 `옆` vs 구현 `아래`, `DEF-059`) 사용자 화면 판정은 별도 확인 대상으로 유지한다.
+`TPL-1` 관문 PR [#62](https://github.com/choise-hun/drawyourhtml/pull/62) 머지 및 `main` 안전 동기화(`git checkout main && git pull --ff-only`, PR #62 머지 상태 확인) 완료 후 `TPL-2a`(선택함·테마 프리셋) 시니어 구현에 착수한다. 실제 외부 MCP 전달 확인과 `AI 구현 요청` 버튼 위치(시안 `옆` vs 구현 `아래`, `DEF-059`) 사용자 화면 판정은 별도 확인 대상으로 유지한다.

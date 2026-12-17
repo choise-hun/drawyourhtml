@@ -61,4 +61,6 @@
 
 ## 4. PR · CI · 리뷰 판정
 
-- **작업 브랜치 / PR:** `fix/tpl1-gate` → `main` (PR 생성 후 번호·링크·CI·리뷰 판정 갱신 예정)
+- **작업 브랜치 / PR:** `fix/tpl1-gate` → `main` / [#62](https://github.com/choise-hun/drawyourhtml/pull/62)
+- **CI 결과 (`8e094f3`):** `pr-wait.sh 62` 기준 **체크 20/20 통과** (대기 0 · 실패 0)
+- **에이전트 리뷰 판정 (`chatgpt-codex-connector[bot]` `@8e094f3`):** 코드 리뷰 `completed`, `has_any_findings: false`, 미해결 리뷰 스레드·지적 **0건** ([코멘트](https://github.com/choise-hun/drawyourhtml/pull/62#issuecomment-7792184974))
