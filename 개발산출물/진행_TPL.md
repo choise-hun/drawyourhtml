@@ -24,7 +24,7 @@
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | **완료 (PR #61)** |
 | TPL-1 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-055`~`058`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약 3종, `진행_TPL.md` §3-5 | `결과/TPL-1_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 | 높음 | **조건부 통과 (PR #62 CI·리뷰 완료)** |
 | TPL-2a | 후보 체크·선택함(버전 고정·함께 필요함·선택 수 공지)·테마 프리셋 4종·슬롯 계약 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2.2·§3·§4 | `결과/TPL-2a_선택함_테마.md` | V2 선택 수 복원·V7 계정 교체 폐기 통과, 카탈로그 테마·슬롯 검증 | 높음 | **완료 (PR #63 CI·리뷰 완료)** |
-| TPL-2b | 기획·초안 요청(`dyh.brief/v1` 복사)·응답 붙여넣기 검증(`validateChoice`, `selected`/`partial_fit`/`no_fit`·오류 코드·`proposedAdditions`) | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §4 | `결과/TPL-2b_기획_초안_요청.md` | V8 통과(1순위 적재 준수, 미지정 보완 확인, 응답 실패 때 기존 조합 유지), `selection.rev` 변경 시 `STALE_REQUEST` | 높음 | 대기 |
+| TPL-2b | 기획·초안 요청(`dyh.brief/v1` 복사)·응답 붙여넣기 검증(`validateChoice`, `selected`/`partial_fit`/`no_fit`·오류 코드·`proposedAdditions`) | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §4 | `결과/TPL-2b_기획_초안_요청.md` | V8 통과(1순위 적재 준수, 미지정 보완 확인, 응답 실패 때 기존 조합 유지), `selection.rev` 변경 시 `STALE_REQUEST` | 높음 | **완료 (PR #64 CI·리뷰 완료)** |
 | TPL-2c | 조립 3분할(좌 계층 요약·중 프리뷰·우 출력)·`compose.ts`·프리뷰·편집기로 가져오기 연결 | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §2.1·§3·§4·§6.1 | `결과/TPL-2c_조립_프리뷰.md` | V9 통과(문구만 반영·화면 교체 거절·같은 폭 프리뷰), TPL-2 중간 step 끝 전체 회귀 | 높음 | 대기 |
 | TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
 
@@ -283,6 +283,65 @@
 - `feat`(`3350c70`)·`test`(`e3e5197`)·`docs`(`07f5c21`) 커밋 분리·push 후 `main` 대상 PR [#63](https://github.com/choise-hun/drawyourhtml/pull/63) 생성.
 - `pr-wait.sh 63` 기준 체크 20/20 통과([Run 49967994097](https://github.com/choise-hun/drawyourhtml/actions/runs/49967994097)), `chatgpt-codex-connector[bot]` 리뷰 지적 0건 확인. [TPL-2a 결과](결과/TPL-2a_선택함_테마.md) 반영 완료.
 
+## 3-7. TPL-2b 인계 기록 (2026-12-17, win)
+
+**상태:** 브랜치 `step/TPL-2b`(기준 `1a56a49` = PR #63 머지 `main`, 머지 확인 `gh pr view 63` MERGED). **전부 미커밋.** 커밋·push·PR·CI·결과 파일·전체 회귀는 하지 않았다. 작업 트리의 `analyze_telline.py`(미추적)는 이 작업과 무관해서 건드리지 않았다.
+
+**변경 파일:** `frontend/src/templates/brief.ts`(신규), `ChoiceDialog.tsx`(신규), `Gallery.tsx`, `SelectionPanel.tsx`, `frontend/src/styles/templates.css`, `test/templates-brief.test.js`(신규), `test/e2e/templates-brief.spec.js`(신규), `test/e2e/layout/templates-brief.spec.js`(신규), `개발산출물/명세/화면계약_TPL_선택함.md`, `개발산출물/진행_TPL.md`, `개발산출물/인수인계_메모.md`
+
+**동작과 결정**
+- **진입:** 선택함 제목 줄 오른쪽 `AI 요청` 버튼(담은 후보가 있을 때만) → 모달 `AI 요청`(복사와 붙여넣기를 한 창에). 시안의 `기획 요청 복사`·`응답 붙여넣기` 두 버튼은 3분할 우측 출력 칸의 것이라 2c에서 그 틀로 옮길 수 있다(사용자 확인 대상).
+- **`brief.ts`(순수 함수):** `candidatesOf`·`blockers`·`widthsOf`·`inputProblems`·`buildBrief`(dyh.brief/v1)·`validateChoice`(dyh.choice/v1)·`lockFor`·`freshRequest`와 `BriefMemory`. 선택함의 `Resolved`·`Selection.rev`가 입력이다. 카탈로그·API·DB 계약 변경 없음.
+- **요청 차단(명세 §3.2-2):** 사라진 후보(`lost`) · 화면 후보 0 · 테마 미선택 · 폭 미선택 · **유효 조합 0개**(화면이 폭·테마를 지원하지 않거나, 화면이 함께 필요로 하는 부품이 폭을 지원하지 않거나, 슬롯에 쓸 수 있는 부품이 후보에 없음)이면 복사 버튼이 꺼지고 화면별 이유를 보여 준다. 한 화면이라도 조합이 되면 막지 않는다.
+- **일부를 조용히 빼지 않음:** 요청의 `candidates`에 담은 후보와 함께 필요함을 모두 넣고, 폭·테마를 지원하지 않는 것은 `usable: false` + `unusableReason`으로 표시한다. 슬롯 `allowed`는 후보 안의 쓸 수 있는 부품만이다.
+- **검증 순서(`validateChoice`):** 256KiB·빈 응답 → 엄격한 JSON(중복 키·후행 글자·깊이 24 거절, 코드 펜스 한 겹만 벗김) → 키·타입·길이(알 수 없는 키·빠진 키 거절, 마크업·`javascript:` 거절) → `schema` → **요청ID·`rev` 일치 아니면 `STALE_REQUEST`** → `phase`·`catalogVersion`(`INVALID_RESPONSE`) → `no_fit` 분기 → 테마·화면(`OUTSIDE_SET`) → 슬롯(없는 키·허용 밖 `SLOT_MISMATCH`, 필수·기본 부품 누락 `REQUIRED_MISSING`) → 동작 → 의존(`REQUIRED_MISSING`)·배제(`RULE_CONFLICT`) → 확정 기획 일치(`LOCKED_CHOICE`) → 대안(후보 화면이고 고른 화면과 겹치지 않음) → 문구 → `proposedAdditions`(`selected`는 비어야 하고 `partial_fit`은 1개 이상).
+- **"필수 UX 세트"의 구현 해석(사용자 확인 대상):** 카탈로그에 UX 세트 필드가 없어, 고른 항목의 `requires` 닫힘이 모두 선택(화면·슬롯 부품·동작)에 들어 있어야 한다고 보았다. 주문 목록은 `error-retry`가 `requires`에 있어 응답의 `patterns`에 없으면 `REQUIRED_MISSING`이다. 이 때문에 주문 목록의 `list` 슬롯을 `card-list`로 바꾸는 응답은 `data-table`이 빠져 통과하지 못한다(카탈로그의 `requires` 데이터를 그대로 따른 결과).
+- **`rev`·복사본 유효 표시:** 복사본은 `rev`·폭·단계가 모두 같을 때만 유효(`freshRequest`)하고, 아니면 `선택이 바뀌었어요. 요청을 다시 복사해 주세요`를 보이며 전문 칸을 숨긴다. 같은 폭·단계로 돌아오면 같은 요청이라 다시 유효하다(`rev`는 되돌아가지 않아 선택 변경은 되살리지 못함). 통과한 조합은 단계별(`plan`/`draft`)로 저장하고 `rev`가 현재와 다르면 선택함의 `기획 응답 통과` 표시가 사라진다. 새로 복사하면 이전 요청ID의 응답은 계속 `STALE_REQUEST`다.
+- **실패해도 기존 조합 유지(V8):** 검증 실패·`no_fit`은 `memory.accepted`를 건드리지 않는다. 통과한 조합과 입력·응답 붙여넣은 글은 탭 메모리(`GalleryMemory.brief`)에 둬서 창을 닫았다 열어도 남고, 계정이 바뀌어 메모리를 새로 만들면 선택과 함께 버려진다(명세 §3.2-4). 잘못된 응답으로 파일·조합이 만들어지는 경로는 없다(2b는 파일을 만들지 않는다).
+- **초안:** 같은 `rev`의 기획 통과본이 있으면 요청의 `lockedSelection`에 넣고 응답이 다르면 `LOCKED_CHOICE`. 없으면 같은 선택 검사를 먼저 한다.
+- **고정 규칙:** `FIXED_RULES` 4개(허용 목록만·임의 보완은 `proposedAdditions`로 선언·마크업 금지·`no_fit`). 명세 §4.1 P-5 2순위의 "임의로 만든 내용은 명시하고 사용자 확인을 구하라" 지침을 요청 본문에 포함한다. `TODO(stub)`: TPL-3의 규칙 카탈로그(`kind: rule`)가 이 목록을 대신한다.
+- **`TODO(stub)`:** 초안 문구 키는 형식·길이만 검사한다. 원본이 선언한 편집 가능 문구 키 대조는 `compose.ts`(TPL-2c)가 맡는다(카탈로그에 문구 키 필드가 아직 없다).
+- **넣지 않은 것:** 응답 통과 뒤 프리뷰·`편집기로 가져오기`·3분할(2c), 선택 JSON 저장·불러오기(3), 실제 외부 AI 호출(없음, 복사·붙여넣기만), 응답 통과 뒤 파일 생성(2c의 사용자 적용).
+
+**검증 (Git Bash, 실제 결과)**
+
+| 명령 | 결과 |
+| --- | --- |
+| `node --test test/templates-brief.test.js` (12건: 요청 생성·차단·정상/partial/no_fit·형식 오류 17종·STALE·OUTSIDE_SET 8종·SLOT/REQUIRED·RULE_CONFLICT·초안 잠금·대안) | 12 통과 |
+| `PW_PORT=3221 npx playwright test templates-brief` (복사·차단·통과·실패 유지·partial/no_fit·STALE·폭 무효·초안 잠금·Esc 초점·빈 선택함) | 8 통과 |
+| `PW_PORT=3221 npx playwright test layout/templates-brief` (1150·1280·1413: 버튼 정렬·대화상자 범위·차단·실패 결과) | 3 통과 |
+| `PW_PORT=3224 npx playwright test templates- layout/templates workspace-nav home-tabs` | 95 통과(기존 84 + 신규 11) |
+| `npx tsc --noEmit` · `npm run build` | 오류 0 · 성공(기존 500kB 청크 경고) |
+| `node --test test/design_rules.test.js test/guardrail_checklist.test.js test/templates-selection.test.js test/templates-brief.test.js` | 30 통과 |
+| `git diff --check` | 출력 없음 |
+| 변이(단위): STALE `rev` 가드·슬롯 허용 목록 가드·확정 기획 고정 블록·`partial_fit` 보완 요구·함께 필요 누락 가드·배제 가드·마크업 거절·중복 키 거절·필수 부품 폭 미지원 판정·슬롯 사용 가능 부품 판정 | 전부 단위 실패로 잡음. 처음에 살아남은 2건(슬롯 판정·중복 키)은 테스트를 보강한 뒤 잡힘 |
+| 변이(E2E): 실패 시 통과한 조합 지움·복사본 유효 판정에서 `rev` 제외 | 둘 다 E2E 실패로 잡음. 전부 원상 복구 |
+
+**순서 위반 기록:** 배치 spec을 구현 뒤에 썼다(`spec 실패 확인 → 구현` 미준수, TPL-2a와 같음). 변이 검사로 단언이 실제로 실패함을 확인했다.
+
+**흐름 점검(자체 — 최종 판정은 사용자):** 담은 뒤 `AI 요청`까지 선택함 칩 1 + 버튼 1(2번), 세 칸과 폭을 채워 복사 1번, 응답 붙여넣고 확인 1번. F5(이상 상태): 폭·테마·조합 0개는 이유를 보여 주고 복사를 막고, 응답 오류는 코드·위반 경로·받은 ID·허용 ID와 `기존에 통과한 조합은 그대로 두었어요`를 알린다. 복사 실패 시 전문을 직접 복사하라는 안내가 뜬다.
+
+**미실행:** 전체 회귀(TPL-2 중간 step 끝 = 2c 4단계에서 일괄), 전체 `npm test`·`npm run test:e2e`, 계정 A→B 직접 교체(가짜 인증은 로그아웃 경로만 — 메모리를 새로 만드는 `App.tsx` 경로는 2a의 V7 E2E가 커버하고 `brief`는 같은 메모리에 있다), 다크 모드(Q9), mac·Safari, 실제 외부 AI 응답으로의 왕복, 다른 모델의 적대적 리뷰, 사용자의 `AI 요청` 화면 판정.
+
+**4단계 주니어 마감 (2026-12-17, PR #64):**
+- 마감 종류: 최소 step(전체 회귀 미실행 — `TPL-2c` 4단계에서 일괄).
+- 커밋·PR: `feat`(`20f1ad6`)·`test`(`fede03f`)·`docs`(`0e010ba`) 커밋 분리·push 후 `main` 대상 PR [#64](https://github.com/choise-hun/drawyourhtml/pull/64) 생성.
+- 리뷰 반영: `chatgpt-codex-connector[bot]` P2 2건(폭 변경 시 이전 폭 기획 잠금 유지, 필수·기본 부품 없는 선택적 슬롯의 조합 차단) 모두 타당 판정 후 `brief.ts`·`ChoiceDialog.tsx` 수정 및 단위·E2E 회귀 테스트 추가(`642e3d4`).
+- 타깃 재검증(`642e3d4`): `git diff --check` 출력 없음, `npx tsc --noEmit` 오류 0, `npm run build` 성공(282ms), `node --test test/templates-brief.test.js` 12/12 통과, `PW_PORT=3232 npx playwright test templates-brief layout/templates-brief` 11/11 통과(8.6s).
+- CI: `pr-wait.sh 64` 기준 `642e3d4` 체크 20/20 통과([Run 49976656700](https://github.com/choise-hun/drawyourhtml/actions/runs/49976656700)), 지적 2건 모두 반영·해소(outdated). [TPL-2b 결과](결과/TPL-2b_기획_초안_요청.md) 반영 완료.
+
 ## 4. 다음 세션 시작 지시
 
-`TPL-2a` PR [#63](https://github.com/choise-hun/drawyourhtml/pull/63) 사용자 머지 및 `main` 안전 동기화(`git checkout main && git pull --ff-only`) 후 `step/TPL-2b` 브랜치에서 `TPL-2b`(기획·초안 요청·응답 검증: `brief.ts`·`ChoiceDialog.tsx`, `Selection.rev` 무효화 `STALE_REQUEST`, 폭 선택·유효 조합 0개 차단) 시니어 구현에 착수한다. 실제 외부 MCP 전달, `AI 구현 요청` 버튼 위치(시안 `옆` vs 구현 `아래`, `DEF-059`), 선택함이 시안의 3분할이 아니라 본문 한 열이라는 점은 사용자 화면 판정 대상으로 유지한다.
+`TPL-2b`는 PR [#64](https://github.com/choise-hun/drawyourhtml/pull/64) CI·리뷰 검증까지 마쳤고 **사용자 PR 머지 후** `TPL-2c`(조립 3분할·`compose.ts`·프리뷰·편집기로 가져오기) 시니어 구현으로 이어간다. 사용자 화면 판정 대상: 실제 외부 MCP 전달, `AI 구현 요청` 버튼 위치(`DEF-059`), 선택함이 3분할이 아닌 한 열이라는 점, `AI 요청` 창이 시안의 `기획 요청 복사`·`응답 붙여넣기` 두 버튼 대신 한 창이라는 점, "필수 UX 세트"를 `requires` 닫힘으로 해석한 점.
+
+```
+# Claude(시니어) — TPL-2c 조립 3분할·compose.ts·프리뷰·편집기로 가져오기 직접 구현
+선행 조건: PR #64(step/TPL-2b) 사용자 머지 완료 확인(gh pr view 64 --json state) 후 `git checkout main && git pull --ff-only`로 안전 동기화하고 `step/TPL-2c` 브랜치를 만든다. (미머지 시 진행하지 않고 사용자 머지를 먼저 안내한다.)
+역할·범위: 시니어 직접 구현 + 타깃 테스트 + 진행 파일 §3-8 인계 기록까지 수행한다(커밋·push·PR·CI·결과 파일·전체 회귀는 주니어 4단계 담당).
+목표: `개발산출물/진행_TPL.md`, `개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md` §2.1·§3·§4·§6.1, `개발산출물/명세/화면계약_TPL_선택함.md`, `개발산출물/결과/TPL-2b_기획_초안_요청.md`를 읽고 TPL-2c를 구현한다.
+구현 내용:
+- 선택함을 조립 3분할(좌 계층 요약·중 프리뷰·우 출력/AI 요청)로 확장(시안 정할 것 3·명세 §2.1)
+- `compose.ts` 구현(선택·테마·문구를 반영한 화면 변환, 문구만 반영·화면 교체 거절 등 V9 불변식)
+- 같은 폭 프리뷰 및 `편집기로 가져오기` 연결(1c의 비파괴 추가 경로 재사용)
+완료 기준: `npx tsc --noEmit`·`npm run build`·단위/E2E/배치(3폭) 타깃 테스트 통과, 변이 검사 확인, `개발산출물/진행_TPL.md` §3-8 및 §4(주니어 4단계 시작 멘트 — TPL-2c 4단계에서 TPL-2 전체 회귀 일괄 실행 포함) 기록 후 종료.
+```
