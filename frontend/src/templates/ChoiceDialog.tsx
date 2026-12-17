@@ -143,7 +143,7 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
         <h2 id="choice-title">AI 요청</h2>
         <button aria-label="닫기" onClick={onClose}>×</button>
       </div>
-      <p>담은 후보 안에서만 고르도록 외부 AI에 요청하고, 받은 응답을 앱이 검증해요. 키 입력이나 유료 호출은 없어요.</p>
+      <p>담은 후보 안에서만 고르도록 외부 AI에 요청하고, 받은 응답을 앱이 검증해요. 키 입력이나 유료 호출은 없어요. 브라우저 밖에 복사하거나 저장한 자료는 회수할 수 없어요.</p>
       <div className="tpl-choice" role="group" aria-label="요청 단계">
         {(['plan', 'draft'] as const).map((p) => (
           <button key={p} aria-pressed={input.phase === p} onClick={() => edit({ phase: p })}>{PHASE_LABEL[p]}</button>
