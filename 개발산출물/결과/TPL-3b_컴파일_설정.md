@@ -48,9 +48,9 @@ $ PW_PORT=3341 npx playwright test templates-output templates-rules layout/templ
 
 | 지적(링크) | 판단 | 근거·검증 |
 | --- | --- | --- |
-| (PR #68 CI·리뷰 결과는 아래 갱신) | — | — |
+| Codex 자동 리뷰 [코멘트](https://github.com/choise-hun/drawyourhtml/pull/68#issuecomment-7802325005) | 범위 밖(리뷰 미수행) | Codex 사용 한도 초과 안내만 있고 지적 본문 0건. 미해결 스레드 없음. 자동 리뷰는 미수행으로 기록 |
 
-- 최신 head CI: 갱신 예정
+- 최신 head `ac9f70e` CI: 체크 20개 대기 0·실패 0 통과(`pr-wait.sh 68`, 이 기록 커밋 push 후 재확인 예정)
 
 ## 5. 명세와 달라진 점
 
