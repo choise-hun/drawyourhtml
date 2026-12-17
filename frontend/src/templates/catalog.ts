@@ -67,6 +67,9 @@ function validItem(v: unknown): v is Item {
   if (![v.title, v.author, v.license, v.category, v.summary].every(text) || !listOf(v.tags, text)) return false;
   if (!(typeof v.updatedAt === 'string' && UTC.test(v.updatedAt) && !Number.isNaN(Date.parse(v.updatedAt)))) return false;
   if (!listOf(v.requires, isRef) || !listOf(v.excludes, isRef)) return false;
+  for (const refs of [v.requires, v.excludes]) {
+    if (new Set(refs.map(refKey)).size !== refs.length) return false;
+  }
   if (
     (v.thumbnailKey !== undefined && !key(v.thumbnailKey)) ||
     (v.sourceKey !== undefined && !key(v.sourceKey)) ||
@@ -108,18 +111,25 @@ function sound(items: Item[]) {
   let rest = items;
   for (;;) {
     const by = new Map(rest.map((i) => [refKey(i), i]));
-    const loops = (start: Item) => {
+    const incompatible = (start: Item) => {
       const seen = new Set<string>(), queue = [...start.requires];
+      const excluded = new Set(start.excludes.map(refKey));
       while (queue.length) {
         const at = refKey(queue.pop()!);
         if (at === refKey(start)) return true;
-        if (!seen.has(at)) queue.push(...(by.get(at)?.requires ?? []));
+        if (seen.has(at)) continue;
         seen.add(at);
+        const dependency = by.get(at);
+        if (!dependency) return true;
+        queue.push(...dependency.requires);
+        for (const ref of dependency.excludes) excluded.add(refKey(ref));
       }
+      if (excluded.has(refKey(start))) return true;
+      for (const key of seen) if (excluded.has(key)) return true;
       return false;
     };
     const next = rest.filter((i) =>
-      [...i.requires, ...i.excludes, ...(i.presetRefs ?? [])].every((r) => by.has(refKey(r))) && !loops(i));
+      [...i.requires, ...i.excludes, ...(i.presetRefs ?? [])].every((r) => by.has(refKey(r))) && !incompatible(i));
     if (next.length === rest.length) return next;
     rest = next;
   }

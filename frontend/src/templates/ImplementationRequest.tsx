@@ -143,6 +143,7 @@ export function ImplementationRequest({ frame, version, syncKey, preview, onSave
     await copy(buildHandoff(command, frame, { method: 'mcp', target: next.target }), COPIED_MCP);
   });
   const pick = (next: 'file' | 'mcp') => {
+    if (next === method) return;
     seq.current++;
     setMcp(null);
     setStatus('');

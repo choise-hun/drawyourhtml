@@ -1,6 +1,6 @@
 // TPL-1c 적재(명세 §3.1·§6.1): 배포 목록의 원본을 읽어 버전을 대조하고, 기존 가져오기 경로로 편집 입력을 만든다.
 // 저장은 하지 않는다(세션이 맡는다). 외부 URL은 받지 않고 리소스 키로만 읽는다.
-import { serialize, type DefaultTreeAdapterTypes as AST } from 'parse5';
+import { parse, serialize, type DefaultTreeAdapterTypes as AST } from 'parse5';
 import { importDocument, importFile } from '../import/read';
 import { sandboxDocument } from '../import/sandbox';
 import { frameHtml, parseSpec, type ImportedDocument, type SpecPlan } from '../import/spec';
@@ -16,7 +16,9 @@ export async function loadSource(item: Item, signal: AbortSignal): Promise<strin
   if (!res.ok) throw invalid();
   const text = await res.text();
   // 없는 파일에 앱 화면(200)을 돌려주는 호스팅에서도 다른 문서를 원본으로 쓰지 않는다
-  if (!text.includes('data-dyh-template="' + item.sourceKey + '@' + item.version + '"')) throw invalid();
+  const root = parse(text).childNodes.find((n): n is AST.Element => 'tagName' in n && n.tagName === 'html');
+  if (root?.attrs.find((a) => a.name === 'data-dyh-template')?.value !== item.sourceKey + '@' + item.version)
+    throw invalid();
   return text;
 }
 
