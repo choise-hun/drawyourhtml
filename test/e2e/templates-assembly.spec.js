@@ -104,6 +104,11 @@ test('TPL V9 기획을 고정한 초안은 문구만 반영하고 화면 교체�
   await expect.poll(async () => (await scene(page))?.source.fileName).toBe('주문 목록.html');
   const now = await scene(page);
   expect(now.source.viewportWidth).toBe(1280);
+  const link = await hook(page, 'activeTemplateLink');
+  expect(link).toMatchObject({
+    projectId: await hook(page, 'projectsIdle'), mode: 'light',
+    choice: { screen: ref('order-list'), patterns: [ref('error-retry')], copy: { 'page-title': '예약 관리' } },
+  });
   const got = await texts(page);
   for (const t of ['예약 관리', '예약자 이름', '주문 등록', 'A-1042']) expect(got).toContain(t);
   for (const t of ['주문 목록', '몰래 바꿈', '다시 시도']) expect(got).not.toContain(t);
@@ -117,6 +122,18 @@ test('TPL V9 기획을 고정한 초안은 문구만 반영하고 화면 교체�
   await files.filter({ hasText: 'Alpha.html' }).click();
   await expect.poll(async () => (await scene(page))?.source.fileName).toBe('Alpha.html');
   expect((await scene(page)).nodes).toEqual(alpha.nodes);
+  expect(await hook(page, 'activeTemplateLink')).toBeNull();
+  await page.getByRole('button', { name: /^시안 파일 목록/ }).click();
+  await files.filter({ hasText: '주문 목록.html' }).click();
+  await expect.poll(() => hook(page, 'activeTemplateLink')).toEqual(link);
+  const fileId = (await hook(page, 'frameState')).documentId;
+  await page.reload();
+  await page.waitForFunction(() => window.__DYH_TEST__);
+  await hook(page, 'projectsIdle');
+  await page.getByRole('button', { name: /^시안 파일 목록/ }).click();
+  await files.filter({ hasText: '주문 목록.html' }).click();
+  await expect.poll(async () => (await hook(page, 'frameState'))?.documentId).toBe(fileId);
+  expect(await hook(page, 'activeTemplateLink')).toBeNull();
 });
 
 test('TPL V9 미리보기와 편집기의 글자 위치가 같고, 어둡게 본 것은 어둡게 가져온다', async ({ page }) => {
