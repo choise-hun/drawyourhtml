@@ -25,7 +25,9 @@ registerHooks({
 });
 const mods = () => Promise.all([
   import(SRC + '/templates/catalog.ts'), import(SRC + '/templates/selection.ts'), import(SRC + '/templates/brief.ts'),
+  import(SRC + '/templates/compose.ts'),
 ]);
+const SOURCES = path.join(__dirname, '..', 'frontend', 'public', 'templates', 'sources');
 const REAL = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'frontend', 'public', 'templates', 'catalog.json'), 'utf8'));
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const ref = (id, version = 1) => ({ id, version });
@@ -33,17 +35,20 @@ const INPUT = { goal: '주문 관리 화면', audience: '운영 담당자', prim
 
 /** 담은 화면들로 선택·요청·검증 문맥을 만든다 */
 async function setup({ raw = REAL, picks = ['order-list'], input = {}, locked = null } = {}) {
-  const [{ parseCatalog }, S, B] = await mods();
+  const [{ parseCatalog, refKey }, S, B, C] = await mods();
   const cat = parseCatalog(clone(raw));
   const by = (id) => cat.items.find((i) => i.id === id);
   let sel = S.emptySelection();
   for (const id of picks) sel = S.togglePick(sel, by(id), cat.items).sel;
   const resolved = S.resolveSelection(sel, cat.items);
   const inp = { ...INPUT, ...input };
+  const texts = new Map(cat.items.filter((i) => i.sourceKey && i.version === 1)
+    .map((i) => [refKey(i), fs.readFileSync(path.join(SOURCES, i.sourceKey + '.html'), 'utf8')]));
   const request = resolved.theme
-    ? B.buildBrief(inp, resolved, resolved.theme, sel.rev, cat.version, locked, '11111111-1111-4111-8111-111111111111')
+    ? B.buildBrief(inp, resolved, resolved.theme, sel.rev, cat.version, locked, '11111111-1111-4111-8111-111111111111', (i) => C.copyOf(texts.get(refKey(i))))
     : null;
-  const ctx = { request, selection: sel, items: cat.items, resolved, theme: resolved.theme, catalogVersion: cat.version };
+  const ctx = { request, selection: sel, items: cat.items, resolved, theme: resolved.theme, catalogVersion: cat.version,
+    copyKeys: (screen, parts) => C.copyKeysOf(texts, screen, parts) };
   return { cat, S, B, sel, resolved, request, ctx, by, inp };
 }
 const good = (over = {}, sel = {}) => ({
@@ -279,4 +284,24 @@ test('V8 대안: 고른 화면과 겹치거나 서로 겹치면 INVALID_RESPONSE
   assert.equal(codeOf(run(t, alt([r('reservation-list')]))), 'ok:accepted');
   assert.equal(codeOf(run(t, alt([r('order-list')]))), 'INVALID_RESPONSE');
   assert.equal(codeOf(run(t, alt([r('reservation-list'), r('reservation-list')]))), 'INVALID_RESPONSE');
+});
+
+test('V9 문구 키: 초안 요청에만 원본의 문구를 담고, 화면에 없는 키는 허용 키와 함께 거절한다', async () => {
+  const body = (t) => JSON.parse(t.request.text.slice(t.request.text.indexOf('{')));
+  const plan = await setup();
+  assert.ok(body(plan).candidates.screens.every((s) => !('copy' in s)));
+  const t = await setup({ input: { phase: 'draft' } });
+  const screen = body(t).candidates.screens[0];
+  assert.deepEqual(screen.copy.find((c) => c.key === 'page-title'), { key: 'page-title', text: '주문 목록', slot: null });
+  assert.equal(screen.copy.find((c) => c.key === 'column-1').slot, 'list');
+  assert.ok(body(t).candidates.parts.find((p) => p.ref.id === 'data-table').copy.length);
+  const draft = (copy) => run(t, good({ phase: 'draft' }, { copy }));
+  assert.equal(codeOf(draft({ 'column-1': '번호' })), 'ok:accepted');
+  // 형식은 맞지만 이 화면에 없는 키, 쓰지 않은 부품의 키
+  for (const key of ['subtitle', 'data-table-column-1']) {
+    const v = draft({ 'page-title': '주문', [key]: '글' });
+    assert.equal(codeOf(v), 'INVALID_RESPONSE', key);
+    assert.match(v.details[0], new RegExp('selection\\.copy\\.' + key));
+    assert.match(v.details[1], /허용: .*page-title/);
+  }
 });
