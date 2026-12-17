@@ -1,6 +1,6 @@
 # TPL-3a 결과 — AI 규칙 선택·충돌 판정
 
-- **대상:** 브랜치 `step/TPL-3a`, 기준 `5fb1ef2` (PR [#66](https://github.com/choise-hun/drawyourhtml/pull/66) 머지 `main`)
+- **대상:** 브랜치 `step/TPL-3a`, 커밋 `6e7c734` (`feat` `dcda0b0` · `test` `bcc10a8` · `docs` `fc8d60a` · `fix` `6e7c734` + 마감 `docs`), PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67)
 - **환경:** PC win, Windows, Node v26.8.1(로컬) / v22(CI 기준), Docker 미사용(프론트엔드·단위/E2E)
 - **수행:** 시니어 직접 구현 + 주니어(Gemini) 4단계 마감, 2026-12-17
 
@@ -26,7 +26,7 @@
 
 ## 2. 확인 명령과 출력
 
-### 4단계 주니어 타깃 재검증 (커밋 전)
+### 4단계 주니어 타깃 재검증 (리뷰 지적 반영 `6e7c734` 기준)
 
 ```text
 $ git diff --check
@@ -41,10 +41,10 @@ $ node --test test/templates-*.test.js
 $ npm run build
 > tsc --noEmit && vite build frontend
 ✓ 274 modules transformed.
-✓ built in 223ms
+✓ built in 280ms
 
-$ PW_PORT=3316 npx playwright test templates-rules layout/templates-rules
-  12 passed (7.3s)
+$ PW_PORT=3317 npx playwright test templates-rules layout/templates-rules
+  12 passed (7.6s)
 ```
 
 ### 시니어 선행 검증 (`진행_TPL.md` §3-10)
@@ -78,7 +78,12 @@ $ PW_PORT=3316 npx playwright test templates-rules layout/templates-rules
 
 ## 4. 리뷰·CI
 
-- PR 생성 및 `pr-wait.sh` 확인 후 갱신 예정.
+| 지적(링크) | 판단(반영/미반영/이미 해소/범위 밖) | 근거·검증 |
+| --- | --- | --- |
+| `chatgpt-codex-connector[bot]` P2 — 모델별 적용 팩 기준 단계 의존·충돌 판정 ([r4958981720](https://github.com/choise-hun/drawyourhtml/pull/67#discussion_r4958981720)) | **반영** | `rules.ts` `applies(m, id)`로 선택 모델별 적용 팩 기준 `STAGE_CONFLICT`·`STAGE_PACK_MISSING` 판정으로 수정, `test/templates-rules.test.js` 회귀 테스트 추가 후 `6e7c734`에서 단위(46/46)·빌드·E2E(12/12) 통과 및 스레드 `outdated` 해소 |
+
+- **최신 코드 head CI:** [Run 50006078896](https://github.com/choise-hun/drawyourhtml/actions/runs/50006078896) (`6e7c734`, 체크 20개: CI ok·Detect code changes·Test Node 22·E2E 16개 통과, Kotlin test skip)
+- **적대적 리뷰:** 해당 없음 (`TPL-3c` 완료 후 TPL-3 관문에서 진행 예정)
 
 ## 5. 명세와 달라진 점
 
@@ -88,6 +93,6 @@ $ PW_PORT=3316 npx playwright test templates-rules layout/templates-rules
 
 ## 6. 다음 step에 넘길 것
 
-- **선행 조건:** PR 사용자 머지 및 `main` 안전 동기화.
+- **선행 조건:** PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67) 사용자 머지 및 `main` 안전 동기화.
 - **다음 작업 (`TPL-3b` 시니어 직접 구현):** 파일별 컴파일·단계 멘트·토큰·압축·복사·설정 저장과 복원(명세 §5.2, V10 나머지·V11). `resolveRules`의 `RuleFile.limit`를 컴파일할 때 반드시 함께 출력해야 한다.
 - **사용자 확인 유지 항목:** `AI 규칙` 진입 위치(본문 위 버튼 vs 사이드바), `G10` 미정의 처리, 번들 3종의 디자인 규격·테마 미선택 시 안내, V12 실제 외부 AI 왕복, `DEF-059`, `AI 요청` 창 형태, "필수 UX 세트" 해석.

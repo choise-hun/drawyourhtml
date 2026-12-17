@@ -27,7 +27,7 @@
 | TPL-2b | 기획·초안 요청(`dyh.brief/v1` 복사)·응답 붙여넣기 검증(`validateChoice`, `selected`/`partial_fit`/`no_fit`·오류 코드·`proposedAdditions`) | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §4 | `결과/TPL-2b_기획_초안_요청.md` | V8 통과(1순위 적재 준수, 미지정 보완 확인, 응답 실패 때 기존 조합 유지), `selection.rev` 변경 시 `STALE_REQUEST` | 높음 | **완료 (PR #64 머지 `9d67e6b`)** |
 | TPL-2c | 조립 3분할(좌 계층 요약·중 프리뷰·우 출력)·`compose.ts`·프리뷰·편집기로 가져오기 연결 | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §2.1·§3·§4·§6.1 | `결과/TPL-2c_조립_프리뷰.md` | V9 통과(문구만 반영·화면 교체 거절·같은 폭 프리뷰), TPL-2 중간 step 끝 전체 회귀 | 높음 | **완료 (PR #65 머지 `1a659de`)** |
 | TPL-2 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-060`~`063`, `064`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약_TPL_선택함, `진행_TPL.md` §3-9 | `결과/TPL-2_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 (V12 외부 AI·사용자 판정 별도) | 높음 | **조건부 통과 (PR #66 CI·리뷰 완료)** |
-| TPL-3a | AI 규칙 선택(4모델·11팩·3번들)·잠긴 고정 규칙·충돌 판정 | 시니어 직접 구현 | `진행_TPL.md` §3-10, 명세 §5.1, `명세/화면계약_TPL_AI규칙.md` | `결과/TPL-3a_규칙_선택.md` | V10 중 선택·판정 통과(단독·복수·번들·트랙, Local 상한 전파 0) | 높음 | **구현·타깃 테스트 완료, 주니어 4단계 대기** |
+| TPL-3a | AI 규칙 선택(4모델·11팩·3번들)·잠긴 고정 규칙·충돌 판정 | 시니어 직접 구현 | `진행_TPL.md` §3-10, 명세 §5.1, `명세/화면계약_TPL_AI규칙.md` | `결과/TPL-3a_규칙_선택.md` | V10 중 선택·판정 통과(단독·복수·번들·트랙, Local 상한 전파 0) | 높음 | **완료 (PR #67 CI·리뷰 완료)** |
 | TPL-3b | 파일별 컴파일·단계 멘트·토큰·압축·복사·설정 저장과 복원 | 시니어 직접 구현 | `진행_TPL.md` §3-10, 명세 §5.2 | `결과/TPL-3b_컴파일_설정.md` | V10 나머지(탭·복사 본문 일치)·V11 | 높음 | 대기 |
 | TPL-3c | 사용자 규칙·프리셋 편집·ZIP·통합 내보내기 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5.2, 계획 `TPL-W4` | `결과/TPL-3c_패키지.md` | V10~V12, TPL-3 끝 전체 회귀 | 높음 | 대기 |
 
@@ -439,17 +439,22 @@
 
 **미실행:** 전체 E2E 회귀(TPL-3 중간 step 끝 = 3c 4단계에서 일괄), 계정 A→B 직접 교체(로그아웃 경로만 확인), 앱 다크 모드, mac·Safari, 다른 모델의 적대적 리뷰, 사용자 화면 판정, V12 실제 외부 AI 왕복.
 
+**4단계 주니어 마감 (2026-12-17, PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67)):**
+- 마감 종류: 최소 step(전체 회귀 미실행 — `TPL-3c` 4단계에서 일괄).
+- 커밋·PR: `feat`(`dcda0b0`)·`test`(`bcc10a8`)·`docs`(`fc8d60a`) 커밋 분리·push(`analyze_telline.py` 제외) 후 `main` 대상 PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67) 생성.
+- 리뷰 반영: `chatgpt-codex-connector[bot]` P2 1건(`rules.ts:161` 모델별 적용 팩 기준 단계 의존·충돌 판정) 타당 판정 후 `rules.ts` 수정 및 `test/templates-rules.test.js` 회귀 테스트 추가(`6e7c734`).
+- 타깃 재검증(`6e7c734`): `git diff --check` 출력 없음, `node --test test/templates-*.test.js` 46/46 통과, `npm run build` 성공(280ms, `tsc` 오류 0), `PW_PORT=3317 npx playwright test templates-rules layout/templates-rules` 12/12 통과(7.6s).
+- CI: `pr-wait.sh 67` 기준 `6e7c734` 체크 20/20 통과([Run 50006078896](https://github.com/choise-hun/drawyourhtml/actions/runs/50006078896)), 지적 1건 `outdated` 해소. [TPL-3a 결과](결과/TPL-3a_규칙_선택.md) 반영 완료.
+
 ## 4. 다음 세션 시작 지시
 
-`TPL-3a`는 주니어 4단계(커밋·PR·CI·리뷰·결과 파일) 대기다. 최소 step이라 전체 회귀는 하지 않는다.
+PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67) 사용자 머지 확인 후 `TPL-3b` 시니어 직접 구현을 진행한다.
 
 ```text
-# Gemini(주니어) — TPL-3a 4단계 커밋·PR·CI·리뷰 마감 (최소 step, 전체 회귀 없음)
-.team_docs/프롬프트_템플릿_4단계.md §4와 개발산출물/진행_TPL.md §3-10을 따른다.
-목표: 시니어가 구현한 AI 규칙 선택·충돌 판정을 커밋하고 main 대상 PR의 CI·리뷰까지 마친다.
-기준: 개발산출물/명세/화면계약_TPL_AI규칙.md, 명세 §5.1
-선행 조건: 브랜치 step/TPL-3a의 미커밋 변경을 그대로 이어받는다(기준 5fb1ef2). 브랜치를 새로 만들거나 변경을 버리지 않는다.
-범위: 진행_TPL.md §3-10의 변경 파일만. analyze_telline.py는 커밋하지 않는다. 단순 결함은 직접 고치고 계약 변경은 시니어에게 넘긴다.
-완료 기준: node --test test/templates-*.test.js, npx playwright test templates-rules layout/templates-rules, npm run build 재확인 → pr-wait.sh로 CI·리뷰 종료 확인 → 개발산출물/결과/TPL-3a_규칙_선택.md 작성과 진행·인수인계 갱신
-Git 처리: feat·test·docs 커밋 분리 → push → main 대상 PR. 머지는 사용자. 완료 보고에 TPL-3b 시니어 시작 멘트(PR 머지 확인 → main 동기화 → 명세 §5.2)를 넣는다.
+# 시니어 (Claude) - TPL-3b 구현
+AGENTS.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §5.2, 개발산출물/명세/화면계약_TPL_AI규칙.md, 개발산출물/진행_TPL.md §3-10을 읽고 TPL-3b를 구현한다.
+- 이번 세션 범위: 파일별 컴파일·단계 멘트·토큰·압축·복사·설정 저장과 복원(명세 §5.2, V10 나머지·V11). `resolveRules`의 `RuleFile.limit`를 컴파일할 때 반드시 함께 출력한다. 사용자 변경(`analyze_telline.py` 등)을 보존하고 PR #67의 실제 머지와 기본 브랜치(`main`) 안전 동기화를 확인한다.
+- 금지 범위: 승인 밖 계약·다음 Step(TPL-3c 통합 내보내기·사용자 규칙·ZIP)·전체 회귀·커밋·push·PR 생성·CI 대기·머지·배포.
+- 완료 조건: 바꾼 코드의 타깃 테스트(단위·E2E·배치) 통과, 앱 변경 시 `npm run build`와 산출물 확인, `진행_TPL.md`에 변경 파일·명령·실제 결과·미실행 범위·미커밋 상태 기록.
+- 다음 담당: 주니어 4단계. `.team_docs/프롬프트_템플릿_4단계.md` §4 템플릿에 작업 ID(`TPL-3b`)·마감 종류(최소 step)·브랜치(`step/TPL-3b`)·변경 파일을 채운 시작 멘트를 코드 블록으로 준다.
 ```
