@@ -194,6 +194,34 @@ test('TPL 응답 전 미리보기: 담은 화면·폭·상태를 바꾸고, 만�
   await expect(page.getByRole('list', { name: '템플릿 목록' })).toBeVisible();
 });
 
+test('TPL DEF-061 초안 요청 후 재진입 때 원본 실패 시 응답 검증을 막고 재시도한다', async ({ page }) => {
+  await start(page);
+  await bag(page);
+  const draft = await request(page, '초안');
+  await page.keyboard.press('Escape');
+  await nav(page).getByRole('button', { name: '최근 항목' }).click();
+  await expect(page.locator('.templates')).toHaveCount(0);
+  const url = '**/templates/sources/order-list.html';
+  await page.route(url, (route) => route.abort());
+  await nav(page).getByRole('button', { name: '템플릿', exact: true }).click();
+  await expect(mid(page).or(page.locator('.tpl-card').first())).toBeVisible();
+  if (await page.locator('.tpl-card').count()) await chip(page).click();
+  await expect(mid(page).getByRole('status')).toHaveText('템플릿을 열 수 없어요');
+  const ask = page.getByRole('button', { name: 'AI 요청' });
+  await ask.click();
+  const response = answer(draft, { copy: { 'page-title': '복구 후' } });
+  await dialog(page).getByLabel('응답(JSON)').fill(JSON.stringify(response));
+  const verify = dialog(page).getByRole('button', { name: '응답 확인' });
+  await expect(verify).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.unroute(url);
+  await mid(page).getByRole('button', { name: '다시 읽기' }).click();
+  await expect(view(page).getByRole('heading', { name: '주문 목록' })).toBeVisible();
+  await ask.click();
+  await verify.click();
+  await expect(dialog(page).getByText('응답이 통과했어요')).toBeVisible();
+});
+
 test('TPL 원본을 못 읽으면 미리보기와 요청을 막고, 다시 읽으면 이어진다', async ({ page }) => {
   await start(page);
   const broken = (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body>앱 화면</body>' });

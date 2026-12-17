@@ -106,7 +106,7 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
   };
 
   const check = () => {
-    if (!kit) return;
+    if (!kit || failed.length) return;
     const out = validateChoice(memory.paste, {
       request, selection, items, resolved, theme, catalogVersion,
       copyKeys: (screen, parts) => kit.lib.copyKeysOf(kit.texts, screen, parts),
@@ -201,7 +201,7 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
           }} />
       </div>
       <div className="invite-actions">
-        <button disabled={!memory.paste.trim() || !kit} onClick={check}>응답 확인</button>
+        <button disabled={!memory.paste.trim() || !kit || failed.length > 0} onClick={check}>응답 확인</button>
       </div>
       <div id="choice-result" className="choice-result" role="status" aria-live="polite">
         <Result verdict={verdict} items={items} />
