@@ -1213,3 +1213,87 @@
   margin: 0 0 4px;
   color: var(--ink);
 }
+
+/* TPL-3b 출력 파일 탭·본문·복사, Local 예산, 설정 파일 */
+.rule-issues + .rule-files {
+  margin-top: 20px;
+}
+.rule-files h3 {
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+.rule-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.templates .rule-tabs button {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.templates .rule-tabs button[aria-selected='true'] {
+  font-weight: 500;
+  color: var(--ink);
+  border-color: var(--strong);
+}
+.rule-panel {
+  display: grid;
+  gap: 8px;
+}
+.rule-meta {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.asm-out textarea.rule-body {
+  height: 320px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.rule-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.rule-panel .rule-actions {
+  margin-top: 0;
+}
+.rule-config {
+  margin-top: 20px;
+}
+.rule-config summary {
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 28px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.rule-config > * + * {
+  margin-top: 8px;
+}
+.rule-field input[type='number'],
+.rule-field input[type='file'] {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.rule-field input[aria-invalid='true'] {
+  border-color: var(--ink);
+}

@@ -1,0 +1,200 @@
+// TPL-3b 설정 저장과 복원(명세 §5.2-4·5, V11): builder-config.json 만들기와 읽기. 순수 함수만 둔다.
+// 읽기는 현재 작업을 건드리지 않고 임시 값으로 전부 확인한 뒤 차이와 확인할 점을 돌려준다. 실패하면 이유만 돌려준다.
+// 지원하지 않는 버전·없는 참조를 최신판으로 바꾸지 않는다. 요청 ID·인증·프로젝트·원본 장면·대화는 파일에 넣지 않는다.
+import { MODELS, refKey, validBody, type Item, type Model, type Ref, type Strength } from './catalog';
+import {
+  MODEL_LABEL, STAGES, STAGE_LABEL, TRACK_LABEL, resolveRules, type Issue, type PackPick, type RuleSet, type Stage, type Track,
+} from './rules';
+import { PICKABLE, type Selection } from './selection';
+
+export const CONFIG_SCHEMA = 'dyh.builder/v1';
+export const CONFIG_FILE = 'builder-config.json';
+/** 가져올 수 있는 크기(명세 §5.2-5) */
+export const CONFIG_MAX = 1024 * 1024;
+const BUDGET_MAX = 1_000_000;
+const CANDIDATE_MAX = 200;
+
+export type Config = {
+  schema: typeof CONFIG_SCHEMA;
+  catalogVersion: number;
+  tracks: Track[];
+  targets: Model[];
+  packs: { ref: Ref; strength: Strength; targets: Model[]; body: string | null }[];
+  preset: Ref | null;
+  candidates: Ref[];
+  /** 통과한 AI 조합. 복원하면 허용 집합 검사를 건너뛰게 되므로 아직 저장하지 않는다(TODO(stub): 조합 저장·복원) */
+  selection: null;
+  /** 사용자 규칙·프리셋은 TPL-3c */
+  custom: [];
+  budget: number;
+  compact: boolean;
+  stage: Stage | null;
+};
+
+const ref = (r: Ref): Ref => ({ id: r.id, version: r.version });
+
+export function buildConfig(set: RuleSet, sel: Selection, catalogVersion: number): Config {
+  return {
+    schema: CONFIG_SCHEMA, catalogVersion,
+    tracks: [...set.tracks], targets: [...set.targets],
+    packs: set.packs.map((p) => ({ ref: ref(p.ref), strength: p.strength, targets: [...p.targets], body: p.body })),
+    preset: sel.theme ? ref(sel.theme) : null,
+    candidates: sel.picks.map(ref),
+    selection: null, custom: [], budget: set.budget, compact: set.compact, stage: set.stage,
+  };
+}
+
+/** 같은 설정이면 늘 같은 글이다 */
+export const configText = (config: Config) => JSON.stringify(config, null, 2) + '\n';
+
+/** 파일에 사용자가 고친 본문이 들어가는지(저장 전에 알린다, 명세 §5.2-4) */
+export const customCount = (config: Config) => config.packs.filter((p) => p.body !== null).length;
+
+export type Change = { label: string; text: string };
+export type Read =
+  | { ok: true; set: RuleSet; sel: Selection; changes: Change[]; issues: Issue[] }
+  | { ok: false; errors: string[] };
+
+const TOP = ['schema', 'catalogVersion', 'tracks', 'targets', 'packs', 'preset', 'candidates', 'selection', 'custom', 'budget', 'compact', 'stage'];
+const PICK_KEYS = ['ref', 'strength', 'targets', 'body'];
+const POISON = ['__proto__', 'constructor', 'prototype'];
+const ID = /^[a-z][a-z0-9-]{0,63}$/;
+
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const whole = (v: unknown, min: number): v is number => Number.isInteger(v) && (v as number) >= min;
+const sameKeys = (o: Record<string, unknown>, keys: string[]) =>
+  Object.keys(o).length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(o, k));
+const same = (a: Ref, b: Ref) => a.id === b.id && a.version === b.version;
+
+/** 어느 깊이에 있든 프로토타입을 건드리는 이름이 있으면 거부한다. 재귀 없이 훑는다 */
+function poisoned(root: unknown): boolean {
+  const todo = [root];
+  while (todo.length) {
+    const v = todo.pop();
+    if (!v || typeof v !== 'object') continue;
+    for (const k of Object.keys(v)) {
+      if (POISON.includes(k)) return true;
+      todo.push((v as Record<string, unknown>)[k]);
+    }
+  }
+  return false;
+}
+
+const asRef = (v: unknown): Ref | null =>
+  isObject(v) && sameKeys(v, ['id', 'version']) && typeof v.id === 'string' && ID.test(v.id) && whole(v.version, 1)
+    ? { id: v.id, version: v.version } : null;
+
+const inOrder = <T,>(all: readonly T[], chosen: T[]) => all.filter((x) => chosen.includes(x));
+/** 목록이 허용된 값만, 중복 없이 들어 있는지 */
+const subset = <T,>(v: unknown, allowed: readonly T[]): v is T[] =>
+  Array.isArray(v) && v.every((x) => (allowed as readonly unknown[]).includes(x)) && new Set(v).size === v.length;
+
+/** 이름 목록의 차이를 '더함·뺌'으로 적는다 */
+function swap(changes: Change[], label: string, was: string[], now: string[]) {
+  const plus = now.filter((x) => !was.includes(x)), minus = was.filter((x) => !now.includes(x));
+  if (plus.length || minus.length)
+    changes.push({ label, text: [plus.length && '더함 ' + plus.join(', '), minus.length && '뺌 ' + minus.join(', ')].filter(Boolean).join(' · ') });
+}
+
+/**
+ * 설정 글을 읽어 적용했을 때의 값과 차이를 돌려준다. 현재 값은 바꾸지 않는다.
+ * 구조·참조·잠금·본문이 어긋나면 실패하고, 선택이 서로 부딪치는 것은 적용 뒤 화면과 같은 '확인할 점'으로 알린다.
+ */
+export function readConfig(
+  text: string, items: Item[], catalogVersion: number, now: { set: RuleSet; sel: Selection },
+): Read {
+  const fail = (...errors: string[]): Read => ({ ok: false, errors });
+  if (new TextEncoder().encode(text).length > CONFIG_MAX) return fail('1MiB를 넘는 파일은 읽지 않아요');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.replace(/^﻿/, ''));
+  } catch {
+    return fail('JSON 형식이 아니에요');
+  }
+  if (!isObject(raw)) return fail('설정 파일은 JSON 객체여야 해요');
+  if (poisoned(raw)) return fail('허용하지 않는 이름이 들어 있어요');
+  const unknown = Object.keys(raw).filter((k) => !TOP.includes(k));
+  if (unknown.length) return fail(`알 수 없는 항목이에요: ${unknown.slice(0, 5).join(', ')}`);
+  const missing = TOP.filter((k) => !Object.prototype.hasOwnProperty.call(raw, k));
+  if (missing.length) return fail(`빠진 항목이 있어요: ${missing.join(', ')}`);
+  if (raw.schema !== CONFIG_SCHEMA) return fail('지원하지 않는 설정 형식이에요');
+  if (!whole(raw.catalogVersion, 1)) return fail('카탈로그 버전이 올바르지 않아요');
+  if (raw.catalogVersion !== catalogVersion)
+    return fail(`카탈로그 v${raw.catalogVersion}용 설정이에요. 지금은 v${catalogVersion}이라 최신판으로 바꾸지 않고 읽지 않았어요`);
+
+  const errors: string[] = [];
+  const by = new Map(items.map((i) => [refKey(i), i]));
+  const tracks = subset(raw.tracks, ['A', 'B'] as const) ? inOrder(['A', 'B'] as const, raw.tracks) : (errors.push('만들 내용이 올바르지 않아요'), []);
+  const targets = subset(raw.targets, MODELS) ? inOrder(MODELS, raw.targets) : (errors.push('모델이 올바르지 않아요'), []);
+  const stage = raw.stage === null || (STAGES as readonly unknown[]).includes(raw.stage) ? (raw.stage as Stage | null) : (errors.push('세션 단계가 올바르지 않아요'), null);
+  if (typeof raw.compact !== 'boolean') errors.push('짧게 쓰기 값이 올바르지 않아요');
+  if (!whole(raw.budget, 1) || raw.budget > BUDGET_MAX) errors.push('토큰 예산이 올바르지 않아요');
+  if (raw.selection !== null) errors.push('AI 조합 복원은 아직 지원하지 않아요');
+  if (!Array.isArray(raw.custom) || raw.custom.length) errors.push('사용자 규칙은 아직 지원하지 않아요');
+
+  const packs: PackPick[] = [];
+  if (!Array.isArray(raw.packs)) errors.push('팩 목록이 올바르지 않아요');
+  else {
+    const seen = new Set<string>();
+    for (const p of raw.packs) {
+      const r = isObject(p) && sameKeys(p, PICK_KEYS) ? asRef(p.ref) : null;
+      if (!isObject(p) || !r) { errors.push('팩 항목 모양이 올바르지 않아요'); continue; }
+      const item = by.get(refKey(r));
+      if (!item || item.kind !== 'rule') { errors.push(`${r.id} v${r.version} 팩이 지금 목록에 없어요`); continue; }
+      if (item.locked) { errors.push(`${item.title}은(는) 잠긴 규칙이라 가져올 수 없어요`); continue; }
+      if (seen.has(item.id)) { errors.push(`${item.title} 팩이 두 번 들어 있어요`); continue; }
+      seen.add(item.id);
+      if (p.strength !== '필수' && p.strength !== '권장') { errors.push(`${item.title} 강도가 올바르지 않아요`); continue; }
+      if (!subset(p.targets, item.targets!)) { errors.push(`${item.title} 대상 모델이 올바르지 않아요`); continue; }
+      if (p.body !== null && !validBody(p.body)) { errors.push(`${item.title} 본문은 주소·태그 없는 글 1~8000자여야 해요`); continue; }
+      packs.push({
+        ref: r, strength: p.strength, targets: inOrder(MODELS, p.targets),
+        // 원문과 같은 본문은 고치지 않은 것으로 본다(editPack과 같은 규칙)
+        body: p.body === null || p.body === item.body ? null : p.body,
+      });
+    }
+  }
+
+  let theme: Ref | null = null;
+  if (raw.preset !== null) {
+    const r = asRef(raw.preset), item = r && by.get(refKey(r));
+    if (!r || !item || item.kind !== 'preset') errors.push('테마가 지금 목록에 없어요');
+    else theme = r;
+  }
+  const picks: Ref[] = [];
+  if (!Array.isArray(raw.candidates) || raw.candidates.length > CANDIDATE_MAX) errors.push('후보 목록이 올바르지 않아요');
+  else {
+    for (const c of raw.candidates) {
+      const r = asRef(c), item = r && by.get(refKey(r));
+      if (!r || !item || !(PICKABLE as readonly string[]).includes(item.kind)) errors.push('후보가 지금 목록에 없어요');
+      else if (picks.some((x) => same(x, r))) errors.push(`${item.title} 후보가 두 번 들어 있어요`);
+      else picks.push(r);
+    }
+  }
+  if (errors.length) return fail(...[...new Set(errors)].slice(0, 8));
+
+  const set: RuleSet = {
+    tracks, targets, packs, stage, compact: raw.compact as boolean, budget: raw.budget as number,
+  };
+  const moved = !(sameList(picks, now.sel.picks) && sameTheme(theme, now.sel.theme));
+  const sel: Selection = moved ? { picks, theme, rev: now.sel.rev + 1 } : now.sel;
+
+  const title = (r: Ref) => by.get(refKey(r))?.title ?? r.id;
+  const changes: Change[] = [];
+  swap(changes, '만들 내용', now.set.tracks.map((t) => TRACK_LABEL[t]), tracks.map((t) => TRACK_LABEL[t]));
+  swap(changes, '모델', now.set.targets.map((m) => MODEL_LABEL[m]), targets.map((m) => MODEL_LABEL[m]));
+  const name = (p: PackPick) => title(p.ref) + (p.body === null ? '' : '(고친 본문)') + (p.strength === by.get(refKey(p.ref))?.strength ? '' : `(${p.strength})`);
+  swap(changes, '팩', now.set.packs.map(name), packs.map(name));
+  if (now.set.stage !== stage) changes.push({ label: '세션 단계', text: `${stage ? STAGE_LABEL[stage] : '정하지 않음'}` });
+  if (now.set.compact !== set.compact) changes.push({ label: '짧게 쓰기', text: set.compact ? '켬' : '끔' });
+  if (now.set.budget !== set.budget) changes.push({ label: 'Local 토큰 예산', text: `${now.set.budget} → ${set.budget}` });
+  if (!sameTheme(theme, now.sel.theme))
+    changes.push({ label: '테마', text: `${now.sel.theme ? title(now.sel.theme) : '없음'} → ${theme ? title(theme) : '없음'}` });
+  swap(changes, '디자인 후보', now.sel.picks.map(title), picks.map(title));
+
+  const themeItem = theme ? by.get(refKey(theme)) ?? null : null;
+  return { ok: true, set, sel, changes, issues: resolveRules(set, items, themeItem).issues };
+}
+
+const sameList = (a: Ref[], b: Ref[]) => a.length === b.length && a.every((r, i) => same(r, b[i]));
+const sameTheme = (a: Ref | null, b: Ref | null) => (a === null || b === null ? a === b : same(a, b));
