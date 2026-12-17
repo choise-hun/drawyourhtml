@@ -27,7 +27,9 @@
 | TPL-2b | 기획·초안 요청(`dyh.brief/v1` 복사)·응답 붙여넣기 검증(`validateChoice`, `selected`/`partial_fit`/`no_fit`·오류 코드·`proposedAdditions`) | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §4 | `결과/TPL-2b_기획_초안_요청.md` | V8 통과(1순위 적재 준수, 미지정 보완 확인, 응답 실패 때 기존 조합 유지), `selection.rev` 변경 시 `STALE_REQUEST` | 높음 | **완료 (PR #64 머지 `9d67e6b`)** |
 | TPL-2c | 조립 3분할(좌 계층 요약·중 프리뷰·우 출력)·`compose.ts`·프리뷰·편집기로 가져오기 연결 | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §2.1·§3·§4·§6.1 | `결과/TPL-2c_조립_프리뷰.md` | V9 통과(문구만 반영·화면 교체 거절·같은 폭 프리뷰), TPL-2 중간 step 끝 전체 회귀 | 높음 | **완료 (PR #65 머지 `1a659de`)** |
 | TPL-2 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-060`~`063`, `064`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약_TPL_선택함, `진행_TPL.md` §3-9 | `결과/TPL-2_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 (V12 외부 AI·사용자 판정 별도) | 높음 | **조건부 통과 (PR #66 CI·리뷰 완료)** |
-| TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
+| TPL-3a | AI 규칙 선택(4모델·11팩·3번들)·잠긴 고정 규칙·충돌 판정 | 시니어 직접 구현 | `진행_TPL.md` §3-10, 명세 §5.1, `명세/화면계약_TPL_AI규칙.md` | `결과/TPL-3a_규칙_선택.md` | V10 중 선택·판정 통과(단독·복수·번들·트랙, Local 상한 전파 0) | 높음 | **완료 (PR #67 CI·리뷰 완료)** |
+| TPL-3b | 파일별 컴파일·단계 멘트·토큰·압축·복사·설정 저장과 복원 | 시니어 직접 구현 | `진행_TPL.md` §3-10, 명세 §5.2 | `결과/TPL-3b_컴파일_설정.md` | V10 나머지(탭·복사 본문 일치)·V11 | 높음 | 대기 |
+| TPL-3c | 사용자 규칙·프리셋 편집·ZIP·통합 내보내기 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5.2, 계획 `TPL-W4` | `결과/TPL-3c_패키지.md` | V10~V12, TPL-3 끝 전체 회귀 | 높음 | 대기 |
 
 ## 2. 실행·검증 명령
 
@@ -398,14 +400,61 @@
 - CI·리뷰(`40a3bfe` 기준): `pr-wait.sh 66` 기준 체크 **20/20 통과**, 미해결 리뷰 스레드 0건, `chatgpt-codex-connector[bot]` 자동 리뷰 완료(`has_any_findings: false`).
 - 미실행(조건부 통과 사유 유지): 실제 외부 AI 두 여정 V12 왕복(모의 응답으로 대체 판정하지 않음), 사용자 화면 판정(§3-8·`DEF-059`·필수 UX 세트 `requires` 해석·배치 차이), 앱 다크 모드(Q9), mac·Safari, 연결된 공유 프로젝트의 실환경 철회, 운영·배포.
 
+## 3-10. TPL-3a 인계 기록 (2026-12-17, win)
+
+**상태:** 브랜치 `step/TPL-3a`(기준 `5fb1ef2` = PR #66 머지 `main`, `gh pr view 66` MERGED 확인). **전부 미커밋.** 커밋·push·PR·CI·결과 파일은 하지 않았다. `analyze_telline.py`(미추적)는 이 작업과 무관하다 — **커밋하지 않는다.**
+
+**변경 파일**
+- 신규: `frontend/src/templates/rules.ts`, `RulesPanel.tsx`, `test/templates-rules.test.js`, `test/e2e/templates-rules.spec.js`, `test/e2e/layout/templates-rules.spec.js`, `개발산출물/명세/화면계약_TPL_AI규칙.md`
+- 수정: `frontend/public/templates/catalog.json`(규칙 29개 추가), `frontend/src/templates/{catalog.ts,Gallery.tsx,brief.ts(주석)}`, `frontend/src/styles/templates.css`
+- 문서: `개발산출물/명세/화면계약_TPL_선택함.md`, `개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md`(§5.1 링크), `개발산출물/진행_TPL.md`, `개발산출물/인수인계_메모.md`
+
+**동작과 결정** (판정 코드·기본값 전체는 [화면계약](명세/화면계약_TPL_AI규칙.md) §4·§5)
+- **원문은 카탈로그**(`kind: rule`, `group` base 8·design 6·model 4·pack 11). 팩만 잠금이 풀려 있고, 잠긴 규칙은 늘 필수다. 손상된 항목은 빠지고, 고정 규칙이 빠지면 `FIXED_MISSING`으로 출력을 막는다.
+- **`resolveRules(set, items, theme)`** → `issues`·`blocked`(트랙별)·`files`(모델별 규칙 줄과 상한)·`design`. `TPL-3b`의 컴파일은 이 결과를 입력으로 쓴다. 상한 숫자는 팩 본문이 아니라 `RuleFile.limit`에 있으니 **컴파일할 때 반드시 함께 출력한다.**
+- **`RuleSet`** 은 명세 §5.2-4의 `tracks`·`targets`·`packs`·`stage`·`compact`·`budget`에 대응한다. `GalleryMemory.rules`(계정별 탭 메모리)에만 있다.
+- 번들은 `planBundle`로 바뀔 내용을 먼저 보이고 한 번에 적용한다. 테마·후보가 바뀌면 `selection.rev`가 올라 이전 AI 응답이 무효가 된다.
+- `brief.ts`의 `FIXED_RULES`는 카탈로그로 옮기지 않았다(2b의 `TODO(stub)` 해소). 요청·응답 필드(`candidates`·`proposedAdditions`)를 가리키는 형식 규칙이라 작업 규칙과 성격이 다르다.
+- 카탈로그 `version`은 1 그대로다(2a에서 테마를 더할 때와 같음). 설정 파일이 버전을 저장하기 시작하는 `TPL-3b`부터는 항목을 바꿀 때 올려야 한다.
+
+**사용자 확인 대상**
+- 조립 안 이동을 시안(정할 것 3 후보 A)대로 본문 위 `디자인 조립`·`AI 규칙` 두 버튼으로 두었다. 명세 §2.1 글은 사이드바 하위 항목이라고 적어 서로 다르다. 규칙만 쓰려면 `선택함`을 거쳐야 한다.
+- 명세 §5.1의 정렬 `G0~G10` 중 `G10`은 정의가 없다(저장소 규격은 `G0~G9`). 번호 대신 검사 내용을 적었다.
+- 번들 3종이 모두 디자인 규격을 켠다. 고신뢰형·로컬 경량형은 테마를 정하지 않아, 고른 테마가 없으면 디자인 쪽이 막히고 테마를 고르라고 알린다.
+
+**넣지 않은 것:** 파일 본문·토큰·복사·`짧게 쓰기`의 실제 효과·단계 멘트·설정 저장(3b), `통합 내보내기`·사용자 규칙·ZIP(3c). 지금 화면은 파일마다 들어갈 규칙만 보여 주고 **복사할 수 없다.**
+
+**검증 (Git Bash, 실제 결과)**
+
+| 명령 | 결과 |
+| --- | --- |
+| `PW_PORT=3301 npx playwright test templates-rules layout/templates-rules` (화면 구현 전) | 11 실패(계약·배치 spec을 먼저 쓰고 실패 확인) |
+| `node --test test/*.test.js` | 105 통과(기존 92 + 신규 13) |
+| `PW_PORT=3315 npx playwright test templates- layout/templates workspace-nav home-tabs` | 120 통과(신규 E2E 9·배치 3 포함) |
+| `npm run build`(`tsc --noEmit` 포함) · `git diff --check` | 성공(기존 500kB 청크 경고) · 출력 없음 |
+| 변이 14종(잠금 2·카탈로그 잠금·Local 상한 전파·고정 누락·0단계·단계 의존·본문·트랙 분리·정렬 순서·번들 편집 유지·모델 대상·번들 취소·세 칸 제목 줄) | 전부 잡힘. `번들 취소`는 처음에 살아남아 `취소` 버튼 검사를 더한 뒤 잡힘. 원상 복구 확인 |
+| dev 서버(테스트 모드 아님, 1280) 직접 조작 | 키보드 선택 → 번들 적용 → 단계 충돌 → 해소 → 테마 변경 → 최근 항목 왕복, 콘솔 오류 0 |
+
+**조작하며 고친 것:** 후보가 없으면 선택함에 테마가 나오지 않아 `테마 고르기`로 보내도 막혔다 → `디자인 규격` 아래에서 바로 고르게 했다(회귀 테스트 있음). 전역 `aside` 여백 때문에 오른쪽 칸 제목이 16px 처졌다 → 이 화면만 고쳤다. **2c의 디자인 조립 출력 칸에는 같은 처짐이 남아 있다.**
+
+**미실행:** 전체 E2E 회귀(TPL-3 중간 step 끝 = 3c 4단계에서 일괄), 계정 A→B 직접 교체(로그아웃 경로만 확인), 앱 다크 모드, mac·Safari, 다른 모델의 적대적 리뷰, 사용자 화면 판정, V12 실제 외부 AI 왕복.
+
+**4단계 주니어 마감 (2026-12-17, PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67)):**
+- 마감 종류: 최소 step(전체 회귀 미실행 — `TPL-3c` 4단계에서 일괄).
+- 커밋·PR: `feat`(`dcda0b0`)·`test`(`bcc10a8`)·`docs`(`fc8d60a`) 커밋 분리·push(`analyze_telline.py` 제외) 후 `main` 대상 PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67) 생성.
+- 리뷰 반영: `chatgpt-codex-connector[bot]` P2 1건(`rules.ts:161` 모델별 적용 팩 기준 단계 의존·충돌 판정) 타당 판정 후 `rules.ts` 수정 및 `test/templates-rules.test.js` 회귀 테스트 추가(`6e7c734`).
+- 타깃 재검증(`6e7c734`): `git diff --check` 출력 없음, `node --test test/templates-*.test.js` 46/46 통과, `npm run build` 성공(280ms, `tsc` 오류 0), `PW_PORT=3317 npx playwright test templates-rules layout/templates-rules` 12/12 통과(7.6s).
+- CI: `pr-wait.sh 67` 기준 `6e7c734` 체크 20/20 통과([Run 50006078896](https://github.com/choise-hun/drawyourhtml/actions/runs/50006078896)), 지적 1건 `outdated` 해소. [TPL-3a 결과](결과/TPL-3a_규칙_선택.md) 반영 완료.
+
 ## 4. 다음 세션 시작 지시
 
-TPL-2 관문 PR [#66](https://github.com/choise-hun/drawyourhtml/pull/66) 머지 후 다음 작업은 **TPL-3(`TPL-3a` 모델·규칙·디자인 조립 명세·구현)**이다. 착수 전 `계획/상용_서비스_계획.md` 32행(출력·설정 검토)과 TPL-2 사용자 확인 대상(실제 외부 AI V12 왕복, `DEF-059`, `AI 요청` 창·출력 칸 배치, `partial_fit` 보완, "필수 UX 세트" 해석)을 점검한다.
+PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67) 사용자 머지 확인 후 `TPL-3b` 시니어 직접 구현을 진행한다.
 
 ```text
-# Claude(시니어) — TPL-3 착수 전 검토 및 TPL-3a 명세/구현
-권장 Effort: 높음
-선행 조건: 사용자가 PR #66(TPL-2 관문)을 main에 머지했는지 `gh pr view 66 --json state,mergeCommit`으로 먼저 확인하고, 미머지 상태면 멈추고 알린다. 머지 확인 후 `git checkout main` 및 `git pull --ff-only`로 안전 동기화한다(`analyze_telline.py` 등 미추적 작업 트리 파일 보존).
-입력: 계획/상용_서비스_계획.md 32·47~49행, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §5·§7, 개발산출물/진행_TPL.md, 개발산출물/결과/TPL-2_관문.md
-목표: TPL-2 선택 계약 확정 상태에서 TPL-3a(4모델·11팩·3번들·고정 규칙·충돌 판정) 명세·설계·구현을 진행한다.
+# 시니어 (Claude) - TPL-3b 구현
+AGENTS.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §5.2, 개발산출물/명세/화면계약_TPL_AI규칙.md, 개발산출물/진행_TPL.md §3-10을 읽고 TPL-3b를 구현한다.
+- 이번 세션 범위: 파일별 컴파일·단계 멘트·토큰·압축·복사·설정 저장과 복원(명세 §5.2, V10 나머지·V11). `resolveRules`의 `RuleFile.limit`를 컴파일할 때 반드시 함께 출력한다. 사용자 변경(`analyze_telline.py` 등)을 보존하고 PR #67의 실제 머지와 기본 브랜치(`main`) 안전 동기화를 확인한다.
+- 금지 범위: 승인 밖 계약·다음 Step(TPL-3c 통합 내보내기·사용자 규칙·ZIP)·전체 회귀·커밋·push·PR 생성·CI 대기·머지·배포.
+- 완료 조건: 바꾼 코드의 타깃 테스트(단위·E2E·배치) 통과, 앱 변경 시 `npm run build`와 산출물 확인, `진행_TPL.md`에 변경 파일·명령·실제 결과·미실행 범위·미커밋 상태 기록.
+- 다음 담당: 주니어 4단계. `.team_docs/프롬프트_템플릿_4단계.md` §4 템플릿에 작업 ID(`TPL-3b`)·마감 종류(최소 step)·브랜치(`step/TPL-3b`)·변경 파일을 채운 시작 멘트를 코드 블록으로 준다.
 ```

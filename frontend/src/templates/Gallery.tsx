@@ -11,6 +11,8 @@ import {
 import { ChoiceDialog } from './ChoiceDialog';
 import { newBriefMemory, type BriefMemory } from './brief';
 import type { Combo } from './compose';
+import { RulesPanel } from './RulesPanel';
+import { newRuleSet, type RuleSet } from './rules';
 import { SelectionPanel } from './SelectionPanel';
 import { useKit } from './useKit';
 import {
@@ -24,7 +26,7 @@ const SourcePreview = lazy(() => import('./SourcePreview').then((m) => ({ defaul
 /** 읽기가 이보다 길면 중단하고 다시 읽게 한다(S-10) */
 const LOAD_LIMIT = 10000;
 
-type View = Query & { detail: string | null; bag: boolean; scroll: number; focus: string | null };
+type View = Query & { detail: string | null; /** 조립 화면(선택함) */ bag: boolean; /** 조립 화면 안에서 AI 규칙 */ rules: boolean; scroll: number; focus: string | null };
 type Entry = { prev: string | null; next: string | null; view: View; detached?: boolean };
 /** 계정 하나의 탐색 기록. App이 계정이 바뀔 때 새로 만든다. */
 export type GalleryMemory = {
@@ -33,13 +35,15 @@ export type GalleryMemory = {
   selection: Selection;
   /** AI 요청 입력·복사본·통과한 조합(TPL-2b). 선택과 같은 수명이다 */
   brief: BriefMemory;
+  /** AI 규칙에서 고른 값(TPL-3a). 선택과 같은 수명이다 */
+  rules: RuleSet;
 };
 
-export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null, selection: emptySelection(), brief: newBriefMemory() });
+export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null, selection: emptySelection(), brief: newBriefMemory(), rules: newRuleSet() });
 
 const FIRST: View = {
   text: '', category: null, kinds: [], widths: [], states: [], editable: [], sort: 'rank',
-  detail: null, bag: false, scroll: 0, focus: null,
+  detail: null, bag: false, rules: false, scroll: 0, focus: null,
 };
 const NO_FILTER = { kinds: [], widths: [], states: [], editable: [] };
 
@@ -223,7 +227,9 @@ export function Gallery({ memory, onHome, onImport }: {
   const shown = filterCatalog(all, view);
   const total = filterCatalog(all, FIRST).length;
   const inDetail = !!detail;
-  const inBag = !detail && view.bag;
+  const inDesk = !detail && view.bag;
+  const inRules = inDesk && view.rules;
+  const inBag = inDesk && !view.rules;
   const selection = memory.selection;
   const resolved: Resolved = resolveSelection(selection, all);
   // 원본은 선택함을 열었을 때만 읽는다(카드는 메타와 축소 그림만, 명세 §3.1)
@@ -244,7 +250,7 @@ export function Gallery({ memory, onHome, onImport }: {
     if (box.current) box.current.scrollTop = view.scroll;
     if (!moved.current) return;
     moved.current = false;
-    if (inDetail || inBag) heading.current?.focus({ preventScroll: true });
+    if (inDetail || inDesk) heading.current?.focus({ preventScroll: true });
     else if (view.focus) (cardRefs.current.get(view.focus) ?? results.current)?.focus({ preventScroll: true });
   }, [id, catalog]);
 
@@ -264,23 +270,23 @@ export function Gallery({ memory, onHome, onImport }: {
     setId(next);
   }
   const chooseCategory = (category: string | null) => {
-    if (inDetail || inBag || view.category !== category) push({ category, detail: null, bag: false, scroll: 0, focus: null });
+    if (inDetail || inDesk || view.category !== category) push({ category, detail: null, bag: false, scroll: 0, focus: null });
   };
   /** 경로의 분류: 바로 앞이 그 목록이면 뒤로 가고, 아니면 같은 조건의 목록을 쌓는다 */
   const toList = (category: string | null) => {
     const prev = entry.prev ? memory.entries.get(entry.prev)?.view : null;
-    if ((inDetail || inBag) && prev && !prev.detail && !prev.bag && prev.category === category) window.history.back();
+    if ((inDetail || inDesk) && prev && !prev.detail && !prev.bag && prev.category === category) window.history.back();
     else chooseCategory(category);
   };
   const openItem = (item: Item) => {
     update({ focus: item.id, scroll: box.current?.scrollTop ?? entry.view.scroll });
     push({ detail: item.id, bag: false, scroll: 0 });
   };
-  /** 선택함 본문. 이미 열려 있으면 그대로 둔다 */
-  const openBag = () => {
-    if (inBag) return;
+  /** 조립 화면(디자인 조립 = 선택함, AI 규칙). 이미 열려 있으면 그대로 둔다 */
+  const openDesk = (rules: boolean) => {
+    if (rules ? inRules : inBag) return;
     update({ scroll: box.current?.scrollTop ?? entry.view.scroll });
-    push({ bag: true, detail: null, scroll: 0, focus: null });
+    push({ bag: true, rules, detail: null, scroll: 0, focus: null });
   };
   const reload = () => {
     memory.catalog = null;
@@ -335,12 +341,12 @@ export function Gallery({ memory, onHome, onImport }: {
           <ol data-align-group="tpl-path:center-y">
             <li>템플릿</li>
             <li>
-              <button aria-current={!detail && !inBag && !view.category ? 'page' : undefined} onClick={() => toList(null)}>
+              <button aria-current={!detail && !inDesk && !view.category ? 'page' : undefined} onClick={() => toList(null)}>
                 전체
               </button>
             </li>
-            {inBag && <li aria-current="page"><span>선택함</span></li>}
-            {!inBag && (detail?.category ?? view.category) && (
+            {inDesk && <li aria-current="page"><span>{inRules ? 'AI 규칙' : '선택함'}</span></li>}
+            {!inDesk && (detail?.category ?? view.category) && (
               <li>
                 <button aria-current={!detail ? 'page' : undefined} onClick={() => toList(detail?.category ?? view.category)}>
                   {detail?.category ?? view.category}
@@ -362,20 +368,30 @@ export function Gallery({ memory, onHome, onImport }: {
             <Svg small>{Icon.search}</Svg>
             <input type="search" aria-label="템플릿 검색" placeholder="템플릿 검색" value={view.text}
               onChange={(ev) => {
-                if (inDetail || inBag) push({ text: ev.target.value, detail: null, bag: false, scroll: 0, focus: null });
+                if (inDetail || inDesk) push({ text: ev.target.value, detail: null, bag: false, scroll: 0, focus: null });
                 else update({ text: ev.target.value });
                 moved.current = false;
               }} />
           </label>
         </div>
           <button className="tpl-bag-chip" aria-current={inBag ? 'page' : undefined} data-align-group="tpl-path:center-y"
-            aria-label={'선택함 ' + selection.picks.length + '개'} onClick={openBag}>
+            aria-label={'선택함 ' + selection.picks.length + '개'} onClick={() => openDesk(false)}>
             선택함 <b>{selection.picks.length}</b>
           </button>
         </div>
       </div>
       <h1 id="templates-title" tabIndex={-1}>템플릿</h1>
       <p className="tpl-sr" aria-live="polite" aria-atomic="true">{note}</p>
+      {catalog && inDesk && (
+        <nav className="asm-tabs" aria-label="조립">
+          {[false, true].map((rules) => (
+            <button key={String(rules)} aria-current={inRules === rules ? 'page' : undefined} data-align-group="asm-tabs:center-y,height"
+              onClick={() => openDesk(rules)}>
+              {rules ? 'AI 규칙' : '디자인 조립'}
+            </button>
+          ))}
+        </nav>
+      )}
 
       {failed ? (
         <div className="home-empty" role="alert">
@@ -397,6 +413,12 @@ export function Gallery({ memory, onHome, onImport }: {
       ) : detail ? (
         <Detail key={detail.id} item={detail} all={all} headRef={heading} onImport={onImport}
           pick={pickOf(detail)} onPick={() => commit(togglePick(selection, detail, all))} />
+      ) : inRules ? (
+        <RulesPanel set={memory.rules} selection={selection} theme={resolved.theme} items={all} headRef={heading}
+          onChange={(rules, text, sel = selection) => {
+            memory.rules = rules;
+            commit({ sel, note: text });
+          }} />
       ) : inBag ? (
         <SelectionPanel
           resolved={resolved}
