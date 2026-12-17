@@ -44,7 +44,7 @@ S1 1건·S2 3건을 로컬 수정해 미해결 각각 0건. S3 1건 기록. 계�
 - 로컬 캡처 test-results/gate.png 및 after.png 검토. Q1 가져오기 강조와 선택칩 병존, Q2~3 세 칸 간격·시작선과 1150 출력 토글 확인, Q4 제목·본문 구별, Q5 빈 선택함 탐색 유도, Q6 390/768 데스크톱 안내, Q7~8 1150/1280/1413 앱 외곽과 테마 예시 구분·컨트롤 테두리 확인. Q9 앱 다크 미검증. 시안과 같은 폭 나란히 판정·오른쪽 출력과 AI 요청 창 배치 승인 미완료.
 - 실제 외부 AI 두 여정 V12(명세 243행)는 외부 전달 승인과 대상이 없는 이번 로컬 리뷰에서 미실행. 모의 응답으로 대체 판정하지 않는다. mac·Safari·운영·배포 미실행. 주니어는 제품 수정 후 전체 회귀 1회, DEF별 커밋·작업 브랜치 push·main PR·최신 CI와 리뷰·기록을 맡는다.
 
-## 4단계 주니어 전체 회귀 및 마감 (2026-12-17, `fix/tpl2-gate`)
+## 4단계 주니어 전체 회귀 및 마감 (2026-12-17, PR [#66](https://github.com/choise-hun/drawyourhtml/pull/66))
 
 - **결함별 커밋:** `DEF-060`(`02ea864`) · `DEF-061`(`3b8f90a`) · `DEF-062`(`51f4494`) · `DEF-063`(`0aba666`).
 - **전체 회귀(`0aba666` 기준):**
@@ -52,4 +52,5 @@ S1 1건·S2 3건을 로컬 수정해 미해결 각각 0건. S3 1건 기록. 계�
   - `npm run build` (`tsc --noEmit && vite build frontend`): 종료 0 (495ms, 기존 500 kB 청크 경고)
   - `npm test` (`node --test test/*.test.js`): **92/92 통과** (431ms)
   - `PW_PORT=3277 npm run test:e2e`: **284/284 통과** (1.5m — 기존 281 + DEF-060/061/062 3건 추가, DEF-063은 V9 단언 보강)
+- **PR·CI·리뷰(`40a3bfe` 기준):** `main` 대상 PR [#66](https://github.com/choise-hun/drawyourhtml/pull/66) 생성. `pr-wait.sh 66` 기준 체크 **20/20 통과**, 미해결 리뷰 스레드 0건, `chatgpt-codex-connector[bot]` 자동 리뷰 완료(`has_any_findings: false`, [코멘트](https://github.com/choise-hun/drawyourhtml/pull/66#issuecomment-7798120095)).
 - **미실행 범위 (조건부 통과 유지):** 실제 외부 AI 두 여정 V12 왕복, 사용자 화면 판정(§3-8·`DEF-059`·필수 UX 세트 해석), 앱 다크 모드(Q9), mac·Safari, 연결된 공유 프로젝트의 실환경 철회, 운영·배포.
