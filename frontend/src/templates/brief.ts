@@ -120,7 +120,7 @@ export function inputProblems(input: BriefInput): string[] {
   return bad;
 }
 
-/** 모델에게 주는 고정 규칙. TODO(stub): TPL-3의 규칙 카탈로그(kind: rule)가 이 목록을 대신한다 */
+/** 이 요청·응답 형식에만 붙는 고정 규칙. 작업 규칙(카탈로그 kind: rule, rules.ts)과 달리 candidates·selection 필드를 가리켜 여기에 둔다 */
 export const FIXED_RULES = [
   { id: 'allowed-only', strength: '필수', body: 'candidates에 있는 id@version만 고른다. 목록 밖 id·다른 version·슬롯 허용 목록 밖 부품을 쓰지 않는다.' },
   { id: 'declare-additions', strength: '필수', body: '템플릿·명세에 없어 임의로 보완한 내용은 selection.proposedAdditions에 따로 적고 result를 partial_fit으로 한다. 사용자 확인을 구한다.' },

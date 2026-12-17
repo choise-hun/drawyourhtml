@@ -14,6 +14,12 @@ export type Slot = {
 };
 /** 테마가 정하는 역할별 색(밝은 쪽·어두운 쪽이 같은 키를 가진다) */
 export type Tokens = Record<string, string>;
+/** 규칙을 쓸 AI 모델(명세 §5.1) */
+export const MODELS = ['claude', 'gpt', 'gemini', 'local'] as const;
+export type Model = (typeof MODELS)[number];
+export type Strength = '필수' | '권장';
+/** base·design은 트랙별 고정 규칙, model은 모델별 보정 문안, pack만 사용자가 고르고 고친다 */
+export type RuleGroup = 'base' | 'design' | 'model' | 'pack';
 export type Item = {
   id: string;
   version: number;
@@ -54,6 +60,12 @@ export type Item = {
   behavior?: string;
   stateRules?: string;
   accessibility?: string;
+  /** rule(TPL-3a) */
+  group?: RuleGroup;
+  targets?: Model[];
+  strength?: Strength;
+  body?: string;
+  locked?: boolean;
 };
 export type Catalog = { version: number; items: Item[]; dropped: number };
 
@@ -127,6 +139,22 @@ function validSlots(v: unknown): v is Slot[] {
   });
 }
 
+export const BODY_MAX = 8000;
+/** 규칙 본문은 평문 1~8000자다. 화면에는 글자로만 넣는다(명세 §5.2-5) */
+export const validBody = (v: unknown): v is string =>
+  typeof v === 'string' && !!v.trim() && [...v].length <= BODY_MAX &&
+  !/<\s*\/?\s*[a-zA-Z!?]|javascript\s*:|https?:\/\/|[\u0000-\u0008\u000b-\u001f]/i.test(v);
+
+/** 팩만 잠금이 풀려 있고, 잠긴 규칙은 늘 필수다 */
+function validRule(v: Record<string, unknown>) {
+  if (!['base', 'design', 'model', 'pack'].includes(v.group as string) || !validBody(v.body)) return false;
+  if (!listOf(v.targets, (x): x is Model => (MODELS as readonly unknown[]).includes(x)) || !v.targets.length ||
+    new Set(v.targets).size !== v.targets.length) return false;
+  if (v.group === 'model' && v.targets.length !== 1) return false;
+  if (v.locked !== (v.group !== 'pack')) return false;
+  return v.strength === '필수' || (v.strength === '권장' && !v.locked);
+}
+
 function validItem(v: unknown): v is Item {
   if (!isObject(v)) return false;
   if (!(typeof v.id === 'string' && ID.test(v.id) && whole(v.version, 1) && whole(v.rank, 0))) return false;
@@ -166,8 +194,7 @@ function validItem(v: unknown): v is Item {
     case 'preset':
       return validPreset(v);
     case 'rule':
-      // TODO(stub): 규칙 본문 검증은 TPL-3
-      return true;
+      return validRule(v);
     default:
       return false;
   }
