@@ -23,7 +23,7 @@
 | TPL-1c | 화면·파츠 원본 적재 및 기존 세션 비파괴 추가(`?deviceFiles=1`) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §3·§6.1 | `결과/TPL-1c_편집기_가져오기.md` | V3·V4·V7 통과(기존 파일 불변, 취소/권한 차단) | 높음 | **완료 (PR #60)** |
 | TPL-1d | 편집기 `AI 구현 요청` 모달(파일 PNG+JSON / MCP 읽기) | 시니어 직접 구현 | `진행_TPL.md`, 명세 §6.2·§6.3 | `결과/TPL-1d_구현요청.md` | V5·V6·V7 통과(AI 명령 안내, dirty/revision 차단) | 높음 | **완료 (PR #61)** |
 | TPL-1 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-055`~`058`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약 3종, `진행_TPL.md` §3-5 | `결과/TPL-1_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 | 높음 | **조건부 통과 (PR #62 CI·리뷰 완료)** |
-| TPL-2a | 후보 체크·선택함(버전 고정·함께 필요함·선택 수 공지)·테마 프리셋 4종·슬롯 계약 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2.2·§3·§4 | `결과/TPL-2a_선택함_테마.md` | V2 선택 수 복원·V7 계정 교체 폐기 통과, 카탈로그 테마·슬롯 검증 | 높음 | **구현·타깃 테스트 완료(미커밋, 주니어 4단계 대기)** |
+| TPL-2a | 후보 체크·선택함(버전 고정·함께 필요함·선택 수 공지)·테마 프리셋 4종·슬롯 계약 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §2.2·§3·§4 | `결과/TPL-2a_선택함_테마.md` | V2 선택 수 복원·V7 계정 교체 폐기 통과, 카탈로그 테마·슬롯 검증 | 높음 | **완료 (PR #63 CI·리뷰 완료)** |
 | TPL-2b | 기획·초안 요청(`dyh.brief/v1` 복사)·응답 붙여넣기 검증(`validateChoice`, `selected`/`partial_fit`/`no_fit`·오류 코드·`proposedAdditions`) | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §4 | `결과/TPL-2b_기획_초안_요청.md` | V8 통과(1순위 적재 준수, 미지정 보완 확인, 응답 실패 때 기존 조합 유지), `selection.rev` 변경 시 `STALE_REQUEST` | 높음 | 대기 |
 | TPL-2c | 조립 3분할(좌 계층 요약·중 프리뷰·우 출력)·`compose.ts`·프리뷰·편집기로 가져오기 연결 | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §2.1·§3·§4·§6.1 | `결과/TPL-2c_조립_프리뷰.md` | V9 통과(문구만 반영·화면 교체 거절·같은 폭 프리뷰), TPL-2 중간 step 끝 전체 회귀 | 높음 | 대기 |
 | TPL-3a~c | AI 규칙(4모델·11팩)·컴파일·`builder-config.json`·ZIP 패키지 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5 | `결과/TPL-3_규칙_패키지.md` | V10~V12 통과(비시안 임의 보완 지침, 설정 왕복·안전 경로) | 높음 | 대기 |
@@ -277,6 +277,12 @@
 
 **미실행:** 전체 회귀(TPL-2 중간 step 끝 = 2c 4단계에서 일괄), 전체 `npm test`·`npm run test:e2e`, 배포 호스팅의 `/templates/catalog.json` 응답, 같은 페이지에서 계정 A→B 직접 교체(가짜 인증이 `?code=` 재진입이라 로그아웃 경로만 검사), mac·Safari, 다크 모드(Q9), 다른 모델의 적대적 리뷰, 사용자의 선택함 화면 판정.
 
+**4단계 주니어 마감 (2026-12-17, PR #63):**
+- 마감 종류: 최소 step(전체 회귀 미실행 — `TPL-2c` 4단계에서 일괄).
+- 타깃 재검증: `git diff --check` 출력 없음, `npx tsc --noEmit` 오류 0, `npm run build` 성공(357ms), `node --test test/design_rules.test.js test/guardrail_checklist.test.js test/templates-selection.test.js` 18/18 통과, `PW_PORT=3213 npx playwright test templates- layout/templates workspace-nav home-tabs` 84/84 통과(26.0s).
+- `feat`(`3350c70`)·`test`(`e3e5197`)·`docs`(`07f5c21`) 커밋 분리·push 후 `main` 대상 PR [#63](https://github.com/choise-hun/drawyourhtml/pull/63) 생성.
+- `pr-wait.sh 63` 기준 체크 20/20 통과([Run 49967994097](https://github.com/choise-hun/drawyourhtml/actions/runs/49967994097)), `chatgpt-codex-connector[bot]` 리뷰 지적 0건 확인. [TPL-2a 결과](결과/TPL-2a_선택함_테마.md) 반영 완료.
+
 ## 4. 다음 세션 시작 지시
 
-`TPL-2a` 구현·타깃 테스트가 끝났다(브랜치 `step/TPL-2a`, 미커밋). 다음은 주니어 4단계(마감 종류 **최소 step**): 시니어 변경 파일 커밋·push → `main` 대상 PR 생성 → `pr-wait.sh` → 결과 파일 `결과/TPL-2a_선택함_테마.md` 작성. 전체 회귀는 TPL-2c(중간 step 끝)에서 1회. PR 머지 뒤 `TPL-2b`(기획·초안 요청·응답 검증) 시니어 구현에 착수한다. 실제 외부 MCP 전달, `AI 구현 요청` 버튼 위치(시안 `옆` vs 구현 `아래`, `DEF-059`), 선택함이 시안의 3분할이 아니라 본문 한 열이라는 점은 사용자 화면 판정 대상으로 유지한다.
+`TPL-2a` PR [#63](https://github.com/choise-hun/drawyourhtml/pull/63) 사용자 머지 및 `main` 안전 동기화(`git checkout main && git pull --ff-only`) 후 `step/TPL-2b` 브랜치에서 `TPL-2b`(기획·초안 요청·응답 검증: `brief.ts`·`ChoiceDialog.tsx`, `Selection.rev` 무효화 `STALE_REQUEST`, 폭 선택·유효 조합 0개 차단) 시니어 구현에 착수한다. 실제 외부 MCP 전달, `AI 구현 요청` 버튼 위치(시안 `옆` vs 구현 `아래`, `DEF-059`), 선택함이 시안의 3분할이 아니라 본문 한 열이라는 점은 사용자 화면 판정 대상으로 유지한다.
