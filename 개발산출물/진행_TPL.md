@@ -28,7 +28,7 @@
 | TPL-2c | 조립 3분할(좌 계층 요약·중 프리뷰·우 출력)·`compose.ts`·프리뷰·편집기로 가져오기 연결 | 시니어 직접 구현 | `진행_TPL.md` §3-6, 명세 §2.1·§3·§4·§6.1 | `결과/TPL-2c_조립_프리뷰.md` | V9 통과(문구만 반영·화면 교체 거절·같은 폭 프리뷰), TPL-2 중간 step 끝 전체 회귀 | 높음 | **완료 (PR #65 머지 `1a659de`)** |
 | TPL-2 관문 | 적대적 리뷰(Codex)·결함 수정(`DEF-060`~`063`, `064`)·전체 회귀·PR | 적대적 리뷰어(Codex) + 주니어 4단계 | `명세/TPL_*`, 화면계약_TPL_선택함, `진행_TPL.md` §3-9 | `결과/TPL-2_관문.md` | S1 0, S2 수정·전체 회귀 통과, PR CI·리뷰 완료 (V12 외부 AI·사용자 판정 별도) | 높음 | **조건부 통과 (PR #66 CI·리뷰 완료)** |
 | TPL-3a | AI 규칙 선택(4모델·11팩·3번들)·잠긴 고정 규칙·충돌 판정 | 시니어 직접 구현 | `진행_TPL.md` §3-10, 명세 §5.1, `명세/화면계약_TPL_AI규칙.md` | `결과/TPL-3a_규칙_선택.md` | V10 중 선택·판정 통과(단독·복수·번들·트랙, Local 상한 전파 0) | 높음 | **완료 (PR #67 CI·리뷰 완료)** |
-| TPL-3b | 파일별 컴파일·단계 멘트·토큰·압축·복사·설정 저장과 복원 | 시니어 직접 구현 | `진행_TPL.md` §3-10, 명세 §5.2 | `결과/TPL-3b_컴파일_설정.md` | V10 나머지(탭·복사 본문 일치)·V11 | 높음 | 대기 |
+| TPL-3b | 파일별 컴파일·단계 멘트·토큰·압축·복사·설정 저장과 복원 | 시니어 직접 구현 | `진행_TPL.md` §3-10, 명세 §5.2 | `결과/TPL-3b_컴파일_설정.md` | V10 나머지(탭·복사 본문 일치)·V11 | 높음 | **완료 (PR #68 CI·리뷰 확인 중)** |
 | TPL-3c | 사용자 규칙·프리셋 편집·ZIP·통합 내보내기 | 시니어 직접 구현 | `진행_TPL.md`, 명세 §5.2, 계획 `TPL-W4` | `결과/TPL-3c_패키지.md` | V10~V12, TPL-3 끝 전체 회귀 | 높음 | 대기 |
 
 ## 2. 실행·검증 명령
@@ -446,15 +446,50 @@
 - 타깃 재검증(`6e7c734`): `git diff --check` 출력 없음, `node --test test/templates-*.test.js` 46/46 통과, `npm run build` 성공(280ms, `tsc` 오류 0), `PW_PORT=3317 npx playwright test templates-rules layout/templates-rules` 12/12 통과(7.6s).
 - CI: `pr-wait.sh 67` 기준 `6e7c734` 체크 20/20 통과([Run 50006078896](https://github.com/choise-hun/drawyourhtml/actions/runs/50006078896)), 지적 1건 `outdated` 해소. [TPL-3a 결과](결과/TPL-3a_규칙_선택.md) 반영 완료.
 
+## 3-11. TPL-3b 인계 기록 (2026-12-17, win)
+
+**상태:** 브랜치 `step/TPL-3b`(기준 `2146863` = PR #67 머지 `main`, `gh pr view 67` MERGED 확인 후 `git pull --ff-only`). **전부 미커밋.** 커밋·push·PR·CI·결과 파일·전체 회귀는 하지 않았다. `analyze_telline.py`(미추적)와 `result.md`(미추적, 이 작업이 만들지 않음)는 이 작업과 무관하다 — **커밋하지 않는다.**
+
+**변경 파일**
+- 신규: `frontend/src/templates/compile.ts`, `frontend/src/templates/config.ts`, `test/templates-compile.test.js`, `test/templates-config.test.js`, `test/e2e/templates-output.spec.js`
+- 수정: `frontend/src/templates/{RulesPanel.tsx,rules.ts(Line.group 추가),Gallery.tsx(catalogVersion 전달)}`, `frontend/src/styles/templates.css`, `test/templates-rules.test.js`(Line에 `group` 추가분 1줄), `test/e2e/templates-rules.spec.js`·`test/e2e/layout/templates-rules.spec.js`(파일이 탭으로 바뀐 것에 맞춤, 단언 약화 없음)
+- 문서: `개발산출물/명세/화면계약_TPL_AI규칙.md`(§2·3·6 보강, §7 컴파일·설정 계약, §8 기본값), `개발산출물/명세/화면계약_TPL_선택함.md`(머리 한 줄), `개발산출물/진행_TPL.md`, `개발산출물/인수인계_메모.md`
+
+**동작과 결정** (상세는 [화면계약](명세/화면계약_TPL_AI규칙.md) §7·§8)
+- **`compileAll(set, res, theme, catalogVersion)`** → 모델마다 파일 하나 + `DESIGN.md`(디자인 트랙이 막히지 않고 테마가 있을 때). 같은 입력은 같은 본문, 탭에 보이는 글 = 복사하는 글. **`RuleFile.limit`는 본문 `## 단계 상한`에 반드시 출력**하고 짧게 써도 남긴다(Local 3개·300줄, 골디락스 7개·700줄, 번짐 없음).
+- 토큰 추정 = UTF-8 바이트 ÷ 3 올림, `짧게 쓰기 전 → 후`를 늘 보임. Local 예산(기본 3000)을 넘으면 막지 않고 `확인할 점`에 압축 전후와 함께 경고(Local 파일만). 예산 입력은 Local을 고른 때만 나온다.
+- 단계 멘트는 규칙 파일 끝에 들어간다(작업 ID·목표·범위·선행 조건·모델·effort·검증·금지 사항 + 단계별 칸). 필요한 팩이 없으면 3a의 `STAGE_PACK_MISSING`이 막는다.
+- **`builder-config.json`** = 명세 §5.2-4 필드 12개만. `readConfig`는 임시 값으로 전부 검사하고 현재 작업을 바꾸지 않는다(1MiB, 프로토타입 오염 이름, 버전 불일치 거부, 잠긴·없는·다른 버전 팩, 본문 검증, 후보·테마 종류, 알 수 없는 필드). 후보·테마가 바뀌면 `rev` +1.
+- 카탈로그는 바꾸지 않았다(`version` 1 그대로). 서버·DB·MCP 변경 없음.
+
+**사용자 확인 대상(기본값(AI)로 정함)**
+- 설정의 `selection`(통과한 AI 조합)은 항상 `null`이고 `null`이 아니면 읽기를 거부한다. 복원하면 허용 집합 검사 없이 프리뷰에 조합이 들어가서다(`TODO(stub)` — 조합 저장·복원 여부 결정 필요).
+- 설정의 `custom`은 항상 빈 목록(사용자 규칙은 `TPL-3c`). 충돌하는 선택을 담은 설정도 읽히고 적용 전에 `확인할 점`으로 알린다.
+- 파일 탭·복사는 `AI 규칙` 화면 오른쪽 칸에만 있다. **디자인 조립 화면 출력 칸의 `DESIGN.md` 탭은 `TPL-3c`(통합 내보내기)로 미뤘다.** 화면계약 선택함 머리글이 3b라고 적어 둔 것을 바꿨다.
+- `Local 토큰 예산` 입력과 `설정 파일`(접힘) 영역은 명세·시안에 위치가 없어 정한 배치다.
+- 짧게 쓰기의 압축 범위(예시 문장·중복 문장만 + 장식 제거), 멘트 칸의 이름.
+
+**검증 (Git Bash, 실제 결과)**
+
+| 명령 | 결과 |
+| --- | --- |
+| `PW_PORT=3330 npx playwright test templates-output` (화면 구현 전) | 구현 전 시간 초과로 전부 실패(출력 탭이 없음) — 결과 전에 중단 |
+| `node --test test/*.test.js` | 124 통과(기존 105 + 신규 compile 10·config 9) |
+| `PW_PORT=3331 npx playwright test templates- layout/templates workspace-nav home-tabs` | 130 통과(신규 출력 E2E 10·배치 확장 포함) |
+| `npm run build`(`tsc --noEmit` 포함) · `git diff --check` | 성공(기존 500kB 청크 경고) · 출력 없음(CRLF→LF 안내만) |
+| 변이 12종(상한 미출력·토큰 /2·오염 키·잠긴 팩 허용·크기 검사·본문 검사·고정 규칙 문장 손실·읽기 순번 가드·복사 본문 불일치·낡은 확인 유지·복사 순번 가드·설정에 요청 ID) | 12/12 잡힘. `복사 순번 가드`는 처음에 살아남아 같은 파일 연속 복사 시나리오를 더한 뒤 잡힘. 원상 복구 확인 |
+| vite dev 서버(테스트 모드 아님, 1280)를 직접 조작 | 로컬 경량형 적용 → 테마 → 4단계 팩 → 단계 2 → 복사(클립보드 = 탭 본문) → `DESIGN.md` 탭 → 설정 내려받기, 콘솔 오류 0, 스크린샷 확인 |
+
+**미실행:** 전체 E2E 회귀(TPL-3 중간 step 끝 = 3c 4단계에서 일괄), 390·768 화면(기존 진입 안내), 앱 다크 모드, mac·Safari(Windows 클립보드는 줄바꿈을 CRLF로 돌려줘 테스트는 LF로 맞춰 비교함), 다른 모델의 적대적 리뷰, 사용자 화면 판정, V12 실제 외부 AI 왕복, 실제 디스크 저장 위치(내려받기 요청까지만 확인).
+
+**다음 담당:** 주니어 4단계. 아래 시작 멘트.
+
+## 4. 다음 세션 시작 지시
 ## 4. 다음 세션 시작 지시
 
-PR [#67](https://github.com/choise-hun/drawyourhtml/pull/67) 사용자 머지 확인 후 `TPL-3b` 시니어 직접 구현을 진행한다.
+`TPL-3b`는 구현·타깃 테스트·4단계 마감이 끝났고 PR [#68](https://github.com/choise-hun/drawyourhtml/pull/68) 사용자 머지를 기다린다. 결과: [TPL-3b 결과](결과/TPL-3b_컴파일_설정.md).
 
-```text
-# 시니어 (Claude) - TPL-3b 구현
-AGENTS.md, 개발산출물/명세/TPL_템플릿_AI_통합_구현명세.md §5.2, 개발산출물/명세/화면계약_TPL_AI규칙.md, 개발산출물/진행_TPL.md §3-10을 읽고 TPL-3b를 구현한다.
-- 이번 세션 범위: 파일별 컴파일·단계 멘트·토큰·압축·복사·설정 저장과 복원(명세 §5.2, V10 나머지·V11). `resolveRules`의 `RuleFile.limit`를 컴파일할 때 반드시 함께 출력한다. 사용자 변경(`analyze_telline.py` 등)을 보존하고 PR #67의 실제 머지와 기본 브랜치(`main`) 안전 동기화를 확인한다.
-- 금지 범위: 승인 밖 계약·다음 Step(TPL-3c 통합 내보내기·사용자 규칙·ZIP)·전체 회귀·커밋·push·PR 생성·CI 대기·머지·배포.
-- 완료 조건: 바꾼 코드의 타깃 테스트(단위·E2E·배치) 통과, 앱 변경 시 `npm run build`와 산출물 확인, `진행_TPL.md`에 변경 파일·명령·실제 결과·미실행 범위·미커밋 상태 기록.
-- 다음 담당: 주니어 4단계. `.team_docs/프롬프트_템플릿_4단계.md` §4 템플릿에 작업 ID(`TPL-3b`)·마감 종류(최소 step)·브랜치(`step/TPL-3b`)·변경 파일을 채운 시작 멘트를 코드 블록으로 준다.
-```
+**4단계 주니어 마감 (2026-12-17, PR #68):** 최소 step이라 전체 회귀 미실행(TPL-3c 4단계에서 일괄). 타깃 재검증: `node --test test/templates-*.test.js` 65/65, `npm run build` 성공, `PW_PORT=3341 npx playwright test templates-output templates-rules layout/templates-rules` 22/22. `feat`(`bebc054`)·`test`(`f861645`)·`docs` 커밋 분리 후 main 대상 PR 생성. CI·리뷰 결과는 결과 파일 §4.
+
+다음 구현은 `TPL-3c`(사용자 규칙·프리셋 편집·ZIP·통합 내보내기, 중간 step `TPL-3` 끝 전체 회귀)다. PR이 머지된 뒤 시니어 시작 멘트를 만든다. 시작 전 사용자 결정: 설정의 `selection`(AI 조합) 저장·복원 여부, 디자인 조립 출력 칸의 `DESIGN.md` 탭 위치.
+
