@@ -3,6 +3,17 @@
 
 export type Ref = { id: string; version: number };
 export type Kind = 'screen' | 'part' | 'pattern' | 'preset' | 'rule';
+/** 화면 안 자리 하나(명세 §3.1): 한 자리에 부품 하나, 필수 자리에는 기본 부품이 있어야 한다 */
+export type Slot = {
+  key: string;
+  type: string;
+  required: boolean;
+  allowed: Ref[];
+  defaultRef: Ref | null;
+  patternRefs: Ref[];
+};
+/** 테마가 정하는 역할별 색(밝은 쪽·어두운 쪽이 같은 키를 가진다) */
+export type Tokens = Record<string, string>;
 export type Item = {
   id: string;
   version: number;
@@ -25,6 +36,18 @@ export type Item = {
   presetRefs?: Ref[];
   /** screen */
   format?: 'single' | 'spec-v1';
+  slots?: Slot[];
+  defaultPreset?: Ref | null;
+  /** part */
+  slotType?: string;
+  /** preset(TPL-2a) */
+  light?: Tokens;
+  dark?: Tokens;
+  typeScale?: { headingFont: string; bodyFont: string; monoFont: string; minSize: number; lineHeight: number; letterSpacing: number };
+  spacing?: { unit: number; scale: number[] };
+  radius?: { sm: number; md: number; lg: number; pill: number };
+  elevation?: string;
+  border?: { thin: number; thick: number };
   /** pattern */
   appliesTo?: string[];
   trigger?: string;
@@ -59,7 +82,50 @@ const whole = (v: unknown, min: number): v is number => Number.isInteger(v) && (
 const listOf = <T,>(v: unknown, ok: (x: unknown) => x is T): v is T[] => Array.isArray(v) && v.every(ok);
 const isRef = (v: unknown): v is Ref => isObject(v) && typeof v.id === 'string' && ID.test(v.id) && whole(v.version, 1);
 const key = (v: unknown) => typeof v === 'string' && KEY.test(v);
-const refKey = (r: Ref) => r.id + '@' + r.version;
+export const refKey = (r: Ref) => r.id + '@' + r.version;
+
+/** 테마의 필수 색 역할. 강조 둘째(accent2)만 없어도 된다(명세 §5.1: 강조 1~2) */
+export const TOKEN_ROLES = ['bg1', 'bg2', 'bg3', 'text1', 'text2', 'text3', 'line1', 'line2', 'accent', 'success', 'warning', 'error'];
+const OPTIONAL_ROLES = ['accent2'];
+const HEX = /^#[0-9a-fA-F]{6}$/;
+/** 폰트·그림자는 등록된 값만 받는다(명세 §5.2-5) */
+const FONTS = ['sans', 'serif', 'mono'];
+const SHADOWS = ['none', 'soft', 'raised'];
+const finite = (v: unknown, min: number, max = Infinity): v is number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+
+const validTokens = (v: unknown): v is Tokens =>
+  isObject(v) && TOKEN_ROLES.every((k) => typeof v[k] === 'string' && HEX.test(v[k] as string)) &&
+  Object.keys(v).every((k) => (TOKEN_ROLES.includes(k) || OPTIONAL_ROLES.includes(k)) && HEX.test(v[k] as string));
+
+/** 밝은 쪽과 어두운 쪽은 같은 역할 키를 가져야 한다 */
+function validPreset(v: Record<string, unknown>) {
+  if (!validTokens(v.light) || !validTokens(v.dark)) return false;
+  const a = Object.keys(v.light).sort().join(), b = Object.keys(v.dark).sort().join();
+  if (a !== b) return false;
+  const t = v.typeScale, sp = v.spacing, r = v.radius, bd = v.border;
+  if (!isObject(t) || !FONTS.includes(t.headingFont as string) || !FONTS.includes(t.bodyFont as string) || t.monoFont !== 'mono' ||
+    !finite(t.minSize, 12, 24) || !finite(t.lineHeight, 1, 3) || !finite(t.letterSpacing, -0.2, 0.2)) return false;
+  if (!isObject(sp) || !whole(sp.unit, 1) || !Array.isArray(sp.scale) || !sp.scale.length ||
+    !sp.scale.every((n, i, all) => whole(n, 1) && (i === 0 || n > all[i - 1]))) return false;
+  if (!isObject(r) || !['sm', 'md', 'lg', 'pill'].every((k) => finite(r[k], 0))) return false;
+  if (typeof v.elevation !== 'string' || !SHADOWS.includes(v.elevation)) return false;
+  return isObject(bd) && finite(bd.thin, 0.5) && finite(bd.thick, 0.5);
+}
+
+function validSlots(v: unknown): v is Slot[] {
+  if (!Array.isArray(v)) return false;
+  const keys = new Set<string>();
+  return v.every((s) => {
+    if (!isObject(s) || !key(s.key) || keys.has(s.key as string) || !key(s.type) || typeof s.required !== 'boolean') return false;
+    keys.add(s.key as string);
+    if (!listOf(s.allowed, isRef) || !s.allowed.length || !listOf(s.patternRefs, isRef)) return false;
+    const names = s.allowed.map(refKey);
+    if (new Set(names).size !== names.length || new Set(s.patternRefs.map(refKey)).size !== s.patternRefs.length) return false;
+    if (s.defaultRef === null) return !s.required;
+    return isRef(s.defaultRef) && names.includes(refKey(s.defaultRef));
+  });
+}
 
 function validItem(v: unknown): v is Item {
   if (!isObject(v)) return false;
@@ -89,8 +155,8 @@ function validItem(v: unknown): v is Item {
     listOf(v.presetRefs, isRef);
   switch (v.kind) {
     case 'screen':
-      // TODO(stub): 슬롯 내부 검증과 테마 필수 조건은 TPL-2의 조립이 더한다
-      return framed() && (v.format === 'single' || v.format === 'spec-v1') && Array.isArray(v.slots) &&
+      // 슬롯 참조의 종류·자리 유형 대응은 목록 전체를 보는 sound()가 맡는다
+      return framed() && (v.format === 'single' || v.format === 'spec-v1') && validSlots(v.slots) &&
         (v.defaultPreset === null || (isRef(v.defaultPreset) &&
           (v.presetRefs as Ref[]).some((r) => refKey(r) === refKey(v.defaultPreset as Ref))));
     case 'part':
@@ -98,8 +164,9 @@ function validItem(v: unknown): v is Item {
     case 'pattern':
       return listOf(v.appliesTo, text) && [v.trigger, v.behavior, v.stateRules, v.accessibility].every(text);
     case 'preset':
+      return validPreset(v);
     case 'rule':
-      // TODO(stub): 토큰·규칙 본문 검증은 TPL-2·TPL-3
+      // TODO(stub): 규칙 본문 검증은 TPL-3
       return true;
     default:
       return false;
@@ -128,8 +195,15 @@ function sound(items: Item[]) {
       for (const key of seen) if (excluded.has(key)) return true;
       return false;
     };
+    // 화면의 슬롯·테마가 가리키는 항목은 같은 목록에 있고 종류가 맞아야 한다(명세 §3.1)
+    const kindOf = (r: Ref, kind: Kind) => by.get(refKey(r))?.kind === kind;
+    const wired = (i: Item) =>
+      (i.presetRefs ?? []).every((r) => kindOf(r, 'preset')) &&
+      (i.kind !== 'screen' || (i.slots ?? []).every((s) =>
+        s.allowed.every((r) => kindOf(r, 'part') && by.get(refKey(r))?.slotType === s.type) &&
+        s.patternRefs.every((r) => kindOf(r, 'pattern'))));
     const next = rest.filter((i) =>
-      [...i.requires, ...i.excludes, ...(i.presetRefs ?? [])].every((r) => by.has(refKey(r))) && !incompatible(i));
+      [...i.requires, ...i.excludes, ...(i.presetRefs ?? [])].every((r) => by.has(refKey(r))) && wired(i) && !incompatible(i));
     if (next.length === rest.length) return next;
     rest = next;
   }

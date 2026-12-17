@@ -1,13 +1,18 @@
 // TPL-1b 템플릿 탐색·상세(명세 §2, 시안 정할 것 2 후보 A, 화면계약_TPL_템플릿_탐색.md).
 // 상세는 본문 전환이다. 분류·검색·필터·정렬·스크롤·초점은 탭 메모리에만 두고, 브라우저 기록에는 항목 ID만 남긴다.
-// TODO(stub): 후보 체크·선택함(TPL-2a)
+// 후보 체크와 선택함은 TPL-2a(selection.ts·SelectionPanel.tsx). 선택은 GalleryMemory.selection에 계정별로 둔다.
 import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useOutside } from '../ProjectMenu';
 import { Icon, Svg } from '../TopTabBar';
 import {
-  EDIT_LABEL, KIND_LABEL, STATE_LABEL, filterCatalog, loadCatalog, thumbUrl,
+  EDIT_LABEL, KIND_LABEL, STATE_LABEL, filterCatalog, loadCatalog, refKey, thumbUrl,
   type Catalog, type Editable, type Item, type Kind, type Query, type SortKey,
 } from './catalog';
+import { SelectionPanel } from './SelectionPanel';
+import {
+  chooseTheme, dropPick, emptySelection, resolveSelection, togglePick,
+  type Change, type Resolved, type Selection,
+} from './selection';
 
 /** 상세를 열 때만 정제 도구와 함께 읽는다 */
 const SourcePreview = lazy(() => import('./SourcePreview').then((m) => ({ default: m.SourcePreview })));
@@ -15,16 +20,20 @@ const SourcePreview = lazy(() => import('./SourcePreview').then((m) => ({ defaul
 /** 읽기가 이보다 길면 중단하고 다시 읽게 한다(S-10) */
 const LOAD_LIMIT = 10000;
 
-type View = Query & { detail: string | null; scroll: number; focus: string | null };
+type View = Query & { detail: string | null; bag: boolean; scroll: number; focus: string | null };
 type Entry = { prev: string | null; next: string | null; view: View; detached?: boolean };
 /** 계정 하나의 탐색 기록. App이 계정이 바뀔 때 새로 만든다. */
-export type GalleryMemory = { entries: Map<string, Entry>; last: string | null; catalog: Catalog | null };
+export type GalleryMemory = {
+  entries: Map<string, Entry>; last: string | null; catalog: Catalog | null;
+  /** 선택함·테마. 계정이 바뀌어 메모리를 새로 만들면 함께 버려진다(명세 §3.2-4) */
+  selection: Selection;
+};
 
-export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null });
+export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null, selection: emptySelection() });
 
 const FIRST: View = {
   text: '', category: null, kinds: [], widths: [], states: [], editable: [], sort: 'rank',
-  detail: null, scroll: 0, focus: null,
+  detail: null, bag: false, scroll: 0, focus: null,
 };
 const NO_FILTER = { kinds: [], widths: [], states: [], editable: [] };
 
@@ -78,14 +87,19 @@ const meta = (i: Item) =>
 
 export type ImportRequest = (item: Item, width: number, trigger: HTMLElement) => void;
 
-function Detail({ item, all, headRef, onImport }: {
+type PickState = 'none' | 'picked' | 'needed';
+
+function Detail({ item, all, headRef, onImport, pick, onPick }: {
   item: Item; all: Item[]; headRef: React.RefObject<HTMLHeadingElement | null>; onImport: ImportRequest;
+  pick: PickState; onPick: () => void;
 }) {
   // 설명 전용(동작)은 원본이 없어 미리보기·가져오기를 두지 않는다
   const framed = item.kind === 'screen' || item.kind === 'part';
   const [width, setWidth] = useState(item.widths?.[0] ?? 0);
   const [ready, setReady] = useState(false);
   const needs = item.requires.map((r) => all.find((i) => i.id === r.id)?.title).filter(Boolean);
+  const titleOf = (r: { id: string }) => all.find((i) => i.id === r.id)?.title ?? r.id;
+  const pattern = item.kind === 'pattern';
   const rows: [string, string | undefined][] = [
     ['제작자', item.author],
     ['사용 조건', item.license],
@@ -95,6 +109,9 @@ function Detail({ item, all, headRef, onImport }: {
     ['상태', item.states?.map((s) => STATE_LABEL[s]).join(', ')],
     ['태그', item.tags.join(', ')],
     ['함께 필요', needs.join(', ')],
+    ['테마', item.presetRefs?.map(titleOf).join(', ')],
+    ['기본 테마', item.defaultPreset ? titleOf(item.defaultPreset) : undefined],
+    ['슬롯', item.slots?.map((s) => (SLOT_LABEL[s.type] ?? s.type) + (s.required ? '(필수)' : '')).join(', ')],
     ['적용 대상', item.appliesTo?.map((t) => SLOT_LABEL[t] ?? t).join(', ')],
     ['언제', item.trigger],
     ['동작', item.behavior],
@@ -105,6 +122,11 @@ function Detail({ item, all, headRef, onImport }: {
     <article className="tpl-detail" data-layout-ignore="G1: 본문 세로 스크롤 아래로 이어지는 상세">
       <div className="tpl-detail-head">
         <h2 ref={headRef} tabIndex={-1} data-align-group="tpl-detail-head:center-y">{item.title}</h2>
+        <button className="tpl-pick-toggle" aria-pressed={pick !== 'none'} aria-disabled={pick === 'needed'}
+          data-align-group="tpl-detail-head:center-y" onClick={onPick}
+          title={pick === 'needed' ? '다른 후보에 함께 필요해서 담겨 있어요' : undefined}>
+          {pick === 'none' ? (pattern ? '조합에 추가' : '후보에 담기') : pick === 'needed' ? '✓ 함께 필요함' : pattern ? '✓ 조합에 추가됨' : '✓ 후보에 담음'}
+        </button>
         {framed && (
           <button className="tpl-import" disabled={!ready} data-align-group="tpl-detail-head:center-y"
             onClick={(ev) => onImport(item, width, ev.currentTarget)}>
@@ -141,6 +163,8 @@ export function Gallery({ memory, onHome, onImport }: {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [panel, setPanel] = useState(false);
+  /** 선택이 바뀌었을 때 스크린 리더에게 읽어 줄 문장(aria-live) */
+  const [note, setNote] = useState('');
   const box = useRef<HTMLElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
     results = useRef<HTMLParagraphElement>(null),
@@ -189,6 +213,17 @@ export function Gallery({ memory, onHome, onImport }: {
   const shown = filterCatalog(all, view);
   const total = filterCatalog(all, FIRST).length;
   const inDetail = !!detail;
+  const inBag = !detail && view.bag;
+  const selection = memory.selection;
+  const resolved: Resolved = resolveSelection(selection, all);
+  const neededKeys = new Set(resolved.needed.map((n) => refKey(n.item)));
+  const pickOf = (i: Item): PickState =>
+    selection.picks.some((r) => r.id === i.id && r.version === i.version) ? 'picked' : neededKeys.has(refKey(i)) ? 'needed' : 'none';
+  const commit = (change: Change) => {
+    memory.selection = change.sel;
+    if (change.note) setNote(change.note);
+    setTick((n) => n + 1);
+  };
 
   // 항목이 바뀌면 그때의 스크롤과 초점을 돌려놓는다. 목록을 다 읽기 전에는 기다린다.
   useLayoutEffect(() => {
@@ -197,7 +232,7 @@ export function Gallery({ memory, onHome, onImport }: {
     if (box.current) box.current.scrollTop = view.scroll;
     if (!moved.current) return;
     moved.current = false;
-    if (inDetail) heading.current?.focus({ preventScroll: true });
+    if (inDetail || inBag) heading.current?.focus({ preventScroll: true });
     else if (view.focus) (cardRefs.current.get(view.focus) ?? results.current)?.focus({ preventScroll: true });
   }, [id, catalog]);
 
@@ -217,17 +252,23 @@ export function Gallery({ memory, onHome, onImport }: {
     setId(next);
   }
   const chooseCategory = (category: string | null) => {
-    if (inDetail || view.category !== category) push({ category, detail: null, scroll: 0, focus: null });
+    if (inDetail || inBag || view.category !== category) push({ category, detail: null, bag: false, scroll: 0, focus: null });
   };
   /** 경로의 분류: 바로 앞이 그 목록이면 뒤로 가고, 아니면 같은 조건의 목록을 쌓는다 */
   const toList = (category: string | null) => {
     const prev = entry.prev ? memory.entries.get(entry.prev)?.view : null;
-    if (inDetail && prev && !prev.detail && prev.category === category) window.history.back();
+    if ((inDetail || inBag) && prev && !prev.detail && !prev.bag && prev.category === category) window.history.back();
     else chooseCategory(category);
   };
   const openItem = (item: Item) => {
     update({ focus: item.id, scroll: box.current?.scrollTop ?? entry.view.scroll });
-    push({ detail: item.id, scroll: 0 });
+    push({ detail: item.id, bag: false, scroll: 0 });
+  };
+  /** 선택함 본문. 이미 열려 있으면 그대로 둔다 */
+  const openBag = () => {
+    if (inBag) return;
+    update({ scroll: box.current?.scrollTop ?? entry.view.scroll });
+    push({ bag: true, detail: null, scroll: 0, focus: null });
   };
   const reload = () => {
     memory.catalog = null;
@@ -282,11 +323,12 @@ export function Gallery({ memory, onHome, onImport }: {
           <ol data-align-group="tpl-path:center-y">
             <li>템플릿</li>
             <li>
-              <button aria-current={!detail && !view.category ? 'page' : undefined} onClick={() => toList(null)}>
+              <button aria-current={!detail && !inBag && !view.category ? 'page' : undefined} onClick={() => toList(null)}>
                 전체
               </button>
             </li>
-            {(detail?.category ?? view.category) && (
+            {inBag && <li aria-current="page"><span>선택함</span></li>}
+            {!inBag && (detail?.category ?? view.category) && (
               <li>
                 <button aria-current={!detail ? 'page' : undefined} onClick={() => toList(detail?.category ?? view.category)}>
                   {detail?.category ?? view.category}
@@ -302,19 +344,26 @@ export function Gallery({ memory, onHome, onImport }: {
             )}
           </ol>
         </nav>
+        <div className="tpl-bar-end">
         <div role="search">
           <label className="home-search" data-align-group="tpl-path:center-y">
             <Svg small>{Icon.search}</Svg>
             <input type="search" aria-label="템플릿 검색" placeholder="템플릿 검색" value={view.text}
               onChange={(ev) => {
-                if (inDetail) push({ text: ev.target.value, detail: null, scroll: 0, focus: null });
+                if (inDetail || inBag) push({ text: ev.target.value, detail: null, bag: false, scroll: 0, focus: null });
                 else update({ text: ev.target.value });
                 moved.current = false;
               }} />
           </label>
         </div>
+          <button className="tpl-bag-chip" aria-current={inBag ? 'page' : undefined} data-align-group="tpl-path:center-y"
+            aria-label={'선택함 ' + selection.picks.length + '개'} onClick={openBag}>
+            선택함 <b>{selection.picks.length}</b>
+          </button>
+        </div>
       </div>
       <h1 id="templates-title" tabIndex={-1}>템플릿</h1>
+      <p className="tpl-sr" aria-live="polite" aria-atomic="true">{note}</p>
 
       {failed ? (
         <div className="home-empty" role="alert">
@@ -334,7 +383,18 @@ export function Gallery({ memory, onHome, onImport }: {
           </ul>
         </>
       ) : detail ? (
-        <Detail key={detail.id} item={detail} all={all} headRef={heading} onImport={onImport} />
+        <Detail key={detail.id} item={detail} all={all} headRef={heading} onImport={onImport}
+          pick={pickOf(detail)} onPick={() => commit(togglePick(selection, detail, all))} />
+      ) : inBag ? (
+        <SelectionPanel
+          resolved={resolved}
+          headRef={heading}
+          onOpen={openItem}
+          onRemove={(item) => commit(togglePick(selection, item, all))}
+          onDropLost={(ref) => commit(dropPick(selection, ref, all))}
+          onTheme={(theme) => commit(chooseTheme(selection, theme, all))}
+          onFind={() => toList(null)}
+        />
       ) : (
         <>
           {catalog.dropped > 0 && (
@@ -402,7 +462,14 @@ export function Gallery({ memory, onHome, onImport }: {
             <ul className="tpl-grid" aria-label="템플릿 목록" data-layout-ignore="G1: 본문 세로 스크롤 아래로 이어지는 목록">
               {shown.map((i) => (
                 <li key={i.id} className="tpl-card" data-align-group="tpl-grid:top,bottom,width">
-                  <button
+                  <button role="checkbox" className="tpl-pick" aria-checked={pickOf(i) !== 'none'}
+                    aria-disabled={pickOf(i) === 'needed'} aria-label={i.title + (i.kind === 'pattern' ? ' 조합에 추가' : ' 후보에 담기')}
+                    title={pickOf(i) === 'none' ? (i.kind === 'pattern' ? '조합에 추가' : '후보에 담기')
+                      : pickOf(i) === 'needed' ? '다른 후보에 함께 필요해서 담겨 있어요' : '후보에서 빼기'}
+                    onClick={() => commit(togglePick(selection, i, all))}>
+                    {pickOf(i) === 'none' ? '+' : '✓'}
+                  </button>
+                  <button className="tpl-open"
                     ref={(el) => {
                       if (el) cardRefs.current.set(i.id, el);
                       else cardRefs.current.delete(i.id);

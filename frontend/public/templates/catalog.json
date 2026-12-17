@@ -46,9 +46,84 @@
         "empty",
         "error"
       ],
-      "slots": [],
-      "presetRefs": [],
-      "defaultPreset": null
+      "slots": [
+        {
+          "key": "search",
+          "type": "search",
+          "required": true,
+          "allowed": [
+            {
+              "id": "search-bar",
+              "version": 1
+            }
+          ],
+          "defaultRef": {
+            "id": "search-bar",
+            "version": 1
+          },
+          "patternRefs": [
+            {
+              "id": "error-retry",
+              "version": 1
+            }
+          ]
+        },
+        {
+          "key": "list",
+          "type": "list",
+          "required": true,
+          "allowed": [
+            {
+              "id": "data-table",
+              "version": 1
+            },
+            {
+              "id": "card-list",
+              "version": 1
+            }
+          ],
+          "defaultRef": {
+            "id": "data-table",
+            "version": 1
+          },
+          "patternRefs": [
+            {
+              "id": "loading-skeleton",
+              "version": 1
+            },
+            {
+              "id": "empty-result",
+              "version": 1
+            },
+            {
+              "id": "error-retry",
+              "version": 1
+            }
+          ]
+        }
+      ],
+      "presetRefs": [
+        {
+          "id": "minimal-saas",
+          "version": 1
+        },
+        {
+          "id": "warm-editorial",
+          "version": 1
+        },
+        {
+          "id": "cool-mineral",
+          "version": 1
+        },
+        {
+          "id": "vibrant-bento",
+          "version": 1
+        }
+      ],
+      "defaultPreset": {
+        "id": "minimal-saas",
+        "version": 1
+      }
     },
     {
       "id": "reservation-list",
@@ -94,9 +169,84 @@
         "empty",
         "error"
       ],
-      "slots": [],
-      "presetRefs": [],
-      "defaultPreset": null
+      "slots": [
+        {
+          "key": "search",
+          "type": "search",
+          "required": true,
+          "allowed": [
+            {
+              "id": "search-bar",
+              "version": 1
+            }
+          ],
+          "defaultRef": {
+            "id": "search-bar",
+            "version": 1
+          },
+          "patternRefs": [
+            {
+              "id": "error-retry",
+              "version": 1
+            }
+          ]
+        },
+        {
+          "key": "list",
+          "type": "list",
+          "required": true,
+          "allowed": [
+            {
+              "id": "data-table",
+              "version": 1
+            },
+            {
+              "id": "card-list",
+              "version": 1
+            }
+          ],
+          "defaultRef": {
+            "id": "data-table",
+            "version": 1
+          },
+          "patternRefs": [
+            {
+              "id": "loading-skeleton",
+              "version": 1
+            },
+            {
+              "id": "empty-result",
+              "version": 1
+            },
+            {
+              "id": "error-retry",
+              "version": 1
+            }
+          ]
+        }
+      ],
+      "presetRefs": [
+        {
+          "id": "minimal-saas",
+          "version": 1
+        },
+        {
+          "id": "warm-editorial",
+          "version": 1
+        },
+        {
+          "id": "cool-mineral",
+          "version": 1
+        },
+        {
+          "id": "vibrant-bento",
+          "version": 1
+        }
+      ],
+      "defaultPreset": {
+        "id": "minimal-saas",
+        "version": 1
+      }
     },
     {
       "id": "service-landing",
@@ -126,8 +276,28 @@
         "default"
       ],
       "slots": [],
-      "presetRefs": [],
-      "defaultPreset": null
+      "presetRefs": [
+        {
+          "id": "minimal-saas",
+          "version": 1
+        },
+        {
+          "id": "warm-editorial",
+          "version": 1
+        },
+        {
+          "id": "cool-mineral",
+          "version": 1
+        },
+        {
+          "id": "vibrant-bento",
+          "version": 1
+        }
+      ],
+      "defaultPreset": {
+        "id": "warm-editorial",
+        "version": 1
+      }
     },
     {
       "id": "help-document",
@@ -156,8 +326,28 @@
         "default"
       ],
       "slots": [],
-      "presetRefs": [],
-      "defaultPreset": null
+      "presetRefs": [
+        {
+          "id": "minimal-saas",
+          "version": 1
+        },
+        {
+          "id": "warm-editorial",
+          "version": 1
+        },
+        {
+          "id": "cool-mineral",
+          "version": 1
+        },
+        {
+          "id": "vibrant-bento",
+          "version": 1
+        }
+      ],
+      "defaultPreset": {
+        "id": "minimal-saas",
+        "version": 1
+      }
     },
     {
       "id": "mobile-checkout",
@@ -188,8 +378,28 @@
         "error"
       ],
       "slots": [],
-      "presetRefs": [],
-      "defaultPreset": null
+      "presetRefs": [
+        {
+          "id": "minimal-saas",
+          "version": 1
+        },
+        {
+          "id": "warm-editorial",
+          "version": 1
+        },
+        {
+          "id": "cool-mineral",
+          "version": 1
+        },
+        {
+          "id": "vibrant-bento",
+          "version": 1
+        }
+      ],
+      "defaultPreset": {
+        "id": "minimal-saas",
+        "version": 1
+      }
     },
     {
       "id": "search-bar",
@@ -218,7 +428,24 @@
       "states": [
         "default"
       ],
-      "presetRefs": []
+      "presetRefs": [
+        {
+          "id": "minimal-saas",
+          "version": 1
+        },
+        {
+          "id": "warm-editorial",
+          "version": 1
+        },
+        {
+          "id": "cool-mineral",
+          "version": 1
+        },
+        {
+          "id": "vibrant-bento",
+          "version": 1
+        }
+      ]
     },
     {
       "id": "data-table",
@@ -249,7 +476,24 @@
         "empty",
         "error"
       ],
-      "presetRefs": []
+      "presetRefs": [
+        {
+          "id": "minimal-saas",
+          "version": 1
+        },
+        {
+          "id": "warm-editorial",
+          "version": 1
+        },
+        {
+          "id": "cool-mineral",
+          "version": 1
+        },
+        {
+          "id": "vibrant-bento",
+          "version": 1
+        }
+      ]
     },
     {
       "id": "card-list",
@@ -279,7 +523,24 @@
         "default",
         "empty"
       ],
-      "presetRefs": []
+      "presetRefs": [
+        {
+          "id": "minimal-saas",
+          "version": 1
+        },
+        {
+          "id": "warm-editorial",
+          "version": 1
+        },
+        {
+          "id": "cool-mineral",
+          "version": 1
+        },
+        {
+          "id": "vibrant-bento",
+          "version": 1
+        }
+      ]
     },
     {
       "id": "loading-skeleton",
@@ -356,6 +617,317 @@
       "behavior": "무엇이 안 됐는지 알리고 다시 시도 버튼을 줘요.",
       "stateRules": "다시 시도하는 동안 버튼을 잠그고 입력은 남겨요.",
       "accessibility": "알림 역할로 읽히고 버튼에 초점을 옮길 수 있어요."
+    },
+    {
+      "id": "minimal-saas",
+      "version": 1,
+      "kind": "preset",
+      "title": "Minimal SaaS",
+      "author": "drawyourhtml",
+      "license": "자체 제작",
+      "category": "테마",
+      "tags": [
+        "깔끔",
+        "업무"
+      ],
+      "rank": 1,
+      "updatedAt": "2026-12-17T00:00:00Z",
+      "summary": "흰 바탕에 파란 강조. 업무용 표와 폼에 맞는 차분한 테마",
+      "requires": [],
+      "excludes": [],
+      "light": {
+        "bg1": "#ffffff",
+        "bg2": "#f6f7f9",
+        "bg3": "#eceef2",
+        "text1": "#111827",
+        "text2": "#4b5563",
+        "text3": "#6b7280",
+        "line1": "#e5e7eb",
+        "line2": "#d1d5db",
+        "accent": "#2563eb",
+        "accent2": "#1d4ed8",
+        "success": "#15803d",
+        "warning": "#b45309",
+        "error": "#b91c1c"
+      },
+      "dark": {
+        "bg1": "#0b0f19",
+        "bg2": "#111827",
+        "bg3": "#1f2937",
+        "text1": "#f9fafb",
+        "text2": "#d1d5db",
+        "text3": "#9ca3af",
+        "line1": "#1f2937",
+        "line2": "#374151",
+        "accent": "#60a5fa",
+        "accent2": "#3b82f6",
+        "success": "#4ade80",
+        "warning": "#fbbf24",
+        "error": "#f87171"
+      },
+      "typeScale": {
+        "headingFont": "sans",
+        "bodyFont": "sans",
+        "monoFont": "mono",
+        "minSize": 12,
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "spacing": {
+        "unit": 4,
+        "scale": [
+          4,
+          8,
+          12,
+          16,
+          24,
+          32
+        ]
+      },
+      "radius": {
+        "sm": 4,
+        "md": 6,
+        "lg": 8,
+        "pill": 9999
+      },
+      "elevation": "soft",
+      "border": {
+        "thin": 1,
+        "thick": 2
+      }
+    },
+    {
+      "id": "warm-editorial",
+      "version": 1,
+      "kind": "preset",
+      "title": "Warm Editorial",
+      "author": "drawyourhtml",
+      "license": "자체 제작",
+      "category": "테마",
+      "tags": [
+        "따뜻함",
+        "글"
+      ],
+      "rank": 2,
+      "updatedAt": "2026-12-17T00:00:00Z",
+      "summary": "따뜻한 종이색과 세리프 제목. 읽을거리와 소개 화면에 맞는 테마",
+      "requires": [],
+      "excludes": [],
+      "light": {
+        "bg1": "#fbf7f0",
+        "bg2": "#f3ece0",
+        "bg3": "#e8dfcf",
+        "text1": "#2b2118",
+        "text2": "#5a4a3a",
+        "text3": "#7a6a58",
+        "line1": "#e2d8c6",
+        "line2": "#cdbfa6",
+        "accent": "#b4531f",
+        "accent2": "#8a3d14",
+        "success": "#3f7a3a",
+        "warning": "#a86a00",
+        "error": "#a3322a"
+      },
+      "dark": {
+        "bg1": "#1c1712",
+        "bg2": "#261f18",
+        "bg3": "#322a21",
+        "text1": "#f5ecde",
+        "text2": "#d6c8b2",
+        "text3": "#a99a82",
+        "line1": "#3a3128",
+        "line2": "#4d4235",
+        "accent": "#e58a52",
+        "accent2": "#f0a778",
+        "success": "#8cc47f",
+        "warning": "#e3b04b",
+        "error": "#e8837a"
+      },
+      "typeScale": {
+        "headingFont": "serif",
+        "bodyFont": "sans",
+        "monoFont": "mono",
+        "minSize": 13,
+        "lineHeight": 1.6,
+        "letterSpacing": 0
+      },
+      "spacing": {
+        "unit": 4,
+        "scale": [
+          4,
+          8,
+          12,
+          16,
+          24,
+          32
+        ]
+      },
+      "radius": {
+        "sm": 2,
+        "md": 4,
+        "lg": 6,
+        "pill": 9999
+      },
+      "elevation": "none",
+      "border": {
+        "thin": 1,
+        "thick": 2
+      }
+    },
+    {
+      "id": "cool-mineral",
+      "version": 1,
+      "kind": "preset",
+      "title": "Cool Mineral Block",
+      "author": "drawyourhtml",
+      "license": "자체 제작",
+      "category": "테마",
+      "tags": [
+        "차분함",
+        "블록"
+      ],
+      "rank": 3,
+      "updatedAt": "2026-12-17T00:00:00Z",
+      "summary": "청록 계열 블록과 또렷한 선. 데이터가 많은 화면에 맞는 테마",
+      "requires": [],
+      "excludes": [],
+      "light": {
+        "bg1": "#f4f8f8",
+        "bg2": "#e6eeee",
+        "bg3": "#d5e2e2",
+        "text1": "#12292b",
+        "text2": "#34504f",
+        "text3": "#547071",
+        "line1": "#c9d8d8",
+        "line2": "#aebfbf",
+        "accent": "#0f766e",
+        "accent2": "#115e59",
+        "success": "#15803d",
+        "warning": "#a16207",
+        "error": "#b42318"
+      },
+      "dark": {
+        "bg1": "#0c1a1b",
+        "bg2": "#122426",
+        "bg3": "#1a3235",
+        "text1": "#e6f4f3",
+        "text2": "#b7d3d1",
+        "text3": "#86a8a6",
+        "line1": "#1f3b3e",
+        "line2": "#2c4f53",
+        "accent": "#2dd4bf",
+        "accent2": "#5eead4",
+        "success": "#4ade80",
+        "warning": "#facc15",
+        "error": "#fb7185"
+      },
+      "typeScale": {
+        "headingFont": "sans",
+        "bodyFont": "sans",
+        "monoFont": "mono",
+        "minSize": 12,
+        "lineHeight": 1.45,
+        "letterSpacing": 0
+      },
+      "spacing": {
+        "unit": 4,
+        "scale": [
+          4,
+          8,
+          12,
+          16,
+          24,
+          32
+        ]
+      },
+      "radius": {
+        "sm": 0,
+        "md": 2,
+        "lg": 4,
+        "pill": 9999
+      },
+      "elevation": "none",
+      "border": {
+        "thin": 1,
+        "thick": 2
+      }
+    },
+    {
+      "id": "vibrant-bento",
+      "version": 1,
+      "kind": "preset",
+      "title": "Vibrant Bento",
+      "author": "drawyourhtml",
+      "license": "자체 제작",
+      "category": "테마",
+      "tags": [
+        "선명함",
+        "카드"
+      ],
+      "rank": 4,
+      "updatedAt": "2026-12-17T00:00:00Z",
+      "summary": "보라·분홍 강조와 큰 둥근 카드. 랜딩과 소개 화면에 맞는 테마",
+      "requires": [],
+      "excludes": [],
+      "light": {
+        "bg1": "#fffaf5",
+        "bg2": "#fff0e0",
+        "bg3": "#ffe1c7",
+        "text1": "#1f1147",
+        "text2": "#44356f",
+        "text3": "#6a5c91",
+        "line1": "#f0d9c2",
+        "line2": "#deb98f",
+        "accent": "#7c3aed",
+        "accent2": "#db2777",
+        "success": "#16a34a",
+        "warning": "#d97706",
+        "error": "#dc2626"
+      },
+      "dark": {
+        "bg1": "#130b2e",
+        "bg2": "#1c1245",
+        "bg3": "#2a1b63",
+        "text1": "#fdf7ff",
+        "text2": "#d9ccf5",
+        "text3": "#a898d6",
+        "line1": "#33236f",
+        "line2": "#4a3894",
+        "accent": "#a78bfa",
+        "accent2": "#f472b6",
+        "success": "#4ade80",
+        "warning": "#fbbf24",
+        "error": "#f87171"
+      },
+      "typeScale": {
+        "headingFont": "sans",
+        "bodyFont": "sans",
+        "monoFont": "mono",
+        "minSize": 13,
+        "lineHeight": 1.5,
+        "letterSpacing": -0.01
+      },
+      "spacing": {
+        "unit": 8,
+        "scale": [
+          8,
+          16,
+          24,
+          32,
+          48
+        ]
+      },
+      "radius": {
+        "sm": 8,
+        "md": 12,
+        "lg": 20,
+        "pill": 9999
+      },
+      "elevation": "raised",
+      "border": {
+        "thin": 1,
+        "thick": 3
+      }
     }
   ]
 }
