@@ -58,7 +58,9 @@ function comboIssue(screen: Cand, cands: Cand[]): string | null {
     if (c && !c.ok) return `함께 필요한 ${c.item.title}: ${c.why}`;
   }
   for (const slot of screen.item.slots ?? []) {
-    if (!slot.allowed.some((a) => by.get(refKey(a))?.ok)) return `${slot.key} 자리에 쓸 수 있는 부품이 후보에 없어요`;
+    if ((slot.required || slot.defaultRef) && !slot.allowed.some((a) => by.get(refKey(a))?.ok)) {
+      return `${slot.key} 자리에 쓸 수 있는 부품이 후보에 없어요`;
+    }
   }
   return null;
 }
@@ -483,9 +485,9 @@ function check(raw: string, ctx: ValidateContext): Verdict {
   };
 }
 
-/** 이 선택(rev)에서 받은 기획 확정본만 초안을 잠근다. 선택이 바뀌었으면 null */
-export const lockFor = (plan: Accepted | undefined, rev: number): Accepted | null =>
-  plan && plan.phase === 'plan' && plan.rev === rev ? plan : null;
+/** 이 선택(rev)·폭에서 받은 기획 확정본만 초안을 잠근다. 선택이나 폭이 바뀌었으면 null */
+export const lockFor = (plan: Accepted | undefined, rev: number, width?: number | null): Accepted | null =>
+  plan && plan.phase === 'plan' && plan.rev === rev && (width === undefined || plan.width === width) ? plan : null;
 
 /** 탭 메모리(GalleryMemory.brief). 계정이 바뀌면 메모리와 함께 버려진다(명세 §3.2-4) */
 export type BriefMemory = {

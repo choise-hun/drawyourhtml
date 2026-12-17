@@ -53,7 +53,7 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
   const problems = inputProblems(input);
   const request = freshRequest(memory, selection.rev, width);
   const staleCopy = !!memory.request && !request;
-  const plan = lockFor(memory.accepted.plan, selection.rev);
+  const plan = lockFor(memory.accepted.plan, selection.rev, width);
   const accepted = memory.accepted[input.phase]?.rev === selection.rev ? memory.accepted[input.phase]! : null;
   const sync = () => {
     setTick((n) => n + 1);

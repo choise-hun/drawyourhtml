@@ -166,6 +166,10 @@ test('TPL V8 폭을 바꾸면 이전 복사본은 무효이고, 초안은 확정
   await expect(dialog(page).getByText('응답이 통과했어요')).toBeVisible();
   await dialog(page).getByRole('radio', { name: '390px' }).check();
   await expect(dialog(page).getByLabel('복사한 요청 전문')).toHaveCount(0);
+  // 1280px에서 확정한 기획은 390px 초안에 잠기지 않는다(390px에서는 다른 화면이 가능)
+  await dialog(page).getByRole('group', { name: '요청 단계' }).getByRole('button', { name: '초안' }).click();
+  await expect(dialog(page).getByText('확정한 기획이 없어서 같은 선택 검사를 먼저 해요')).toBeVisible();
+  await dialog(page).getByRole('group', { name: '요청 단계' }).getByRole('button', { name: '기획' }).click();
   await dialog(page).getByRole('radio', { name: '1280px' }).check();
   // 폭이 복사한 때와 같아지면 같은 요청이라 다시 유효하다(선택 rev는 되돌아가지 않으므로 선택 변경은 되살리지 못한다)
   await expect(dialog(page).getByLabel('복사한 요청 전문')).toHaveValue(new RegExp(plan.requestId));

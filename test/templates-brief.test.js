@@ -115,6 +115,10 @@ test('V8 요청 차단: 슬롯에 쓸 수 있는 부품이 후보에 없으면 �
   assert.deepEqual(t.B.blockers(t.resolved, 1280, t.resolved.theme), []);
   const out = t.B.blockers(t.resolved, 390, t.resolved.theme);
   assert.match(out.join('\n'), /주문 목록: extra 자리에 쓸 수 있는 부품이 후보에 없어요/);
+  // 필수·기본 부품이 없는 선택 슬롯은 후보에 부품이 없어도 조합을 막지 않는다
+  screen.slots = [{ key: 'extra', type: 'search', required: false, allowed: [ref('search-bar')], defaultRef: null, patternRefs: [] }];
+  const opt = await setup({ raw, picks: ['order-list', 'search-bar'] });
+  assert.deepEqual(opt.B.blockers(opt.resolved, 390, opt.resolved.theme), []);
 });
 
 test('V8 정상 응답은 통과하고, 코드 펜스로 감싼 JSON도 받는다', async () => {
@@ -245,6 +249,8 @@ test('V8 초안은 확정한 기획을 고정한다: 다르면 LOCKED_CHOICE, �
   const plan = await setup();
   const accepted = run(plan, good()).choice;
   assert.equal(plan.B.lockFor(accepted, plan.sel.rev), accepted);
+  assert.equal(plan.B.lockFor(accepted, plan.sel.rev, 1280), accepted);
+  assert.equal(plan.B.lockFor(accepted, plan.sel.rev, 390), null, '폭이 바뀌면 잠그지 않는다');
   assert.equal(plan.B.lockFor(accepted, plan.sel.rev + 1), null, '선택이 바뀌면 잠그지 않는다');
   assert.equal(plan.B.lockFor(undefined, plan.sel.rev), null);
   const draft = (over = {}, sel = {}) => good({ phase: 'draft', ...over }, sel);
