@@ -2,6 +2,7 @@
 // 요청(dyh.brief/v1)은 선택함의 담은 후보 안에서만 고르게 하고, 응답(dyh.choice/v1)은 앱이 검증한 뒤에만 받아들인다.
 // 검증이 실패하면 호출한 쪽의 기존 조합(Accepted)은 건드리지 않는다. 응답의 HTML·CSS·스크립트는 어디서도 실행·삽입하지 않는다.
 import { refKey, type Item, type Ref } from './catalog';
+import type { CopyKey } from './compose';
 import type { Resolved, Selection } from './selection';
 
 export type Phase = 'plan' | 'draft';
@@ -63,6 +64,21 @@ function comboIssue(screen: Cand, cands: Cand[]): string | null {
     }
   }
   return null;
+}
+
+/** 응답을 받기 전의 미리보기: 슬롯마다 기본 부품(못 쓰면 쓸 수 있는 첫 부품). 조합이 안 되면 이유를 준다 */
+export function starterParts(r: Resolved, screen: Item, width: number, theme: Item): { parts: Record<string, Item> } | { why: string } {
+  const cands = candidatesOf(r, width, theme);
+  const why = comboIssue(cands.find((c) => refKey(c.item) === refKey(screen))!, cands);
+  if (why) return { why };
+  const ok = new Map(cands.filter((c) => c.ok).map((c) => [refKey(c.item), c.item]));
+  const parts: Record<string, Item> = {};
+  for (const slot of screen.slots ?? []) {
+    if (!slot.required && !slot.defaultRef) continue;
+    const at = [...(slot.defaultRef ? [slot.defaultRef] : []), ...slot.allowed].find((a) => ok.has(refKey(a)));
+    if (at) parts[slot.key] = ok.get(refKey(at))!;
+  }
+  return { parts };
 }
 
 /** 폭을 고를 수 있는 값: 담은 화면이 지원하는 폭의 합집합, 큰 폭부터 */
@@ -146,11 +162,14 @@ const refOf = (i: Ref): Ref => ({ id: i.id, version: i.version });
 export function buildBrief(
   input: BriefInput, r: Resolved, theme: Item, rev: number, catalogVersion: number, locked: Accepted | null,
   requestId: string = crypto.randomUUID(),
+  /** 원본이 선언한 문구. 초안 요청에만 담는다(기획은 문구를 비운다) */
+  copyOf: (item: Item) => CopyKey[] = () => [],
 ): BriefRequest {
   const width = input.width!;
   const cands = candidatesOf(r, width, theme);
   const okKeys = new Set(cands.filter((c) => c.ok).map((c) => refKey(c.item)));
   const titleOf = new Map(cands.map((c) => [refKey(c.item), c.item.title]));
+  const copy = (c: Cand) => (input.phase === 'draft' ? { copy: copyOf(c.item) } : {});
   const row = (c: Cand) => ({
     ref: refOf(c.item), title: c.item.title, summary: c.item.summary, usable: c.ok, ...(c.ok ? {} : { unusableReason: c.why }),
     requires: c.item.requires.map((q) => ({ ...refOf(q), title: titleOf.get(refKey(q)) ?? null })),
@@ -171,7 +190,7 @@ export function buildBrief(
     },
     candidates: {
       screens: cands.filter((c) => c.item.kind === 'screen').map((c) => ({
-        ...row(c), states: c.item.states, widths: c.item.widths,
+        ...row(c), states: c.item.states, widths: c.item.widths, ...copy(c),
         slots: (c.item.slots ?? []).map((s) => ({
           key: s.key, type: s.type, required: s.required, defaultRef: s.defaultRef,
           allowed: s.allowed.filter((a) => okKeys.has(refKey(a))).map(refOf),
@@ -179,7 +198,7 @@ export function buildBrief(
         })),
       })),
       parts: cands.filter((c) => c.item.kind === 'part').map((c) => ({
-        ...row(c), slotType: c.item.slotType, states: c.item.states, widths: c.item.widths,
+        ...row(c), slotType: c.item.slotType, states: c.item.states, widths: c.item.widths, ...copy(c),
       })),
       patterns: cands.filter((c) => c.item.kind === 'pattern').map((c) => ({
         ...row(c), appliesTo: c.item.appliesTo, trigger: c.item.trigger, behavior: c.item.behavior,
@@ -201,7 +220,7 @@ export function buildBrief(
         screen: '{ id, version }', preset: '요청의 preset.ref',
         slots: '{ 슬롯key: { id, version } } — 모든 필수 슬롯과 기본 부품이 있는 슬롯을 적는다',
         patterns: '[{ id, version }]',
-        copy: input.phase === 'plan' ? '{} (기획에서는 비운다)' : '{ 문구key: 평문 1~200자 }',
+        copy: input.phase === 'plan' ? '{} (기획에서는 비운다)' : '{ 문구key: 평문 1~200자 } — 고른 화면의 copy에 있는 key만. slot이 적힌 key는 그 슬롯에 defaultRef를 쓸 때만, 다른 부품을 쓰면 그 부품의 copy key를 쓴다. 적지 않으면 원문(text)을 유지한다',
         alternatives: `[{ ref: { id, version }, reason: 평문 1~${NOTE_MAX}자 }] — 배제한 화면`,
         proposedAdditions: `[{ area, description, reason }] 각 평문 1~${NOTE_MAX}자. 없으면 []`,
       },
@@ -338,6 +357,8 @@ export type ValidateContext = {
   resolved: Resolved;
   theme: Item | null;
   catalogVersion: number;
+  /** 부품을 끼운 화면에 실제로 있는 문구 키(compose.ts copyKeysOf). 초안에 문구가 있을 때만 부른다 */
+  copyKeys: (screen: Item, parts: Record<string, Item>) => string[];
 };
 
 /** 명세 §4.1 검증 순서. 실패해도 기존 조합은 호출한 쪽이 그대로 둔다. */
@@ -391,7 +412,7 @@ function check(raw: string, ctx: ValidateContext): Verdict {
   // 슬롯: 허용 목록·필수값. 선택은 기본 부품도 명시한다
   const slotsIn = obj(sel.slots, 'selection.slots', Object.keys(isObj(sel.slots) ? sel.slots : {}));
   const defs = new Map((screen.slots ?? []).map((s) => [s.key, s]));
-  const slots: Record<string, Ref> = {};
+  const slots: Record<string, Ref> = {}, parts: Record<string, Item> = {};
   const picked: Item[] = [screen];
   for (const key of Object.keys(slotsIn)) {
     const def = defs.get(key);
@@ -401,6 +422,7 @@ function check(raw: string, ctx: ValidateContext): Verdict {
     if (!def!.allowed.some((a) => same(a, ref)))
       bad('SLOT_MISMATCH', `selection.slots.${key}: 받은 ${label(ref)}`, `허용: ${def!.allowed.filter((a) => okBy.has(refKey(a))).map(label).join(', ')}`);
     slots[key] = ref;
+    parts[key] = part;
     picked.push(part);
   }
   for (const def of defs.values()) {
@@ -455,13 +477,19 @@ function check(raw: string, ctx: ValidateContext): Verdict {
     alternatives.push({ ref, reason: plain(o.reason, `selection.alternatives[${n}].reason`, NOTE_MAX) });
   });
 
-  // 문구: 기획은 비우고, 초안은 키 형식·길이만 본다. TODO(stub): 원본이 선언한 편집 가능 문구 키 대조는 compose.ts(TPL-2c)가 맡는다
+  // 문구: 기획은 비우고, 초안은 원본이 선언한 키만 받는다(부품을 바꾼 뒤에도 화면에 있어야 한다)
   const copyIn = obj(sel.copy, 'selection.copy', Object.keys(isObj(sel.copy) ? sel.copy : {}));
   const copy: Record<string, string> = {};
   for (const k of Object.keys(copyIn)) {
     if (req.phase === 'plan') bad('INVALID_RESPONSE', `selection.copy.${k}: 기획에서는 문구를 비워야 해요`);
     if (!/^[a-z0-9-]{1,64}$/.test(k)) bad('INVALID_RESPONSE', `selection.copy.${k}: 문구 키 형식이 달라요`);
     copy[k] = plain(copyIn[k], `selection.copy.${k}`, FIELD_MAX);
+  }
+  if (Object.keys(copy).length) {
+    const declared = ctx.copyKeys(screen, parts);
+    for (const k of Object.keys(copy)) {
+      if (!declared.includes(k)) bad('INVALID_RESPONSE', `selection.copy.${k}: 이 화면에 없는 문구 키`, `허용: ${declared.join(', ') || '없음'}`);
+    }
   }
 
   // 미지정 보완: selected는 없고 partial_fit은 1개 이상
@@ -495,11 +523,19 @@ export type BriefMemory = {
   request: BriefRequest | null;
   /** 단계별로 마지막에 통과한 조합. rev가 현재와 다르면 유효하지 않다 */
   accepted: Partial<Record<Phase, Accepted>>;
+  /** 마지막으로 통과한 단계. 미리보기와 가져오기는 이 조합을 쓴다 */
+  last: Phase | null;
   paste: string;
 };
 export const newBriefMemory = (): BriefMemory => ({
-  input: { goal: '', audience: '', primaryAction: '', width: null, phase: 'plan' }, request: null, accepted: {}, paste: '',
+  input: { goal: '', audience: '', primaryAction: '', width: null, phase: 'plan' }, request: null, accepted: {}, last: null, paste: '',
 });
+
+/** 미리보고 가져올 조합: 마지막에 통과했고 선택(rev)이 그대로인 것. 선택이 바뀌었으면 null */
+export function activeChoice(m: BriefMemory, rev: number): Accepted | null {
+  const at = m.last && m.accepted[m.last];
+  return at && at.rev === rev ? at : null;
+}
 
 /** 지금 선택·폭·단계에서 아직 쓸 수 있는 복사본. 하나라도 달라졌으면 null(명세 §2.2 마지막 행) */
 export const freshRequest = (m: BriefMemory, rev: number, width: number | null): BriefRequest | null =>

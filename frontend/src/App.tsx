@@ -32,6 +32,7 @@ import { WorkspaceNav } from './templates/WorkspaceNav';
 import { Gallery, detachGalleryEntry, newGalleryMemory } from './templates/Gallery';
 import { ImportTarget, type Target } from './templates/ImportTarget';
 import { SOURCE_INVALID, type Item } from './templates/catalog';
+import type { Combo } from './templates/compose';
 import { HistoryPanel } from './HistoryPanel';
 import { McpSettings } from './McpSettings';
 import { ImplementationRequest, type McpRead } from './templates/ImplementationRequest';
@@ -312,7 +313,7 @@ export function App() {
     [query, setQuery] = useState('');
   /** TPL-1c: 템플릿을 넣을 대상을 고르는 중. 계정이 바뀌거나 템플릿을 떠나면 버린다. */
   const [importing, setImporting] = useState<
-    { item: Item; width: number; account: string; trigger: HTMLElement; busy: boolean; error: string } | null
+    { item: Item; width: number; combo?: Combo; account: string; trigger: HTMLElement; busy: boolean; error: string } | null
   >(null);
   const templateJob = useRef<AbortController | null>(null);
   const navSearch = useRef<HTMLInputElement>(null),
@@ -1316,7 +1317,7 @@ export function App() {
     try {
       // 정제·렌더 도구는 가져올 때만 읽는다(주 번들에 넣지 않는다)
       const { prepareTemplate } = await import('./templates/importTemplate');
-      const prepared = await prepareTemplate(request.item, request.width, job.signal);
+      const prepared = await prepareTemplate(request.item, request.width, job.signal, request.combo);
       if (!live()) return;
       seq = ++navSeq.current;
       touched = true;
@@ -2743,7 +2744,7 @@ export function App() {
             ))}
         </div>
         {templates && <Gallery key={account} memory={galleryMemory} onHome={() => void goPage('home')}
-          onImport={(item, width, trigger) => setImporting({ item, width, account, trigger, busy: false, error: '' })} />}
+          onImport={(item, width, trigger, combo) => setImporting({ item, width, combo, account, trigger, busy: false, error: '' })} />}
         {importShown && s && (
           <ImportTarget item={importShown.item} width={importShown.width} projects={importTargets}
             suggested={'새 프로젝트 ' + (s.projects.length + 1)} busy={importShown.busy} error={importShown.error}

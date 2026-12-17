@@ -5,7 +5,8 @@ import { importDocument, importFile } from '../import/read';
 import { sandboxDocument } from '../import/sandbox';
 import { frameHtml, parseSpec, type ImportedDocument, type SpecPlan } from '../import/spec';
 import type { Leaf } from '../model';
-import { SOURCE_INVALID, type Item } from './catalog';
+import { SOURCE_INVALID, refKey, type Item } from './catalog';
+import { compose, type Combo } from './compose';
 
 export type Prepared = { kind: 'document'; document: ImportedDocument } | { kind: 'part'; leaves: Leaf[] };
 
@@ -22,10 +23,17 @@ export async function loadSource(item: Item, signal: AbortSignal): Promise<strin
   return text;
 }
 
-/** 편집 입력을 만든다. 모든 프레임이 준비되기 전에는 아무것도 돌려주지 않는다. */
-export async function prepareTemplate(item: Item, width: number, signal: AbortSignal): Promise<Prepared> {
+/** 조립에 쓰는 원본을 모두 다시 읽어 버전을 확인한다. 하나라도 어긋나면 만들지 않는다 */
+async function composed(combo: Combo, signal: AbortSignal) {
+  const items = [combo.screen, ...Object.values(combo.parts)];
+  return compose(combo, new Map(await Promise.all(items.map(async (i) => [refKey(i), await loadSource(i, signal)] as const))));
+}
+
+/** 편집 입력을 만든다. 모든 프레임이 준비되기 전에는 아무것도 돌려주지 않는다. combo가 있으면 조립한 화면이다(TPL-2c) */
+export async function prepareTemplate(item: Item, width: number, signal: AbortSignal, combo?: Combo): Promise<Prepared> {
   if ((item.kind !== 'screen' && item.kind !== 'part') || !item.widths?.includes(width)) throw invalid();
-  const text = await loadSource(item, signal);
+  if (combo && (refKey(combo.screen) !== refKey(item) || combo.width !== width)) throw invalid();
+  const text = combo ? await composed(combo, signal) : await loadSource(item, signal);
   const file = new File([text], item.title + '.html', { type: 'text/html' });
   try {
     if (item.kind === 'part') {

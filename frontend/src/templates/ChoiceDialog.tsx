@@ -8,18 +8,23 @@ import {
   type Accepted, type BriefInput, type BriefMemory, type Phase, type Verdict,
 } from './brief';
 import type { Resolved, Selection } from './selection';
+import type { KitState } from './useKit';
 
 const COPIED = '복사했어요. 외부 AI에 붙여 넣고, 받은 응답을 아래에 붙여 주세요.';
 const COPY_FAILED = '복사하지 못했어요. 아래 전문을 직접 선택해 복사해 주세요.';
 const KEEP = '기존에 통과한 조합은 그대로 두었어요.';
-const PHASE_LABEL: Record<Phase, string> = { plan: '기획', draft: '초안' };
+/** 미지정 항목 보완 확인(명세 §4.1 partial_fit) */
+export const ADDED = '적재 목록에 없는 항목이 있어 AI가 임시로 보완했어요 — 괜찮으신가요?';
+export const PHASE_LABEL: Record<Phase, string> = { plan: '기획', draft: '초안' };
 
-export function ChoiceDialog({ memory, resolved, selection, items, catalogVersion, returnTo, onClose, onChange }: {
+export function ChoiceDialog({ memory, resolved, selection, items, catalogVersion, source, returnTo, onClose, onChange }: {
   memory: BriefMemory;
   resolved: Resolved;
   selection: Selection;
   items: Item[];
   catalogVersion: number;
+  /** 담은 후보의 원본. 다 읽기 전이나 못 읽은 것이 있으면 요청을 만들지 않는다(명세 §3.2-2) */
+  source: KitState;
   returnTo: HTMLElement | null;
   onClose: () => void;
   /** 메모리를 고친 뒤 선택함 본문이 다시 그려지게 한다 */
@@ -49,7 +54,11 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
   // 고른 폭이 지금 선택에 없으면 비운다. 폭이 하나뿐이면 그 폭으로 정한다
   const width = input.width !== null && options.includes(input.width) ? input.width : options.length === 1 ? options[0] : null;
   const theme = resolved.theme;
-  const stops = blockers(resolved, width, theme);
+  const { kit, failed } = source;
+  const stops = [
+    ...blockers(resolved, width, theme),
+    ...(failed.length ? ['템플릿을 열 수 없어요: ' + failed.map((i) => i.title).join(', ')] : kit ? [] : ['담은 템플릿을 불러오는 중이에요']),
+  ];
   const problems = inputProblems(input);
   const request = freshRequest(memory, selection.rev, width);
   const staleCopy = !!memory.request && !request;
@@ -67,9 +76,12 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
   };
 
   const copy = async () => {
-    if (stops.length || problems.length || !theme || width === null) return;
+    if (stops.length || problems.length || !theme || width === null || !kit) return;
     const next = buildBrief({ ...input, width }, resolved, theme, selection.rev, catalogVersion,
-      input.phase === 'draft' ? plan : null);
+      input.phase === 'draft' ? plan : null, undefined, (item) => {
+        const text = kit.texts.get(refKey(item));
+        return text === undefined ? [] : kit.lib.copyOf(text);
+      });
     // 새로 복사하면 이전 요청의 응답은 받지 않는다
     memory.request = next;
     memory.input = { ...memory.input, width };
@@ -86,10 +98,15 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
   };
 
   const check = () => {
-    const out = validateChoice(memory.paste, { request, selection, items, resolved, theme, catalogVersion });
+    if (!kit) return;
+    const out = validateChoice(memory.paste, {
+      request, selection, items, resolved, theme, catalogVersion,
+      copyKeys: (screen, parts) => kit.lib.copyKeysOf(kit.texts, screen, parts),
+    });
     setVerdict(out);
     if (out.ok && out.kind === 'accepted') {
       memory.accepted = { ...memory.accepted, [out.choice.phase]: out.choice };
+      memory.last = out.choice.phase;
       sync();
     }
   };
@@ -176,11 +193,16 @@ export function ChoiceDialog({ memory, resolved, selection, items, catalogVersio
           }} />
       </div>
       <div className="invite-actions">
-        <button disabled={!memory.paste.trim()} onClick={check}>응답 확인</button>
+        <button disabled={!memory.paste.trim() || !kit} onClick={check}>응답 확인</button>
       </div>
       <div id="choice-result" className="choice-result" role="status" aria-live="polite">
         <Result verdict={verdict} items={items} />
       </div>
+      {verdict?.ok && verdict.kind === 'accepted' && (
+        <div className="invite-actions">
+          <button onClick={onClose}>조합 미리보기</button>
+        </div>
+      )}
       {accepted && (!verdict || !verdict.ok || verdict.kind !== 'accepted') && (
         <p className="choice-note">통과한 {PHASE_LABEL[accepted.phase]} 조합이 있어요 · {titleOf(items, accepted.screen)}</p>
       )}
@@ -214,7 +236,16 @@ function Result({ verdict, items }: { verdict: Verdict | null; items: Item[] }) 
   const c: Accepted = verdict.choice;
   return (
     <div className="choice-ok" data-result={c.result}>
-      <p><strong>{c.result === 'selected' ? '응답이 통과했어요' : '적재 목록에 없는 항목이 있어 AI가 임시로 보완했어요 — 괜찮으신가요?'}</strong></p>
+      <p><strong>{c.result === 'selected' ? '응답이 통과했어요' : ADDED}</strong></p>
+      <ChoiceDetail choice={c} items={items} />
+    </div>
+  );
+}
+
+/** 선택 근거·반영된 슬롯·제외 사유(명세 §4.1 통과). 창과 선택함의 출력 칸이 함께 쓴다 */
+export function ChoiceDetail({ choice: c, items }: { choice: Accepted; items: Item[] }) {
+  return (
+    <>
       <p>{c.reason}</p>
       <ul>
         <li>화면: {titleOf(items, c.screen)} · v{c.screen.version}</li>
@@ -228,6 +259,6 @@ function Result({ verdict, items }: { verdict: Verdict | null; items: Item[] }) 
           <ul>{c.proposedAdditions.map((a) => <li key={a.area + a.description}>{a.area}: {a.description} ({a.reason})</li>)}</ul>
         </>
       )}
-    </div>
+    </>
   );
 }
