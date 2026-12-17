@@ -771,3 +771,72 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* TPL-2b AI 요청 창과 선택함의 진입 버튼. 모양은 .sharing-dialog·.impl-dialog를 잇는다 */
+.tpl-bag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.templates .tpl-ask {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 13px;
+  color: var(--paper);
+  background: var(--strong);
+  border: 0;
+  border-radius: var(--radius-card);
+}
+.sharing-dialog.choice-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+.choice-dialog .choice-width {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+.choice-dialog .choice-width legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.choice-dialog .choice-width label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+.choice-dialog .choice-width input {
+  width: auto;
+}
+.choice-dialog .choice-note {
+  font-size: 12px;
+}
+.choice-dialog .choice-stops {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.choice-dialog .choice-result ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+}
+.choice-dialog .choice-result p {
+  margin: 4px 0 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.choice-dialog .choice-result small {
+  color: var(--muted);
+}

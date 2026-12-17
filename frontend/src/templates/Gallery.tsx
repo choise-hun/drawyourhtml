@@ -8,6 +8,8 @@ import {
   EDIT_LABEL, KIND_LABEL, STATE_LABEL, filterCatalog, loadCatalog, refKey, thumbUrl,
   type Catalog, type Editable, type Item, type Kind, type Query, type SortKey,
 } from './catalog';
+import { ChoiceDialog } from './ChoiceDialog';
+import { newBriefMemory, type BriefMemory } from './brief';
 import { SelectionPanel } from './SelectionPanel';
 import {
   chooseTheme, dropPick, emptySelection, resolveSelection, togglePick,
@@ -27,9 +29,11 @@ export type GalleryMemory = {
   entries: Map<string, Entry>; last: string | null; catalog: Catalog | null;
   /** 선택함·테마. 계정이 바뀌어 메모리를 새로 만들면 함께 버려진다(명세 §3.2-4) */
   selection: Selection;
+  /** AI 요청 입력·복사본·통과한 조합(TPL-2b). 선택과 같은 수명이다 */
+  brief: BriefMemory;
 };
 
-export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null, selection: emptySelection() });
+export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null, selection: emptySelection(), brief: newBriefMemory() });
 
 const FIRST: View = {
   text: '', category: null, kinds: [], widths: [], states: [], editable: [], sort: 'rank',
@@ -163,6 +167,8 @@ export function Gallery({ memory, onHome, onImport }: {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [panel, setPanel] = useState(false);
+  /** AI 요청 창. 열 때 누른 버튼을 담아 두었다가 닫으면 초점을 돌려준다 */
+  const [ask, setAsk] = useState<{ from: HTMLElement | null } | null>(null);
   /** 선택이 바뀌었을 때 스크린 리더에게 읽어 줄 문장(aria-live) */
   const [note, setNote] = useState('');
   const box = useRef<HTMLElement>(null),
@@ -200,6 +206,7 @@ export function Gallery({ memory, onHome, onImport }: {
       if (window.history.state?.dyhPage !== 'templates') return;
       moved.current = true;
       setPanel(false);
+      setAsk(null);
       setId(enter(memory));
     };
     window.addEventListener('popstate', pop);
@@ -394,6 +401,9 @@ export function Gallery({ memory, onHome, onImport }: {
           onDropLost={(ref) => commit(dropPick(selection, ref, all))}
           onTheme={(theme) => commit(chooseTheme(selection, theme, all))}
           onFind={() => toList(null)}
+          brief={memory.brief}
+          onAsk={(from) => setAsk({ from })}
+          rev={selection.rev}
         />
       ) : (
         <>
@@ -495,6 +505,11 @@ export function Gallery({ memory, onHome, onImport }: {
             </>
           )}
         </>
+      )}
+      {ask && catalog && inBag && (
+        <ChoiceDialog memory={memory.brief} resolved={resolved} selection={selection} items={all}
+          catalogVersion={catalog.version} returnTo={ask.from} onClose={() => setAsk(null)}
+          onChange={() => setTick((n) => n + 1)} />
       )}
     </section>
   );
