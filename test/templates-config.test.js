@@ -102,6 +102,37 @@ test('읽어도 현재 작업은 바뀌지 않고, 차이와 확인할 점을 �
   assert.ok(warn.ok && warn.issues.some((i) => i.code === 'STAGE_PACK_MISSING'), '덜 끝난 선택은 읽히고 확인할 점으로 알린다');
 });
 
+test('같은 팩의 본문·대상 모델·강도만 바뀐 설정도 차이로 잡혀 복원된다(V11)', async () => {
+  const t = await setup();
+  const item = t.get('pack-defects');
+  const base = t.set(['claude', 'gpt'], ['pack-defects']);
+  const withBody = (body) => t.r.editPack(base, item, { body });
+  const cfg = (set) => t.configText(t.buildConfig(set, t.s.emptySelection(), t.cat.version));
+  const now = (set) => ({ set, sel: t.s.emptySelection() });
+  const label = (out) => out.changes.map((c) => c.label + ': ' + c.text).join('\n');
+
+  const body = t.read(cfg(withBody('고친 본문 B')), now(withBody('고친 본문 A')));
+  assert.ok(body.ok, errors(body));
+  assert.equal(body.changes.length, 1, '본문 A→B는 차이다');
+  assert.match(label(body), new RegExp(`팩: 바꿈 ${item.title}\\(본문 바뀜\\)`));
+  assert.equal(body.set.packs[0].body, '고친 본문 B');
+  const back = t.read(cfg(base), now(withBody('고친 본문 A')));
+  assert.match(label(back), /본문 원문으로/);
+
+  const only = t.r.editPack(base, item, { targets: ['gpt'] });
+  const models = t.read(cfg(only), now(base));
+  assert.ok(models.ok && models.changes.length === 1, '대상 모델만 바뀌어도 차이다');
+  assert.match(label(models), /팩: 바꿈 .*대상 모델 GPT\/Codex/);
+  assert.deepEqual(models.set.packs[0].targets, ['gpt']);
+
+  const other = item.strength === '필수' ? '권장' : '필수';
+  const strong = t.read(cfg(t.r.editPack(base, item, { strength: other })), now(base));
+  assert.match(label(strong), new RegExp(`${item.strength} → ${other}`));
+
+  const same = t.read(cfg(only), now(only));
+  assert.ok(same.ok && same.changes.length === 0, '모두 같으면 차이 없음');
+});
+
 test('거부: 크기·JSON·모양·버전·알 수 없는 필드 — 모두 이유만 돌려준다', async () => {
   const t = await setup();
   assert.match(errors(t.read(' '.repeat(1024 * 1024 + 1))), /1MiB/);

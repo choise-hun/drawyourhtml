@@ -183,8 +183,7 @@ export function readConfig(
   const changes: Change[] = [];
   swap(changes, '만들 내용', now.set.tracks.map((t) => TRACK_LABEL[t]), tracks.map((t) => TRACK_LABEL[t]));
   swap(changes, '모델', now.set.targets.map((m) => MODEL_LABEL[m]), targets.map((m) => MODEL_LABEL[m]));
-  const name = (p: PackPick) => title(p.ref) + (p.body === null ? '' : '(고친 본문)') + (p.strength === by.get(refKey(p.ref))?.strength ? '' : `(${p.strength})`);
-  swap(changes, '팩', now.set.packs.map(name), packs.map(name));
+  packDiff(changes, now.set.packs, packs, title);
   if (now.set.stage !== stage) changes.push({ label: '세션 단계', text: `${stage ? STAGE_LABEL[stage] : '정하지 않음'}` });
   if (now.set.compact !== set.compact) changes.push({ label: '짧게 쓰기', text: set.compact ? '켬' : '끔' });
   if (now.set.budget !== set.budget) changes.push({ label: 'Local 토큰 예산', text: `${now.set.budget} → ${set.budget}` });
@@ -196,5 +195,32 @@ export function readConfig(
   return { ok: true, set, sel, changes, issues: resolveRules(set, items, themeItem).issues };
 }
 
+/**
+ * 팩은 참조(id)로 짝지어 더함·뺌과, 같은 팩의 버전·강도·대상 모델·본문 차이를 함께 적는다.
+ * 이름만 비교하면 본문 A→B나 대상 모델만 바뀐 설정이 '같아요'로 보여 복원되지 않는다(V11).
+ */
+function packDiff(changes: Change[], was: PackPick[], now: PackPick[], title: (r: Ref) => string) {
+  const before = new Map(was.map((p) => [p.ref.id, p]));
+  const after = new Map(now.map((p) => [p.ref.id, p]));
+  const plus = now.filter((p) => !before.has(p.ref.id)).map((p) => title(p.ref));
+  const minus = was.filter((p) => !after.has(p.ref.id)).map((p) => title(p.ref));
+  const moved: string[] = [];
+  for (const p of now) {
+    const q = before.get(p.ref.id);
+    if (!q) continue;
+    const what = [
+      !same(q.ref, p.ref) && `v${q.ref.version} → v${p.ref.version}`,
+      q.strength !== p.strength && `${q.strength} → ${p.strength}`,
+      !sameModels(q.targets, p.targets) && `대상 모델 ${p.targets.map((m) => MODEL_LABEL[m]).join(', ') || '없음'}`,
+      q.body !== p.body && (p.body === null ? '본문 원문으로' : '본문 바뀜'),
+    ].filter(Boolean);
+    if (what.length) moved.push(`${title(p.ref)}(${what.join(', ')})`);
+  }
+  const text = [plus.length && '더함 ' + plus.join(', '), minus.length && '뺌 ' + minus.join(', '), moved.length && '바꿈 ' + moved.join(', ')]
+    .filter(Boolean).join(' · ');
+  if (text) changes.push({ label: '팩', text });
+}
+
+const sameModels = (a: Model[], b: Model[]) => a.length === b.length && a.every((m) => b.includes(m));
 const sameList = (a: Ref[], b: Ref[]) => a.length === b.length && a.every((r, i) => same(r, b[i]));
 const sameTheme = (a: Ref | null, b: Ref | null) => (a === null || b === null ? a === b : same(a, b));
