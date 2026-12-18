@@ -211,6 +211,27 @@ test.describe('파일 출력', () => {
     await expect(page.getByRole('alert')).toContainText('복사하지 못했어요');
     await expect(page.getByRole('status').filter({ hasText: '복사했어요' })).toHaveCount(0);
   });
+
+  test('본문이 이미 바뀌었다면 이전 복사 실패가 편집 초점을 뺏지 않는다', async ({ page }) => {
+    await open(page);
+    await box(page, 'Claude').check();
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => new Promise((_, reject) => { window.__rejectCopy = reject; });
+    });
+    const before = await text(page).inputValue();
+    await button(page, '선택 파일 복사').click();
+    const compact = box(page, '짧게 쓰기');
+    await compact.focus();
+    await compact.press('Space');
+    await expect(compact).toBeChecked();
+    await expect(text(page)).not.toHaveValue(before);
+    await page.evaluate(async () => {
+      window.__rejectCopy(new DOMException('거부', 'NotAllowedError'));
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    await expect(compact).toBeFocused();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
 });
 
 test.describe('설정 저장과 복원', () => {
@@ -339,6 +360,23 @@ test.describe('설정 저장과 복원', () => {
     // 다음에 올바른 파일을 고르면 이전 오류는 지워진다
     await pick(page, 'good.json', JSON.stringify(good));
     await expect(settings(page).getByRole('alert')).toHaveCount(0);
+    await expect(page.getByRole('group', { name: '가져오기 확인' })).toContainText('지금 설정과 같아요');
+  });
+
+  test('파일 읽기에 실패해도 같은 설정 파일을 다시 선택할 수 있다', async ({ page }) => {
+    await open(page);
+    const good = await saved(page);
+    await page.evaluate(() => {
+      const read = File.prototype.text;
+      File.prototype.text = function readOnce() {
+        File.prototype.text = read;
+        return Promise.reject(new DOMException('읽기 실패', 'NotReadableError'));
+      };
+    });
+    await pick(page, 'builder-config.json', good);
+    await expect(settings(page).getByRole('alert')).toContainText('파일을 읽지 못했어요');
+    await expect(settings(page).locator('input[type=file]')).toHaveValue('');
+    await pick(page, 'builder-config.json', good);
     await expect(page.getByRole('group', { name: '가져오기 확인' })).toContainText('지금 설정과 같아요');
   });
 

@@ -106,7 +106,7 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
     tabs.current.get(next.path)?.focus();
   };
 
-  /** 늦게 끝난 복사는 최신 복사나 다른 파일 위에 결과를 남기지 않는다 */
+  /** 늦게 끝난 복사는 최신 복사나 바뀐 본문 위에 결과를 남기지 않는다 */
   const copy = async () => {
     if (!file) return;
     const at = file, seq = ++copySeq.current;
@@ -117,9 +117,10 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
     } catch {
       ok = false;
     }
-    if (seq !== copySeq.current) return;
+    const current = latest.current.file;
+    if (seq !== copySeq.current || current?.path !== at.path || current.body !== at.body) return;
     setCopied({ path: at.path, body: at.body, ok });
-    if (!ok && latest.current.file?.path === at.path) {
+    if (!ok) {
       shown.current?.focus();
       shown.current?.select();
     }
@@ -137,6 +138,7 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
   /** 파일을 읽는 동안 다른 파일을 고르면 먼저 고른 것은 버린다 */
   const readFile = async (input: HTMLInputElement) => {
     const chosen = input.files?.[0], seq = ++readSeq.current;
+    input.value = '';
     setReview(null);
     setFailure(null);
     if (!chosen) return;
@@ -150,7 +152,6 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
       }
     }
     if (seq !== readSeq.current) return;
-    input.value = '';
     if (chosen.size > CONFIG_MAX) return setFailure(['1MiB를 넘는 파일은 읽지 않아요']);
     const now = latest.current;
     const read = readConfig(content, now.items, now.catalogVersion, { set: now.set, sel: now.selection });

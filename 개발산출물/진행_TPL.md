@@ -491,5 +491,7 @@
 
 **4단계 주니어 마감 (2026-12-17, PR #68):** 최소 step이라 전체 회귀 미실행(TPL-3c 4단계에서 일괄). 타깃 재검증: `node --test test/templates-*.test.js` 65/65, `npm run build` 성공, `PW_PORT=3341 npx playwright test templates-output templates-rules layout/templates-rules` 22/22. `feat`(`bebc054`)·`test`(`f861645`)·`docs` 커밋 분리 후 main 대상 PR 생성. CI·리뷰 결과는 결과 파일 §4.
 
+**PR #68 추가 리뷰 (2026-12-18, Codex):** `step/TPL-3b`의 `1ffaf44`를 검토했다. 사용자 요청에 따라 경미한 결함만 수정해 같은 PR에 커밋을 추가하고 P1 두 건의 설명은 PR 리뷰 코멘트에 남긴다. `RulesPanel.tsx`에서 본문이 바뀐 뒤 도착한 복사 결과를 폐기하고 파일 읽기 실패 후 같은 파일을 다시 고를 수 있게 했다. `templates-output.spec.js`의 두 회귀는 수정 전 실패, 수정 후 통과했다. TPL 단위 테스트 65/65, 출력·규칙·배치 Playwright 24/24, `npm run build`, `git diff --check` 통과. 전체 회귀는 TPL-3c 4단계에서 일괄한다.
+
 다음 구현은 `TPL-3c`(사용자 규칙·프리셋 편집·ZIP·통합 내보내기, 중간 step `TPL-3` 끝 전체 회귀)다. PR이 머지된 뒤 시니어 시작 멘트를 만든다. 시작 전 사용자 결정: 설정의 `selection`(AI 조합) 저장·복원 여부, 디자인 조립 출력 칸의 `DESIGN.md` 탭 위치.
 
