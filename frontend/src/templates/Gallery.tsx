@@ -414,7 +414,7 @@ export function Gallery({ memory, onHome, onImport }: {
         <Detail key={detail.id} item={detail} all={all} headRef={heading} onImport={onImport}
           pick={pickOf(detail)} onPick={() => commit(togglePick(selection, detail, all))} />
       ) : inRules ? (
-        <RulesPanel set={memory.rules} selection={selection} theme={resolved.theme} items={all} headRef={heading}
+        <RulesPanel set={memory.rules} selection={selection} theme={resolved.theme} items={all} catalogVersion={catalog.version} headRef={heading}
           onChange={(rules, text, sel = selection) => {
             memory.rules = rules;
             commit({ sel, note: text });

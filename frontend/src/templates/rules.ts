@@ -1,7 +1,7 @@
 // TPL-3a AI 규칙 선택과 충돌 판정(명세 §5.1·§5.2, V10). 순수 함수만 둔다.
 // 규칙 원문은 카탈로그(kind: rule)에 있고 여기서는 고른 값(RuleSet)과 그 결과(모델별로 쓸 규칙·막힌 이유)만 다룬다.
-// 파일 본문 만들기·토큰·저장은 TPL-3b, 묶음 파일은 TPL-3c가 이 결과를 입력으로 쓴다.
-import { MODELS, refKey, validBody, type Item, type Model, type Ref, type Strength } from './catalog';
+// 파일 본문·토큰은 compile.ts, 설정 저장은 config.ts(TPL-3b), 묶음 파일은 TPL-3c가 이 결과를 입력으로 쓴다.
+import { MODELS, refKey, validBody, type Item, type Model, type Ref, type RuleGroup, type Strength } from './catalog';
 import { chooseTheme, resolveSelection, togglePick, type Selection } from './selection';
 
 /** A = AI 규칙, B = 디자인 규격 */
@@ -89,7 +89,7 @@ export type IssueCode =
 /** block이면 그 트랙의 출력을 만들지 않는다 */
 export type Issue = { code: IssueCode; level: 'block' | 'warn'; tracks: Track[]; message: string; /** 관련된 규칙 id */ ids: string[] };
 
-export type Line = { ref: Ref; title: string; strength: Strength; body: string; locked: boolean };
+export type Line = { ref: Ref; title: string; group: RuleGroup; strength: Strength; body: string; locked: boolean };
 export type RuleFile = { model: Model; file: string; lines: Line[]; limit: Limit | null };
 export type Resolution = {
   issues: Issue[];
@@ -101,7 +101,7 @@ export type Resolution = {
 };
 
 const lineOf = (item: Item, pick?: PackPick): Line => ({
-  ref: { id: item.id, version: item.version }, title: item.title,
+  ref: { id: item.id, version: item.version }, title: item.title, group: item.group!,
   strength: pick?.strength ?? item.strength!, body: pick?.body ?? item.body!, locked: item.locked!,
 });
 
