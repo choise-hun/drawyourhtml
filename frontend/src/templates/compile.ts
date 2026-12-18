@@ -1,7 +1,7 @@
 // TPL-3b 파일별 컴파일(명세 §5.2-1·2, V10): resolveRules 결과와 테마를 UTF-8 LF 본문으로 만든다. 순수 함수만 둔다.
 // 같은 입력은 늘 같은 본문을 만든다(시각·무작위 값 없음). 탭에 보이는 글과 복사하는 글은 이 본문 하나다.
 // 규칙 본문은 글자로만 넣고 해석하지 않는다. 묶음 파일·ZIP 경로는 TPL-3c.
-import { TOKEN_ROLES, type Item, type Model } from './catalog';
+import { TOKEN_ROLES, type Item, type Model, type Strength } from './catalog';
 import {
   MODEL_LABEL, STAGE_LABEL, type Limit, type Line, type Resolution, type RuleFile, type RuleSet, type Stage,
 } from './rules';
@@ -36,28 +36,38 @@ const GROUP_TITLE = { base: '고정 규칙', design: '고정 규칙', model: '�
 const EXAMPLE = /^(예|예시|예를 들어)\s*[:,]/;
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-/** 짧게 쓰기: 예시 문장과 이미 앞에서 말한 같은 문장만 뺀다. 본문이 통째로 사라지면 그 규칙은 앞에 있는 같은 말로 갈음한다 */
-function squeeze(body: string, seen: Set<string>): string {
-  const keep = body.split(/(?<=[.。!?])\s+/).map(norm).filter((s) => {
-    if (!s || EXAMPLE.test(s) || seen.has(s)) return false;
+const RANK: Record<Strength, number> = { 권장: 0, 필수: 1 };
+const sentences = (body: string) => body.split(/(?<=[.。!?])\s+/).map(norm).filter((s) => s && !EXAMPLE.test(s));
+
+/**
+ * 짧게 쓰기: 예시 문장과 같은 파일 안에서 되풀이한 같은 문장만 뺀다.
+ * 같은 문장이 여러 강도로 나오면 가장 강한 강도의 첫 자리에만 남겨 요구가 약해지지 않게 한다(화면 계약 §7).
+ * 본문이 통째로 사라지면 그 규칙은 같은 말이 남은 자리로 갈음한다.
+ */
+function squeezeAll(list: Line[]): string[] {
+  const best = new Map<string, number>();
+  for (const l of list) for (const s of sentences(l.body)) best.set(s, Math.max(best.get(s) ?? 0, RANK[l.strength]));
+  const seen = new Set<string>();
+  return list.map((l) => sentences(l.body).filter((s) => {
+    if (seen.has(s) || RANK[l.strength] < best.get(s)!) return false;
     seen.add(s);
     return true;
-  });
-  return keep.join(' ');
+  }).join(' '));
 }
 
-const lines = (list: Line[], compact: boolean, seen: Set<string>) => {
+const lines = (list: Line[], compact: boolean) => {
   const out: string[] = [];
+  const short = compact ? squeezeAll(list) : [];
   let last = '';
-  for (const l of list) {
-    const text = compact ? squeeze(l.body, seen) : l.body;
-    if (!text) continue;
+  list.forEach((l, i) => {
+    const text = compact ? short[i] : l.body;
+    if (!text) return;
     if (l.group !== last) {
       last = l.group;
       out.push(compact ? `## ${GROUP_TITLE[l.group]}` : `\n## ${GROUP_TITLE[l.group]}\n`);
     }
     out.push(compact ? `- [${l.strength}] ${l.title}: ${text}` : `### ${l.title} (${l.strength})\n\n${text}\n`);
-  }
+  });
   return out;
 };
 
@@ -88,7 +98,6 @@ function ment(stage: Stage, model: Model | null, compact: boolean): string[] {
 const finish = (parts: string[]) => parts.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '').replace(/\s+$/, '') + '\n';
 
 function ruleBody(file: RuleFile, set: RuleSet, catalogVersion: number, compact: boolean): string {
-  const seen = new Set<string>();
   const head = [`# ${file.file}`];
   if (!compact) {
     head.push('', `대상 모델: ${MODEL_LABEL[file.model]}. 이 저장소에서 작업할 때 필수는 반드시 지키고, 권장은 특별한 이유가 없으면 따른다.`);
@@ -97,14 +106,13 @@ function ruleBody(file: RuleFile, set: RuleSet, catalogVersion: number, compact:
   const limit = file.limit
     ? [compact ? `## 단계 상한\n- ${limitText(file.limit)}` : `\n## 단계 상한\n\n- ${limitText(file.limit)}\n`]
     : [];
-  return finish([...head, ...limit, ...lines(file.lines, compact, seen), ...(set.stage ? ment(set.stage, file.model, compact) : [])]);
+  return finish([...head, ...limit, ...lines(file.lines, compact), ...(set.stage ? ment(set.stage, file.model, compact) : [])]);
 }
 
 const FONT: Record<string, string> = { sans: '산세리프', serif: '세리프', mono: '고정폭' };
 const SHADOW: Record<string, string> = { none: '없음', soft: '약한 그림자', raised: '떠 있는 그림자' };
 
 function designBody(theme: Item, design: Line[], catalogVersion: number, compact: boolean): string {
-  const seen = new Set<string>();
   const roles = [...TOKEN_ROLES, ...(theme.light?.accent2 ? ['accent2'] : [])];
   const t = theme.typeScale!, sp = theme.spacing!, r = theme.radius!, b = theme.border!;
   const rows = roles.map((k) => `| ${k} | ${theme.light![k]} | ${theme.dark![k]} |`);
@@ -120,7 +128,7 @@ function designBody(theme: Item, design: Line[], catalogVersion: number, compact
   if (!compact) head.push('', `> drawyourhtml 템플릿 · 디자인 규격 · ${theme.title} v${theme.version} · 카탈로그 v${catalogVersion}`);
   return finish([
     ...head,
-    ...lines(design, compact, seen),
+    ...lines(design, compact),
     compact ? `## 토큰 · ${theme.title}` : `\n## 토큰 · ${theme.title}\n`,
     ...(compact ? [] : ['색은 아래 역할 이름으로만 쓴다.\n']),
     '| 역할 | 밝게 | 어둡게 |',

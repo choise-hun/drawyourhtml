@@ -147,6 +147,30 @@ test('짧게 쓰기는 본문을 줄이되 고정 규칙·강도 표시·상한�
   assert.ok(body.includes('막히면 알린다.'), '예시 뒤의 문장은 남는다');
 });
 
+test('짧게 쓰기에서 같은 문장이 여러 강도로 나오면 가장 강한 강도로 남는다(화면 계약 §7)', async () => {
+  const same = '착수 전에 격리를 확인한다.';
+  const t = await setup((get) => {
+    get('pack-preflight').body = same + ' 막히면 알린다.';
+    get('pack-doc-roles').body = same;
+  });
+  let set = t.make({ targets: ['claude'] }, ['pack-preflight', 'pack-doc-roles']);
+  set = t.r.editPack(set, t.get('pack-preflight'), { strength: '권장' });
+  set = t.r.editPack(set, t.get('pack-doc-roles'), { strength: '필수' });
+  const plain = byPath(t.out(set), 'CLAUDE.md').body;
+  assert.match(plain, /\(권장\)/);
+  assert.match(plain, /\(필수\)/);
+  const body = byPath(t.out({ ...set, compact: true }), 'CLAUDE.md').body;
+  const pre = t.get('pack-preflight').title, doc = t.get('pack-doc-roles').title;
+  assert.ok(body.includes(`- [필수] ${doc}: ${same}`), '필수 규칙과 그 문장이 남는다');
+  assert.ok(body.includes(`- [권장] ${pre}: 막히면 알린다.`), '권장 쪽에서는 겹친 문장만 빠진다');
+  assert.equal(body.split(same).length - 1, 1, '같은 문장은 한 번만');
+  // 순서를 뒤집어도(필수가 앞) 필수에 남는다
+  set = t.r.editPack(t.r.editPack(set, t.get('pack-preflight'), { strength: '필수' }), t.get('pack-doc-roles'), { strength: '권장' });
+  const back = byPath(t.out({ ...set, compact: true }), 'CLAUDE.md').body;
+  assert.ok(back.includes(`- [필수] ${pre}: ${same} 막히면 알린다.`));
+  assert.ok(!back.includes(`${doc}:`), '권장 쪽 본문이 통째로 겹치면 그 줄은 빠진다');
+});
+
 test('Local 예산을 넘으면 경고하고 압축 전후를 비교한다. 다른 모델은 경고가 없다', async () => {
   const t = await setup();
   const set = t.make({ targets: ['claude', 'local'], budget: 500 }, PACKS);
