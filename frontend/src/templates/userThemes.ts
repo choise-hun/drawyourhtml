@@ -52,9 +52,9 @@ const valuesOf = (from: ThemeValues | Item): ThemeValues => structuredClone({
 });
 
 /** 고른 테마를 복사한다. 내 테마를 복사하면 그 원본(base)을 이어받는다. 자리가 없으면 null */
-export function copyTheme(from: Item, themes: UserTheme[]): UserTheme | null {
+export function copyTheme(from: Item, themes: UserTheme[], otherIds: string[] = []): UserTheme | null {
   if (from.kind !== 'preset' || themes.length >= THEME_LIMIT) return null;
-  const id = nextUserId('user-theme-', themes.map((t) => t.id));
+  const id = nextUserId('user-theme-', [...themes.map((t) => t.id), ...otherIds]);
   const origin = themes.find((t) => t.id === from.id);
   const names = new Set([from.title, ...themes.map((t) => t.title)]);
   const stem = [...from.title.replace(/ 복사본( \d+)?$/, '')].slice(0, TITLE_MAX - 8).join('') + ' 복사본';

@@ -276,3 +276,21 @@ test('사용자 이름·본문은 파일 경로가 되지 않는다', async () =
     assert.match(name, /^my-ai-workspace-kit\/(docs\/(rules|design-system(\/(presets|templates))?)\/)?[A-Za-z0-9_-]+\.(md|json)$/);
   }
 });
+
+test('내 규칙 순서만 바뀐 설정도 차이로 잡혀 복원되고, ID 할당은 규칙·테마를 함께 피한다', async () => {
+  const t = await setup();
+  const r1 = t.rule({ id: 'user-rule-1', title: '첫째' });
+  const r2 = t.rule({ id: 'user-rule-2', title: '둘째' });
+  const base = t.putCustom(t.putCustom(t.make(['claude']), r1), r2);
+  const swapped = { ...base, custom: [r2, r1] };
+  const text = t.configText(t.buildConfig(swapped, t.emptySelection(), t.cat.version));
+  const out = t.readConfig(text, t.cat.items, t.cat.version, { set: base, sel: t.emptySelection() });
+  assert.equal(out.ok, true, errors(out));
+  assert.deepEqual(out.changes, [{ label: '내 규칙', text: '순서 바뀜' }]);
+  assert.deepEqual(out.set.custom.map((x) => x.id), ['user-rule-2', 'user-rule-1']);
+
+  assert.equal(t.nextUserId('user-rule-', ['user-rule-1', 'user-theme-1']), 'user-rule-2');
+  assert.equal(t.nextUserId('user-rule-', ['user-theme-1', 'user-rule-1']), 'user-rule-2');
+  assert.equal(t.nextUserId('user-rule-', [t.theme({ id: 'user-rule-1' }).id]), 'user-rule-2');
+  assert.equal(t.copyTheme(t.get('minimal-saas'), [], ['user-theme-1']).id, 'user-theme-2');
+});

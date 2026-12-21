@@ -90,7 +90,7 @@ export function RulesPanel({ set, selection, theme, items, userThemes, catalogVe
   };
 
   const save = (fields: RuleFields) => {
-    const id = asking!.rule?.id ?? nextUserId('user-rule-', set.custom.map((r) => r.id));
+    const id = asking!.rule?.id ?? nextUserId('user-rule-', [...set.custom.map((r) => r.id), ...userThemes.map((t) => t.id)]);
     change(putCustom(set, { id, ...fields }));
     setAsking(null);
   };

@@ -298,7 +298,7 @@ export function Gallery({ memory, onHome, onImport }: {
   /** 지금 목록에 내 테마를 더한 결과. 내 테마를 바꾼 직후의 선택 계산에 쓴다 */
   const listed = (themes: UserTheme[]) => withUserThemes(catalog?.items ?? [], themes);
   const copyOwnTheme = () => {
-    const copy = resolved.theme && copyTheme(resolved.theme, memory.themes);
+    const copy = resolved.theme && copyTheme(resolved.theme, memory.themes, memory.rules.custom.map((r) => r.id));
     if (!copy) return null;
     memory.themes = [...memory.themes, copy];
     const items = listed(memory.themes);

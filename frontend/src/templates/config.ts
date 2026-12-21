@@ -229,14 +229,21 @@ export function readConfig(
   return { ok: true, set, sel, themes, changes, issues: resolveRules(set, items, themeItem).issues };
 }
 
-/** 내 규칙·내 테마는 id로 짝지어 더함·뺌·내용이 바뀐 것을 적는다 */
+/** 내 규칙·내 테마는 id로 짝지어 더함·뺌·내용이 바뀐 것·순서 변경을 적는다 */
 function ownDiff(changes: Change[], label: string, was: { id: string; title: string }[], now: { id: string; title: string }[]) {
   const before = new Map(was.map((x) => [x.id, x])), after = new Set(now.map((x) => x.id));
   const plus = now.filter((x) => !before.has(x.id)).map((x) => x.title);
   const minus = was.filter((x) => !after.has(x.id)).map((x) => x.title);
   const moved = now.filter((x) => before.has(x.id) && JSON.stringify(before.get(x.id)) !== JSON.stringify(x)).map((x) => x.title);
-  const text = [plus.length && '더함 ' + plus.join(', '), minus.length && '뺌 ' + minus.join(', '), moved.length && '바꿈 ' + moved.join(', ')]
-    .filter(Boolean).join(' · ');
+  const keptBefore = was.filter((x) => after.has(x.id)).map((x) => x.id);
+  const keptAfter = now.filter((x) => before.has(x.id)).map((x) => x.id);
+  const reordered = keptBefore.length > 1 && keptBefore.some((id, i) => id !== keptAfter[i]);
+  const text = [
+    plus.length && '더함 ' + plus.join(', '),
+    minus.length && '뺌 ' + minus.join(', '),
+    moved.length && '바꿈 ' + moved.join(', '),
+    reordered && '순서 바뀜',
+  ].filter(Boolean).join(' · ');
   if (text) changes.push({ label, text });
 }
 
