@@ -74,7 +74,15 @@ Running 317 tests using 8 workers
 
 ## 4. 리뷰·CI
 
-- PR 생성 및 `bash ~/config/bin/pr-wait.sh <PR 번호>` 확인 후 기재 예정.
+- PR: [#69](https://github.com/choise-hun/drawyourhtml/pull/69) (`base: main`, 초기 head `1ffc111` 체크 20/20 통과)
+
+| 지적(링크) | 판단 | 근거·검증 |
+| --- | --- | --- |
+| Codex P2 [config.ts:49](https://github.com/choise-hun/drawyourhtml/pull/69#discussion_r4998745341) 내 규칙 50개×한글 8,000자 내보내기가 `CONFIG_MAX`(1MiB) 초과 | 범위 밖(계약 결정 필요) | 명세 §5.2-5가 `1MiB 이하 JSON`을, 화면계약 §9가 `50개·본문 8,000자`를 각각 고정. `CONFIG_MAX` 상향 또는 내 규칙 총 바이트 상한 추가 중 시니어/사용자 결정 필요(`TPL-3` 관문/후속) |
+| Codex P2 [config.ts:237](https://github.com/choise-hun/drawyourhtml/pull/69#discussion_r4998745348) 내 규칙 순서만 바뀐 설정 가져오기가 변경 없음으로 표시 | 반영 | `ownDiff`에서 공통 항목 순서 비교(`순서 바뀜`) 추가. `test/templates-custom.test.js` 회귀 테스트 추가 |
+| Codex P2 [RulesPanel.tsx:93](https://github.com/choise-hun/drawyourhtml/pull/69#discussion_r4998745353) 내 규칙·내 테마 ID 교차 충돌 가능 | 반영 | `RulesPanel.tsx`의 `nextUserId` 호출과 `Gallery.tsx`→`copyTheme`에 양쪽 ID 목록을 함께 전달. `test/templates-custom.test.js` 회귀 테스트 추가 |
+
+- 수정 커밋 push 후 최신 head CI·리뷰는 `pr-wait.sh 69` 재확인 결과를 최종 보고에 기재.
 
 ## 5. 명세와 달라진 점 및 알려진 한계
 
