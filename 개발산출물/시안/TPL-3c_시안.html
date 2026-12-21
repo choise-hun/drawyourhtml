@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="명세" content="TPL-3c.md">
+<title>drawyourhtml · TPL-3c 시안 — 내 규칙·테마 고치기·통합 내보내기</title>
+<style>
+  :root { --bg:#cdcdcb; --surface:#bdbdba; --paper:#e6e6e4; --cream:#e9e9e6; --lit:#e7e7e4; --ink:#1d1d1f; --strong:#1c1e2a; --muted:#60605e;
+          --accent:#fb5102; --seam:#b4b4b3; --r3:3px; --r6:6px; --r9:9px; --pill:9999px; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; line-height:1.5; word-break:keep-all; }
+  header.page, main { max-width:1480px; margin:0 auto; padding:0 16px 48px; }
+  header.page { padding-top:20px; padding-bottom:0; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:17px; margin:0 0 4px; } h3 { font-size:15px; margin:0 0 8px; }
+  .how,.flow { background:var(--cream); border-radius:var(--r9); padding:12px 16px; margin:10px 0 0; }
+  section.element, #spec, #except, #fullflow { margin-top:40px; }
+  .status { display:inline-block; font-size:12px; padding:2px 10px; border-radius:var(--pill); background:var(--paper); margin-left:6px; font-weight:400; }
+  .pick { margin:8px 0 0; font-size:14px; } .pick select { font:inherit; padding:4px 8px; border-radius:var(--r6); border:1px solid var(--seam); background:var(--paper); }
+  .cands { display:grid; grid-template-columns:repeat(auto-fit,minmax(440px,1fr)); gap:16px; margin-top:12px; align-items:start; }
+  .cand { background:var(--cream); border-radius:var(--r9); padding:14px; border:3px solid transparent; min-width:0; }
+  .cand.recommended { border-color:var(--accent); } .cand.chosen { border-color:var(--strong); }
+  .badge { display:inline-block; font-size:12px; font-weight:700; padding:1px 9px; border-radius:var(--pill); background:var(--accent); color:#fff; margin-left:6px; }
+  .cand p, .cand li { font-size:13px; margin:4px 0; } .cand ul { padding-left:18px; margin:4px 0; }
+  .lbl { font-weight:700; font-size:12px; color:var(--muted); margin-top:10px; display:block; }
+  .src { font-size:12px; color:var(--muted); margin:0 0 8px; }
+  /* ---- 데스크톱 틀 ---- */
+  .desk { background:var(--bg); border:4px solid var(--strong); border-radius:var(--r9); padding:8px; font-size:11px; position:relative; height:400px; overflow:hidden; }
+  .top { display:flex; align-items:center; gap:4px; margin-bottom:6px; }
+  .top b { flex:1; font-size:13px; }
+  .tabs { display:flex; gap:3px; margin-bottom:6px; flex-wrap:wrap; }
+  .tabs button { border:1px solid transparent; background:none; color:var(--muted); }
+  .tabs button.on { background:var(--paper); border-color:var(--seam); color:var(--ink); font-weight:600; }
+  button { font:inherit; cursor:pointer; border-radius:var(--r6); border:1px solid var(--seam); background:var(--paper); padding:3px 8px; color:var(--ink); }
+  button.main { background:var(--strong); border-color:var(--strong); color:var(--paper); }
+  .cols { display:grid; gap:6px; height:330px; }
+  .col { min-width:0; overflow:auto; padding:2px; }
+  .col h4 { margin:0 0 4px; font-size:11.5px; }
+  .row { display:flex; align-items:center; gap:4px; background:var(--lit); border:1px solid var(--seam); border-radius:var(--r6); padding:3px 6px; margin-bottom:3px; }
+  .row span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .row.on { border-color:var(--strong); }
+  .box { background:var(--lit); border:1px solid var(--seam); border-radius:var(--r6); padding:6px; margin:2px 0 6px; }
+  input[type=text], textarea, select.in { font:inherit; width:100%; border:1px solid var(--seam); border-radius:var(--r6); background:var(--paper); padding:3px 6px; color:var(--ink); }
+  textarea { resize:none; }
+  .pre { background:var(--paper); border:1px solid var(--seam); border-radius:var(--r9); padding:6px; font-family:ui-monospace,Consolas,monospace; font-size:10px; white-space:pre; overflow:hidden; }
+  .muted { color:var(--muted); }
+  .sw { display:inline-block; width:12px; height:12px; border-radius:var(--r3); border:1px solid var(--seam); vertical-align:-2px; }
+  .hex { display:flex; align-items:center; gap:3px; border:1px solid var(--seam); border-radius:var(--r6); background:var(--paper); padding:1px 4px; font-size:10px; }
+  .trow { display:grid; grid-template-columns:52px 1fr 1fr; gap:3px; align-items:center; margin-bottom:2px; }
+  .preview { background:#fff; border:1px solid var(--seam); border-radius:var(--r9); padding:10px; height:230px; color:#111827; }
+  .preview .btn { background:var(--pv,#2563eb); color:#fff; border-radius:var(--r6); padding:4px 10px; display:inline-block; }
+  .dlg-back { position:absolute; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; }
+  .dlg { background:var(--paper); border-radius:var(--r9); padding:12px; width:78%; max-height:94%; overflow:auto; }
+  .hide { display:none !important; }
+  table { border-collapse:collapse; width:100%; font-size:13px; background:var(--cream); }
+  th,td { text-align:left; vertical-align:top; padding:8px 10px; border:1px solid var(--seam); }
+  .wide { overflow-x:auto; }
+  .state button[aria-pressed="true"] { background:var(--strong); color:var(--paper); }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>TPL-3c 시안 — 내 규칙 · 테마 고치기 · 통합 내보내기</h1>
+  <div class="how"><b>보는 법.</b> 정할 것 3개를 각각 후보 3개로 비교해 주세요. 틀 안의 버튼은 눌러 볼 수 있어요. 주황 테두리가 <b>추천</b>이에요.
+  이미 정해진 것: 저장은 탭 메모리 + builder-config.json(서버 변경 없음), 조립 탭 셋째는 <b>통합 내보내기</b>(확정 시안), <code>DESIGN.md</code> 탭은 디자인 조립 출력 칸.</div>
+</header>
+<main>
+
+<!-- ===================== 1. 내 규칙 ===================== -->
+<section class="element" id="el-rule" data-chosen="B">
+  <h2>정할 것 1. 내 규칙(사용자 규칙)은 어디에서 추가·고치나요? <span class="status">확인 · B 채택 (2026-12-21)</span></h2>
+  <div class="flow"><b>정해진 것.</b> 제목(1~60자)·본문(평문 1~8000자)·강도·대상 모델. ID는 <code>user-</code>. 출력 순서는 고정 → 모델 보정 → 팩 → 내 규칙. 기본 <code>alert/confirm</code> 없음.</div>
+  <div class="pick">다시 보기: <select data-for="el-rule"><option value="A">A — 팩 목록 아래에서 바로</option><option value="B" selected>B — 창(모달)</option><option value="C">C — 가운데 칸을 팩/내 규칙으로 나눔</option></select></div>
+  <div class="cands">
+    <article class="cand recommended" data-id="A">
+      <h3>A — 팩 목록 아래에서 바로 <span class="badge">추천</span></h3>
+      <p class="src">참조: 현재 팩 <code>고치기</code>와 같은 펼침 방식(S-26), iOS 미리 알림의 목록 끝 추가 행 기반</p>
+      <div class="desk"><div class="top"><b>AI 규칙</b></div>
+        <div class="tabs"><button>디자인 조립</button><button class="on">AI 규칙</button><button>통합 내보내기</button></div>
+        <div class="cols" style="grid-template-columns:100px 1fr 130px">
+          <div class="col"><h4>모델</h4><div class="row on"><span>☑ Claude</span></div><div class="row"><span>☐ Gemini</span></div></div>
+          <div class="col"><h4>규칙 팩 2/11</h4><div class="row on"><span>☑ 골디락스</span><button>고치기</button></div><div class="row"><span>☐ 착수 전 확인</span></div>
+            <h4 style="margin-top:8px">내 규칙 1개</h4><div class="row on"><span>커밋 메시지 형식</span><button data-toggle="a-edit">고치기</button></div>
+            <div class="box hide" id="a-edit"><input type="text" value="커밋 메시지 형식"><textarea rows="3">type(scope): 요약 형식으로 쓴다.</textarea>
+              <div>강도 <select class="in" style="width:auto"><option>필수</option><option>권장</option></select> ☑ Claude ☐ Gemini</div>
+              <div style="margin-top:4px"><button data-toggle="a-edit">접기</button> <button data-toggle="a-del">지우기</button></div>
+              <div class="hide" id="a-del">이 규칙을 지울까요? <button class="main">지우기</button> <button data-toggle="a-del">취소</button></div></div>
+            <button data-toggle="a-new">+ 규칙 추가</button>
+            <div class="box hide" id="a-new"><input type="text" placeholder="제목"><textarea rows="3" placeholder="본문"></textarea><button class="main">추가</button> <button data-toggle="a-new">취소</button></div>
+          </div>
+          <div class="col"><h4>CLAUDE.md</h4><div class="pre">## 선택 팩
+골디락스…
+## 내 규칙
+커밋 메시지…</div></div>
+        </div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p><code>+ 규칙 추가</code> → 그 자리에 입력 칸 → <code>추가</code> → 목록에 생기고 오른쪽 파일 본문에 바로 반영.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>팩 11개 아래 <code>내 규칙</code> 묶음. 처음엔 <code>+ 규칙 추가</code> 하나만 있어요.</li><li>팩처럼 <code>고치기</code>로 펼치고 그 안에서 지워요(한 번 더 확인).</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>이미 익힌 방식, 본문 미리보기를 보며 작성 / 팩이 11개라 아래로 스크롤해야 보여요.</p>
+      <p><b>추천 이유:</b> 새 화면·창 없이 팩과 똑같이 쓰고 결과가 바로 보여요.</p>
+    </article>
+    <article class="cand chosen" data-id="B">
+      <h3>B — 창(모달)에서 추가·고치기</h3>
+      <p class="src">참조: 현재 <code>AI 요청</code> 창, iOS 연락처 추가 시트 기반</p>
+      <div class="desk"><div class="top"><b>AI 규칙</b></div>
+        <div class="tabs"><button>디자인 조립</button><button class="on">AI 규칙</button><button>통합 내보내기</button></div>
+        <div class="cols" style="grid-template-columns:100px 1fr 130px">
+          <div class="col"><h4>모델</h4><div class="row on"><span>☑ Claude</span></div></div>
+          <div class="col"><h4>규칙 팩 2/11</h4><div class="row on"><span>☑ 골디락스</span></div><div class="row"><span>☐ 착수 전 확인</span></div>
+            <h4 style="margin-top:8px">내 규칙 1개</h4><div class="row on"><span>커밋 메시지 형식</span><button data-toggle="b-dlg">고치기</button></div><button data-toggle="b-dlg">+ 규칙 추가</button></div>
+          <div class="col"><h4>CLAUDE.md</h4><div class="pre">## 내 규칙
+커밋 메시지…</div></div>
+        </div>
+        <div class="dlg-back hide" id="b-dlg"><div class="dlg"><h3>내 규칙</h3><input type="text" value="커밋 메시지 형식"><textarea rows="5">type(scope): 요약 형식으로 쓴다.</textarea><p>강도 필수 · ☑ Claude</p><button class="main" data-toggle="b-dlg">저장</button> <button data-toggle="b-dlg">취소</button></div></div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p><code>+ 규칙 추가</code> → 창 → <code>저장</code> → 창이 닫히고 목록·본문 반영. Esc·취소는 버려요.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>목록은 A와 같고 편집만 창에서 해요.</li><li>긴 본문을 넓은 칸에 써요.</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>넓은 입력 칸, 저장 시점이 분명 / 창이 본문 미리보기를 가리고 팩 편집 방식과 달라요.</p>
+    </article>
+    <article class="cand" data-id="C">
+      <h3>C — 가운데 칸을 <code>팩</code>·<code>내 규칙</code>으로 나눔</h3>
+      <p class="src">참조: Material 3 세그먼트 버튼, iOS 분할 컨트롤 기반</p>
+      <div class="desk"><div class="top"><b>AI 규칙</b></div>
+        <div class="tabs"><button>디자인 조립</button><button class="on">AI 규칙</button><button>통합 내보내기</button></div>
+        <div class="cols" style="grid-template-columns:100px 1fr 130px">
+          <div class="col"><h4>모델</h4><div class="row on"><span>☑ Claude</span></div></div>
+          <div class="col"><div class="tabs"><button class="on" data-show="c-pack" data-hide="c-mine">팩 2/11</button><button data-show="c-mine" data-hide="c-pack">내 규칙 1</button></div>
+            <div id="c-pack"><div class="row on"><span>☑ 골디락스</span><button>고치기</button></div><div class="row"><span>☐ 착수 전 확인</span></div><div class="row"><span>☐ 마무리 위임</span></div></div>
+            <div id="c-mine" class="hide"><div class="box"><input type="text" value="커밋 메시지 형식"><textarea rows="3">type(scope): 요약 형식으로 쓴다.</textarea></div><button>+ 규칙 추가</button></div></div>
+          <div class="col"><h4>CLAUDE.md</h4><div class="pre">## 내 규칙
+커밋 메시지…</div></div>
+        </div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p><code>내 규칙</code> → <code>+ 규칙 추가</code> → 바로 편집.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>가운데 칸 위에 두 칸짜리 전환. 내 규칙은 스크롤 없이 바로 보여요.</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>내 규칙을 바로 찾음 / 팩과 내 규칙을 한눈에 못 보고 전환 단계가 하나 늘어요.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===================== 2. 테마 고치기 ===================== -->
+<section class="element" id="el-theme" data-chosen="A">
+  <h2>정할 것 2. 테마(프리셋) 고치기는 어디에서 하나요? <span class="status">확인 · A 채택 (2026-12-21)</span></h2>
+  <div class="flow"><b>정해진 것.</b> 기본 테마는 그대로 두고 <code>복사해 고치기</code>로 <code>user-</code> 테마를 만들어요(화면 지원 범위는 원래 테마를 따름). 고칠 수 있는 값: 밝게·어둡게 색(6자리), 글꼴·글자·간격·곡률·그림자·선 두께.
+  출력 칸은 <code>요청</code>·<code>DESIGN.md</code> 두 탭(기본 <code>요청</code>, 기본값(AI)).</div>
+  <div class="pick">다시 보기: <select data-for="el-theme"><option value="A" selected>A — 왼쪽 테마 아래에서 펼침</option><option value="B">B — 오른쪽 토큰 탭</option><option value="C">C — 창(모달)</option></select></div>
+  <div class="cands">
+    <article class="cand recommended chosen" data-id="A">
+      <h3>A — 왼쪽 <code>테마</code> 아래에서 펼쳐 고치기 <span class="badge">추천</span></h3>
+      <p class="src">참조: 현재 팩 <code>고치기</code> 펼침, iOS 설정의 인라인 펼침 행 기반</p>
+      <div class="desk"><div class="top"><b>선택함</b><button class="main">AI 요청</button></div>
+        <div class="tabs"><button class="on">디자인 조립</button><button>AI 규칙</button><button>통합 내보내기</button></div>
+        <div class="cols" style="grid-template-columns:170px 1fr 110px">
+          <div class="col"><h4>테마</h4><div class="row on"><span>◉ Minimal SaaS</span></div><div class="row"><span>○ Warm Editorial</span></div>
+            <button data-toggle="ta">복사해 고치기</button>
+            <div class="box hide" id="ta"><input type="text" value="Minimal SaaS 복사본">
+              <div class="trow muted"><span></span><span>밝게</span><span>어둡게</span></div>
+              <div class="trow"><span>강조</span><label class="hex"><i class="sw" style="background:#2563eb" id="ta-sw"></i><input data-color="ta" type="text" value="#2563eb" style="border:0;padding:0"></label><span class="hex"><i class="sw" style="background:#60a5fa"></i>#60a5fa</span></div>
+              <div class="trow"><span>배경 1</span><span class="hex"><i class="sw" style="background:#fff"></i>#ffffff</span><span class="hex"><i class="sw" style="background:#0b0f19"></i>#0b0f19</span></div>
+              <div class="muted">…색 13개 · 글자 · 간격 · 곡률 · 그림자</div><button>지우기</button></div></div>
+          <div class="col"><h4>조합 미리보기</h4><div class="preview"><b>주문 목록</b><p>검색 · 표</p><span class="btn" data-pv="ta">검색</span></div><p class="muted">값을 바꾸면 바로 반영돼요</p></div>
+          <div class="col"><div class="tabs"><button class="on">요청</button><button>DESIGN.md</button></div><div class="muted">아직 복사한 요청이 없어요</div></div>
+        </div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p><code>복사해 고치기</code> → 왼쪽에 값 목록이 펼쳐지고 새 테마가 선택됨 → 색을 바꾸면 가운데 미리보기가 바로 바뀜.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>왼쪽 칸이 길어져 세로 스크롤. 가운데 미리보기는 위에 붙어 있어요.</li><li>접힌 묶음: 색 / 글자·간격 / 곡률·그림자·선.</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>결과를 보며 고침, 화면 이동 없음 / 280px 칸이라 입력이 촘촘해요.</p>
+      <p><b>추천 이유:</b> 색을 고치는 일은 결과를 보면서 해야 하고 팩 편집과 방식이 같아요.</p>
+    </article>
+    <article class="cand" data-id="B">
+      <h3>B — 오른쪽 출력 칸의 <code>토큰</code> 탭에서 고치기</h3>
+      <p class="src">참조: Figma 오른쪽 속성 패널 기반</p>
+      <div class="desk"><div class="top"><b>선택함</b><button class="main">AI 요청</button></div>
+        <div class="tabs"><button class="on">디자인 조립</button><button>AI 규칙</button><button>통합 내보내기</button></div>
+        <div class="cols" style="grid-template-columns:110px 1fr 170px">
+          <div class="col"><h4>테마</h4><div class="row on"><span>◉ Minimal</span></div><div class="row"><span>○ Warm</span></div></div>
+          <div class="col"><h4>조합 미리보기</h4><div class="preview"><b>주문 목록</b><p>검색 · 표</p><span class="btn" data-pv="tb">검색</span></div></div>
+          <div class="col"><div class="tabs"><button>요청</button><button>DESIGN.md</button><button class="on">토큰</button></div>
+            <button data-toggle="tb">복사해 고치기</button>
+            <div class="box hide" id="tb"><div>강조</div><label class="hex"><i class="sw" style="background:#2563eb" id="tb-sw"></i><input data-color="tb" type="text" value="#2563eb" style="border:0;padding:0"></label><div>배경 1</div><span class="hex"><i class="sw" style="background:#fff"></i>#ffffff</span><div class="muted">밝게/어둡게는 미리보기 전환을 따라요</div></div></div>
+        </div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p><code>토큰</code> 탭 → <code>복사해 고치기</code> → 값 수정 → 미리보기 반영.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>출력 칸 탭이 셋. 1150px에서는 <code>출력 보기</code>를 눌러야 편집이 보여요.</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>값과 토큰 목록이 같은 곳 / 보기 전용이던 칸이 편집 칸이 되고 좁은 화면에서 한 번 더 눌러요.</p>
+    </article>
+    <article class="cand" data-id="C">
+      <h3>C — 창(모달)에서 고치기</h3>
+      <p class="src">참조: 현재 <code>AI 요청</code> 창, 데스크톱 앱의 테마 설정 대화상자 기반</p>
+      <div class="desk"><div class="top"><b>선택함</b><button class="main">AI 요청</button></div>
+        <div class="tabs"><button class="on">디자인 조립</button><button>AI 규칙</button><button>통합 내보내기</button></div>
+        <div class="cols" style="grid-template-columns:130px 1fr 110px">
+          <div class="col"><h4>테마</h4><div class="row on"><span>◉ Minimal SaaS</span></div><button data-toggle="tc">복사해 고치기</button></div>
+          <div class="col"><h4>조합 미리보기</h4><div class="preview"><b>주문 목록</b></div></div>
+          <div class="col"><div class="tabs"><button class="on">요청</button><button>DESIGN.md</button></div></div>
+        </div>
+        <div class="dlg-back hide" id="tc"><div class="dlg"><h3>테마 고치기</h3><div class="trow muted"><span></span><span>밝게</span><span>어둡게</span></div>
+          <div class="trow"><span>강조</span><span class="hex"><i class="sw" style="background:#2563eb"></i>#2563eb</span><span class="hex"><i class="sw" style="background:#60a5fa"></i>#60a5fa</span></div>
+          <div class="trow"><span>배경 1</span><span class="hex">#ffffff</span><span class="hex">#0b0f19</span></div><p class="muted">글자 · 간격 · 곡률 · 그림자 · 선</p>
+          <button class="main" data-toggle="tc">저장</button> <button data-toggle="tc">취소</button></div></div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p><code>복사해 고치기</code> → 창 → <code>저장</code> → 미리보기 반영.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>창 안에 모든 값이 넓게 배치.</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>넓은 폼, 취소하면 원상 / 저장 전에는 결과를 못 봐요.</p>
+    </article>
+  </div>
+</section>
+
+<!-- ===================== 3. 통합 내보내기 ===================== -->
+<section class="element" id="el-pack" data-chosen="A">
+  <h2>정할 것 3. 통합 내보내기 화면은 어떻게 놓을까요? <span class="status">확인 · A 채택 (2026-12-21)</span></h2>
+  <div class="flow"><b>정해진 것.</b> ZIP 루트 <code>my-ai-workspace-kit/</code>, 파일 목록은 명세 §5.2-3 그대로, <code>builder-config.json</code>은 늘 포함. 본문은 AI 규칙 탭·복사와 같은 글. ZIP·복사가 실패하면 원문 선택·개별 저장.</div>
+  <div class="pick">다시 보기: <select data-for="el-pack"><option value="A" selected>A — 요약 · 파일 목록 · 본문 3칸</option><option value="B">B — 한 칸(펼침 목록)</option><option value="C">C — 목록 · 넓은 본문 2칸</option></select></div>
+  <div class="cands">
+    <article class="cand recommended chosen" data-id="A">
+      <h3>A — 요약 · 파일 목록 · 본문 3칸 <span class="badge">추천</span></h3>
+      <p class="src">참조: 확정 시안 정할 것 3 후보 A의 3분할, VS Code 탐색기 기반</p>
+      <div class="desk"><div class="top"><b>통합 내보내기</b><button class="main" data-toast="pa">패키지 다운로드</button></div>
+        <div class="tabs"><button>디자인 조립</button><button>AI 규칙</button><button class="on">통합 내보내기</button></div>
+        <div class="cols" style="grid-template-columns:100px 140px 1fr">
+          <div class="col"><h4>담긴 내용</h4><p>모델 2<br>팩 3 · 내 규칙 1<br>테마 Minimal<br>파일 12개</p></div>
+          <div class="col"><h4>파일</h4><div class="row on"><span>CLAUDE.md</span></div><div class="row"><span>AGENTS.md</span></div><div class="muted">docs/rules/</div><div class="row"><span>harness-base.md</span></div><div class="row"><span>workflow-packs.md</span></div><div class="muted">docs/design-system/</div><div class="row"><span>DESIGN.md</span></div><div class="row"><span>builder-config.json</span></div></div>
+          <div class="col"><div class="pre" style="height:270px"># CLAUDE.md
+
+## 고정 규칙
+### 실제 실행 증거 (필수)
+…</div><button>선택 파일 복사</button> <button>이 파일 저장</button></div>
+        </div>
+        <div class="box hide" id="pa" style="position:absolute;right:10px;top:40px">my-ai-workspace-kit.zip 내려받기를 요청했어요</div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p><code>통합 내보내기</code> → 파일 확인 → <code>패키지 다운로드</code> 1번. 파일을 누르면 오른쪽에 본문.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>강한 버튼은 <code>패키지 다운로드</code> 하나. 막힌 트랙이 있으면 버튼이 꺼지고 이유가 왼쪽에 떠요.</li><li>1279px 이하에서도 세 칸을 그대로 보여요(본문이 좁아짐).</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>ZIP 안에 무엇이 들어가는지 한눈에 / 칸이 셋이라 본문 폭이 덜 넓어요.</p>
+      <p><b>추천 이유:</b> 받기 전에 구조와 내용을 함께 확인할 수 있고 다른 조립 화면과 같은 3분할이에요.</p>
+    </article>
+    <article class="cand" data-id="B">
+      <h3>B — 한 칸: 펼쳐 보는 파일 목록</h3>
+      <p class="src">참조: GitHub 파일 접기 목록, iOS 파일 앱 목록 기반</p>
+      <div class="desk"><div class="top"><b>통합 내보내기</b></div>
+        <div class="tabs"><button>디자인 조립</button><button>AI 규칙</button><button class="on">통합 내보내기</button></div>
+        <div style="max-width:340px;margin:0 auto"><p>파일 12개 · 모델 2 · 테마 Minimal</p><button class="main" data-toast="pb">패키지 다운로드</button>
+          <div class="row" style="margin-top:6px"><span>▸ CLAUDE.md</span><button data-toggle="pb-f">보기</button></div><div class="pre hide" id="pb-f" style="height:90px"># CLAUDE.md
+…</div>
+          <div class="row"><span>▸ AGENTS.md</span><button>보기</button></div><div class="row"><span>▸ docs/rules/ (3)</span></div><div class="row"><span>▸ docs/design-system/ (5)</span></div><div class="row"><span>▸ builder-config.json</span></div>
+          <div class="box hide" id="pb">내려받기를 요청했어요</div></div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p><code>패키지 다운로드</code> 1번. 필요하면 줄을 펼쳐 확인.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>버튼 하나와 접힌 목록만. 가장 단순해요.</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>단순함 / 여러 파일을 비교하며 보기 불편하고 다른 조립 화면과 모양이 달라요.</p>
+    </article>
+    <article class="cand" data-id="C">
+      <h3>C — 파일 목록 · 넓은 본문 2칸</h3>
+      <p class="src">참조: macOS 메일·iPad 분할 보기 기반</p>
+      <div class="desk"><div class="top"><b>통합 내보내기</b></div>
+        <div class="tabs"><button>디자인 조립</button><button>AI 규칙</button><button class="on">통합 내보내기</button></div>
+        <div class="cols" style="grid-template-columns:140px 1fr">
+          <div class="col"><button class="main" data-toast="pc" style="width:100%">패키지 다운로드</button><p class="muted">파일 12개</p><div class="row on"><span>CLAUDE.md</span></div><div class="row"><span>AGENTS.md</span></div><div class="row"><span>docs/rules/…</span></div><div class="row"><span>builder-config.json</span></div><div class="box hide" id="pc">요청했어요</div></div>
+          <div class="col"><div class="pre" style="height:270px"># CLAUDE.md
+
+## 고정 규칙
+### 실제 실행 증거 (필수)
+…</div><button>선택 파일 복사</button> <button>이 파일 저장</button></div>
+        </div>
+      </div>
+      <span class="lbl">누르면 이렇게 이어져요</span><p>A와 같고 요약 칸이 없어요.</p>
+      <span class="lbl">화면을 열어야 보이는 것</span><ul><li>본문이 가장 넓어요. 담긴 내용 요약은 파일 수 한 줄뿐.</li></ul>
+      <span class="lbl">얻는 것 / 포기하는 것</span><p>긴 본문 읽기 편함 / 무엇을 골랐는지 확인하려면 다른 탭으로 가요.</p>
+    </article>
+  </div>
+</section>
+
+<section id="except">
+  <h2>잘 안 될 때 보이는 화면</h2>
+  <div class="state" id="exTabs"><button aria-pressed="true" data-ex="0">ZIP·저장 실패</button> <button aria-pressed="false" data-ex="1">고른 것 없음</button> <button aria-pressed="false" data-ex="2">연타</button> <button aria-pressed="false" data-ex="3">계정 교체·로그아웃</button> <button aria-pressed="false" data-ex="4">잘못된 값</button></div>
+  <div class="box" style="max-width:520px"><p data-exmsg></p></div>
+</section>
+
+<section id="fullflow">
+  <h2>처음부터 끝까지</h2>
+  <ol>
+    <li>템플릿 → 선택함 → <code>AI 규칙</code>에서 모델·팩을 고르고 필요하면 <code>+ 규칙 추가</code>.</li>
+    <li><code>디자인 조립</code>에서 테마를 고르고 필요하면 <code>복사해 고치기</code>.</li>
+    <li><code>통합 내보내기</code>에서 파일을 확인하고 <code>패키지 다운로드</code>.</li>
+    <li>다음에 <code>builder-config.json</code>을 <code>AI 규칙 → 설정 파일</code>로 가져오면 내 규칙·테마까지 같은 값으로 복원.</li>
+  </ol>
+</section>
+
+<section id="spec">
+  <h2>명세</h2>
+  <div class="wide"><table>
+    <thead><tr><th>요소</th><th>채택안</th><th>차선</th><th>탈락안</th><th>이유</th><th>값</th><th>유저 플로우</th><th>상태</th></tr></thead>
+    <tbody>
+      <tr data-el="el-rule"><td>내 규칙 추가·편집</td><td>B 창(모달)</td><td>차선 없음</td><td>A·C</td><td>사용자 결정</td><td>제목 1~60자 · 본문 1~8000자 · 강도 · 모델 · user- ID · 지우기는 한 번 더 확인</td><td>+ 규칙 추가 → 창에서 입력 → 저장</td><td>확인</td></tr>
+      <tr data-el="el-theme"><td>테마 고치기</td><td>A 왼쪽 테마 아래</td><td>차선 없음</td><td>B·C</td><td>사용자 결정</td><td>색 12~13역할×2(6자리) · 글꼴 sans/serif/mono · 최소 글자 12~24 · 행간 1~3 · 자간 -0.2~0.2 · 간격 오름차순 정수 · 곡률·선 두께 · 그림자 none/soft/raised</td><td>복사해 고치기 → 값 수정 → 반영</td><td>확인</td></tr>
+      <tr data-el="el-pack"><td>통합 내보내기 배치</td><td>A 3칸</td><td>차선 없음</td><td>B·C</td><td>사용자 결정</td><td>루트 my-ai-workspace-kit/ · builder-config.json 항상 포함</td><td>파일 확인 → 패키지 다운로드</td><td>확인</td></tr>
+      <tr><td>출력 칸 탭</td><td>요청 · DESIGN.md</td><td>-</td><td>-</td><td>지금 내용을 유지하고 파일 탭 하나만 더함</td><td>기본 탭 요청 · 막힌 디자인 트랙이면 이유</td><td>DESIGN.md 탭 → 복사</td><td>기본값(AI)</td></tr>
+      <tr><td>ZIP 만들기</td><td>자체 작성(무압축 ZIP)</td><td>-</td><td>JSZip</td><td>신규 의존성 없이 충분(계획 TPL-W4)</td><td>UTF-8 · LF · 고정 시각 → 같은 입력이면 같은 바이트</td><td>-</td><td>기본값(AI)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+</main>
+<script>
+  document.addEventListener('click', (ev) => {
+    const t = ev.target.closest('[data-toggle],[data-show],[data-toast],[data-ex]');
+    if (!t) return;
+    const by = (id) => document.getElementById(id);
+    if (t.dataset.toggle) by(t.dataset.toggle).classList.toggle('hide');
+    if (t.dataset.show) { by(t.dataset.show).classList.remove('hide'); by(t.dataset.hide).classList.add('hide'); [...t.parentNode.children].forEach((b) => b.classList.toggle('on', b === t)); }
+    if (t.dataset.toast) { const box = by(t.dataset.toast); box.classList.remove('hide'); setTimeout(() => box.classList.add('hide'), 2000); }
+    if (t.dataset.ex) showEx(Number(t.dataset.ex));
+  });
+  document.addEventListener('input', (ev) => {
+    const k = ev.target.dataset.color;
+    if (!k || !/^#[0-9a-fA-F]{6}$/.test(ev.target.value)) return;
+    document.getElementById(k + '-sw').style.background = ev.target.value;
+    document.querySelector('[data-pv="' + k + '"]').style.background = ev.target.value;
+  });
+  const EX = [
+    '패키지를 만들지 못했어요. 각 파일을 골라 복사하거나 「이 파일 저장」으로 받아 주세요. (선택은 그대로)',
+    '모델도 테마도 없으면 「패키지 다운로드」가 꺼지고 「모델이나 디자인 규격을 골라 주세요」가 보여요.',
+    '다운로드를 만드는 동안 버튼이 꺼져 한 번만 요청해요.',
+    '계정이 바뀌면 내 규칙·내 테마·선택이 모두 비워져요(이전 계정 값은 남지 않아요). 로그인 없이도 쓸 수 있어요.',
+    '본문이 비었거나 주소·태그가 있으면, 색이 6자리 값이 아니면: 입력은 남기고 칸 아래에 이유를 보여 주며 그 값은 출력에 쓰지 않아요.',
+  ];
+  function showEx(i) {
+    document.querySelectorAll('#exTabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.ex == i));
+    document.querySelector('[data-exmsg]').textContent = EX[i];
+  }
+  showEx(0);
+  document.querySelectorAll('select[data-for]').forEach((s) => s.addEventListener('change', () => {
+    const card = document.querySelector('#' + s.dataset.for + ' .cand[data-id="' + s.value + '"]');
+    document.querySelectorAll('#' + s.dataset.for + ' .cand').forEach((c) => c.classList.toggle('chosen', c === card));
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }));
+</script>
+</body>
+</html>
