@@ -1,26 +1,31 @@
 // TPL-3a·3b AI 규칙 본문(명세 §2.1·§5.1·§5.2, 시안 정할 것 3 후보 A, 화면계약_TPL_AI규칙.md).
-// 왼쪽 빠른 시작·모델·범위·설정 파일, 가운데 팩과 잠긴 고정 규칙, 오른쪽 확인할 점과 파일 탭(본문·토큰·복사).
+// 왼쪽 빠른 시작·모델·범위·설정 파일, 가운데 팩·내 규칙(TPL-3c)·잠긴 고정 규칙, 오른쪽 확인할 점과 파일 탭(본문·토큰·복사).
 // 판정은 rules.ts, 파일 본문은 compile.ts, 설정 읽기·쓰기는 config.ts가 하고 여기서는 고른 값과 결과만 보여 준다.
 // 규칙 본문은 늘 글자로만 넣는다. 탭에 보이는 글과 복사하는 글은 compile.ts가 만든 같은 문자열이다.
 import React, { useEffect, useRef, useState } from 'react';
 import { MODELS, refKey, validBody, type Item, type Model, type Strength } from './catalog';
 import { TOKEN_NOTE, compileAll } from './compile';
+import { CustomRuleDialog, type RuleFields } from './CustomRuleDialog';
+import { CopyBody, FileTabs, download, tabId } from './FileViews';
 import { CONFIG_FILE, CONFIG_MAX, buildConfig, configText, customCount, readConfig, type Read } from './config';
 import {
-  BUNDLES, MODEL_FILE, MODEL_LABEL, STAGES, STAGE_LABEL, TRACK_LABEL, editPack, planBundle, resolveRules, rulesOf,
-  togglePack, toggleTarget, toggleTrack, type RuleSet, type Stage, type Track,
+  BUNDLES, CUSTOM_LIMIT, MODEL_FILE, MODEL_LABEL, STAGES, STAGE_LABEL, TRACK_LABEL, dropCustom, editPack, planBundle, putCustom,
+  resolveRules, rulesOf, togglePack, toggleTarget, toggleTrack, type CustomRule, type RuleSet, type Stage, type Track,
 } from './rules';
 import { chooseTheme, resolveSelection, type Selection } from './selection';
+import { nextUserId, type UserTheme } from './userThemes';
 
 type Props = {
   set: RuleSet;
   selection: Selection;
   theme: Item | null;
+  /** 내 테마까지 합친 목록 */
   items: Item[];
+  userThemes: UserTheme[];
   catalogVersion: number;
   headRef: React.RefObject<HTMLHeadingElement | null>;
-  /** 규칙이 바뀐다. 번들·설정 가져오기는 테마·후보도 함께 바꾼다 */
-  onChange: (set: RuleSet, note: string, selection?: Selection) => void;
+  /** 규칙이 바뀐다. 번들·설정 가져오기는 테마·후보·내 테마도 함께 바꾼다 */
+  onChange: (set: RuleSet, note: string, selection?: Selection, themes?: UserTheme[]) => void;
 };
 
 const ROW = 'G7a: 행 전체(label)가 누르는 자리, 높이 40px';
@@ -35,45 +40,33 @@ function Option({ name, hint, checked, onToggle }: { name: string; hint?: string
 }
 
 const BUDGET_MAX = 1_000_000;
-const tabId = (path: string) => 'rule-tab-' + path.replace(/\W/g, '-');
 
-/** 내려받기를 요청한다. 실제 디스크 저장은 브라우저 설정을 따르므로 '저장했어요'라고 쓰지 않는다 */
-function download(text: string, name: string) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-}
-
-export function RulesPanel({ set, selection, theme, items, catalogVersion, headRef, onChange }: Props) {
+export function RulesPanel({ set, selection, theme, items, userThemes, catalogVersion, headRef, onChange }: Props) {
   const [out, setOut] = useState(false);
   const [bundle, setBundle] = useState<string | null>(null);
   /** 고치기를 펼친 팩 */
   const [editing, setEditing] = useState<string | null>(null);
   /** 보고 있는 출력 파일. 사라지면 첫 파일로 돌아간다 */
   const [active, setActive] = useState<string | null>(null);
-  /** 마지막 복사의 결과. 같은 파일·같은 본문일 때만 보인다 */
-  const [copied, setCopied] = useState<{ path: string; body: string; ok: boolean } | null>(null);
+  /** 내 규칙 창. rule이 null이면 새 규칙이고 from은 닫은 뒤 초점이 돌아갈 버튼이다 */
+  const [asking, setAsking] = useState<{ rule: CustomRule | null; from: HTMLElement } | null>(null);
   /** 예산 칸에 적는 중인 글. 올바른 값일 때만 설정에 반영한다 */
   const [draft, setDraft] = useState<string | null>(null);
-  const [review, setReview] = useState<{ read: Extract<Read, { ok: true }>; set: RuleSet; sel: Selection } | null>(null);
+  const [review, setReview] = useState<{ read: Extract<Read, { ok: true }>; set: RuleSet; sel: Selection; themes: UserTheme[] } | null>(null);
   const [failure, setFailure] = useState<string[] | null>(null);
   const bundles = useRef<HTMLDivElement>(null),
     body = useRef<HTMLTextAreaElement>(null),
-    shown = useRef<HTMLTextAreaElement>(null),
-    tabs = useRef(new Map<string, HTMLButtonElement | null>()),
+    adder = useRef<HTMLButtonElement>(null),
     picker = useRef<HTMLInputElement>(null),
     reviewBox = useRef<HTMLDivElement>(null),
-    copySeq = useRef(0),
     readSeq = useRef(0);
   const res = resolveRules(set, items, theme);
   const compiled = compileAll(set, res, theme, catalogVersion);
   const file = compiled.files.find((f) => f.path === active) ?? compiled.files[0] ?? null;
   /** 비동기 작업이 끝났을 때 지금 화면의 값을 읽는다 */
-  const latest = useRef({ set, selection, items, catalogVersion, file });
-  latest.current = { set, selection, items, catalogVersion, file };
-  const fresh = review && review.set === set && review.sel === selection ? review : null;
+  const latest = useRef({ set, selection, items, userThemes, catalogVersion });
+  latest.current = { set, selection, items, userThemes, catalogVersion };
+  const fresh = review && review.set === set && review.sel === selection && review.themes === userThemes ? review : null;
   useEffect(() => {
     if (fresh) reviewBox.current?.focus();
   }, [fresh]);
@@ -96,43 +89,24 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
     bundles.current?.querySelector<HTMLButtonElement>(`[data-bundle="${bundle}"]`)?.focus();
   };
 
-  const moveTab = (ev: React.KeyboardEvent) => {
-    const at = compiled.files.findIndex((f) => f === file);
-    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: compiled.files.length - 1 }[ev.key];
-    if (to === undefined || at < 0) return;
-    ev.preventDefault();
-    const next = compiled.files[(to + compiled.files.length) % compiled.files.length];
-    setActive(next.path);
-    tabs.current.get(next.path)?.focus();
+  const save = (fields: RuleFields) => {
+    const id = asking!.rule?.id ?? nextUserId('user-rule-', set.custom.map((r) => r.id));
+    change(putCustom(set, { id, ...fields }));
+    setAsking(null);
   };
-
-  /** 늦게 끝난 복사는 최신 복사나 바뀐 본문 위에 결과를 남기지 않는다 */
-  const copy = async () => {
-    if (!file) return;
-    const at = file, seq = ++copySeq.current;
-    setCopied(null);
-    let ok = true;
-    try {
-      await navigator.clipboard.writeText(at.body);
-    } catch {
-      ok = false;
-    }
-    const current = latest.current.file;
-    if (seq !== copySeq.current || current?.path !== at.path || current.body !== at.body) return;
-    setCopied({ path: at.path, body: at.body, ok });
-    if (!ok) {
-      shown.current?.focus();
-      shown.current?.select();
-    }
+  const remove = () => {
+    const rule = asking!.rule!;
+    onChange(dropCustom(set, rule.id), `내 규칙 ${rule.title}을(를) 지웠어요`);
+    setAsking(null);
+    requestAnimationFrame(() => adder.current?.focus());
   };
-  const copyNote = copied && file && copied.path === file.path && copied.body === file.body ? copied : null;
 
   const budget = draft ?? String(set.budget);
   const budgetBad = draft !== null && !(/^\d+$/.test(draft) && Number(draft) >= 1 && Number(draft) <= BUDGET_MAX);
 
   const saveConfig = () => {
-    const config = buildConfig(set, selection, catalogVersion);
-    download(configText(config), CONFIG_FILE);
+    const config = buildConfig(set, selection, catalogVersion, userThemes);
+    download(configText(config), CONFIG_FILE, 'application/json');
     onChange(set, `${CONFIG_FILE} 내려받기를 요청했어요`);
   };
   /** 파일을 읽는 동안 다른 파일을 고르면 먼저 고른 것은 버린다 */
@@ -154,8 +128,8 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
     if (seq !== readSeq.current) return;
     if (chosen.size > CONFIG_MAX) return setFailure(['1MiB를 넘는 파일은 읽지 않아요']);
     const now = latest.current;
-    const read = readConfig(content, now.items, now.catalogVersion, { set: now.set, sel: now.selection });
-    if (read.ok) setReview({ read, set: now.set, sel: now.selection });
+    const read = readConfig(content, now.items, now.catalogVersion, { set: now.set, sel: now.selection, themes: now.userThemes });
+    if (read.ok) setReview({ read, set: now.set, sel: now.selection, themes: now.userThemes });
     else setFailure(read.errors);
   };
   const closeReview = () => {
@@ -268,7 +242,8 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
           }}>
             <summary>설정 파일</summary>
             <p className="rule-note">
-              고른 모델·팩·테마·후보와 고친 본문 {customCount(buildConfig(set, selection, catalogVersion))}개가 들어가요.
+              고른 모델·팩·테마·후보와 고친 본문 {customCount(buildConfig(set, selection, catalogVersion))}개,
+              내 규칙 {set.custom.length}개, 내 테마 {userThemes.length}개가 들어가요.
               요청·로그인·프로젝트 정보는 들어가지 않아요.
             </p>
             <div className="rule-actions">
@@ -294,7 +269,7 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
                 <div className="rule-actions">
                   {fresh.read.changes.length > 0 && (
                     <button className="rule-apply" onClick={() => {
-                      onChange(fresh.read.set, '설정을 가져왔어요', fresh.read.sel);
+                      onChange(fresh.read.set, '설정을 가져왔어요', fresh.read.sel, fresh.read.themes);
                       closeReview();
                     }}>적용</button>
                   )}
@@ -358,6 +333,27 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
               );
             })}
           </ul>
+          <section className="rule-own" aria-labelledby="rule-own">
+            <h3 id="rule-own">내 규칙 {set.custom.length}개</h3>
+            {set.custom.length > 0 && (
+              <ul>
+                {set.custom.map((r) => (
+                  <li key={r.id}>
+                    <span className="rule-own-name" title={r.title} data-layout-ignore="G3: 긴 규칙 제목 한 줄 말줄임(전체 제목은 title)">
+                      {r.title}
+                    </span>
+                    <small>{r.strength} · {r.targets.map((m) => MODEL_LABEL[m]).join(', ')}</small>
+                    <button aria-label={r.title + ' 고치기'} aria-haspopup="dialog"
+                      onClick={(ev) => setAsking({ rule: r, from: ev.currentTarget })}>고치기</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {set.custom.length < CUSTOM_LIMIT ? (
+              <button ref={adder} className="rule-add" aria-haspopup="dialog"
+                onClick={(ev) => setAsking({ rule: null, from: ev.currentTarget })}>+ 규칙 추가</button>
+            ) : <p className="rule-note">내 규칙은 {CUSTOM_LIMIT}개까지 만들 수 있어요</p>}
+          </section>
           {fixed.length > 0 && (
             <details className="rule-fixed">
               <summary>잠긴 고정 규칙 {fixed.length}개</summary>
@@ -381,16 +377,9 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
           {file && (
             <section className="rule-files" aria-labelledby="rule-files">
               <h3 id="rule-files">출력 파일</h3>
-              <div className="rule-tabs" role="tablist" aria-label="출력 파일" onKeyDown={moveTab}>
-                {compiled.files.map((f) => (
-                  <button key={f.path} id={tabId(f.path)} role="tab" aria-selected={f === file} aria-controls="rule-panel"
-                    tabIndex={f === file ? 0 : -1} ref={(el) => { tabs.current.set(f.path, el); }}
-                    onClick={() => setActive(f.path)}>
-                    {f.path}
-                  </button>
-                ))}
-              </div>
-              <div id="rule-panel" role="tabpanel" aria-labelledby={tabId(file.path)} className="rule-panel">
+              <FileTabs label="출력 파일" panel="rule-panel" active={file.path} onPick={setActive}
+                items={compiled.files.map((f) => ({ id: f.path, text: f.path }))} />
+              <div id="rule-panel" role="tabpanel" aria-labelledby={tabId('rule-panel', file.path)} className="rule-panel">
                 <p className="rule-meta">
                   {file.model
                     ? `규칙 ${res.files.find((r) => r.model === file.model)!.lines.length}개${(() => {
@@ -401,19 +390,16 @@ export function RulesPanel({ set, selection, theme, items, catalogVersion, headR
                   <span>약 {file.tokens.now} 토큰 · {TOKEN_NOTE}</span>
                   <span>짧게 쓰기 전 {file.tokens.plain} → 후 {file.tokens.short}</span>
                 </p>
-                <textarea ref={shown} readOnly rows={16} className="rule-body" aria-label={file.path + ' 내용'} value={file.body} />
-                <div className="rule-actions">
-                  <button className="rule-apply" onClick={() => void copy()}>선택 파일 복사</button>
-                </div>
-                {copyNote?.ok && <p role="status" className="rule-note">{copyNote.path}를 복사했어요</p>}
-                {copyNote && !copyNote.ok && (
-                  <p role="alert" className="rule-error">복사하지 못했어요. 위 본문이 선택돼 있으니 직접 복사해 주세요</p>
-                )}
+                <CopyBody name={file.path} body={file.body} />
               </div>
             </section>
           )}
         </aside>
       </div>
+      {asking && (
+        <CustomRuleDialog rule={asking.rule} defaults={set.targets.length ? set.targets : [...MODELS]} returnTo={asking.from}
+          onSave={save} onDelete={remove} onClose={() => setAsking(null)} />
+      )}
     </div>
   );
 }

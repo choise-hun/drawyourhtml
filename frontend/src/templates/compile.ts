@@ -1,6 +1,6 @@
 // TPL-3b 파일별 컴파일(명세 §5.2-1·2, V10): resolveRules 결과와 테마를 UTF-8 LF 본문으로 만든다. 순수 함수만 둔다.
 // 같은 입력은 늘 같은 본문을 만든다(시각·무작위 값 없음). 탭에 보이는 글과 복사하는 글은 이 본문 하나다.
-// 규칙 본문은 글자로만 넣고 해석하지 않는다. 묶음 파일·ZIP 경로는 TPL-3c.
+// 규칙 본문은 글자로만 넣고 해석하지 않는다. 묶음 파일·ZIP 경로는 package.ts(TPL-3c).
 import { TOKEN_ROLES, type Item, type Model, type Strength } from './catalog';
 import {
   MODEL_LABEL, STAGE_LABEL, type Limit, type Line, type Resolution, type RuleFile, type RuleSet, type Stage,
@@ -30,7 +30,7 @@ export type Compiled = { files: OutFile[]; warnings: Warning[] };
 
 export const DESIGN_FILE = 'DESIGN.md';
 
-const GROUP_TITLE = { base: '고정 규칙', design: '고정 규칙', model: '모델 보정', pack: '선택 팩' } as const;
+const GROUP_TITLE = { base: '고정 규칙', design: '고정 규칙', model: '모델 보정', pack: '선택 팩', user: '내 규칙' } as const;
 
 /** 예시 문장만 덜어 내는 표시. 고정 조건·선택지·스키마가 들어 있는 문장은 건드리지 않는다 */
 const EXAMPLE = /^(예|예시|예를 들어)\s*[:,]/;
@@ -55,7 +55,7 @@ function squeezeAll(list: Line[]): string[] {
   }).join(' '));
 }
 
-const lines = (list: Line[], compact: boolean) => {
+export const ruleLines = (list: Line[], compact: boolean) => {
   const out: string[] = [];
   const short = compact ? squeezeAll(list) : [];
   let last = '';
@@ -86,16 +86,16 @@ const STAGE_NOTE: Record<Stage, { about: string; extra: string[] }> = {
   handoff: { about: '구현과 타깃 테스트 뒤 남은 일을 한 번에 넘긴다.', extra: ['남은 일: {커밋·PR·CI 확인·기록}', '실제 실행 증거: {명령과 출력 끝}'] },
 };
 
-function ment(stage: Stage, model: Model | null, compact: boolean): string[] {
+export function ment(stage: Stage, model: Model | null, compact: boolean): string[] {
   const note = STAGE_NOTE[stage];
-  const head = [model ? `모델: ${MODEL_LABEL[model]} · effort: {effort}` : 'effort: {effort}'];
+  const head = [`모델: ${model ? MODEL_LABEL[model] : '{모델}'} · effort: {effort}`];
   const body = [...MENT_COMMON, ...head, ...note.extra, ...MENT_TAIL];
   return compact
     ? [`## 세션 멘트 · ${STAGE_LABEL[stage]}`, ...body.map((l) => `- ${l}`)]
     : [`\n## 세션 멘트 · ${STAGE_LABEL[stage]}\n`, `${note.about} 아래 칸을 채워 새 세션 첫 글로 붙여 넣는다.\n`, ...body.map((l) => `- ${l}`)];
 }
 
-const finish = (parts: string[]) => parts.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '').replace(/\s+$/, '') + '\n';
+export const finish = (parts: string[]) => parts.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '').replace(/\s+$/, '') + '\n';
 
 function ruleBody(file: RuleFile, set: RuleSet, catalogVersion: number, compact: boolean): string {
   const head = [`# ${file.file}`];
@@ -106,13 +106,14 @@ function ruleBody(file: RuleFile, set: RuleSet, catalogVersion: number, compact:
   const limit = file.limit
     ? [compact ? `## 단계 상한\n- ${limitText(file.limit)}` : `\n## 단계 상한\n\n- ${limitText(file.limit)}\n`]
     : [];
-  return finish([...head, ...limit, ...lines(file.lines, compact), ...(set.stage ? ment(set.stage, file.model, compact) : [])]);
+  return finish([...head, ...limit, ...ruleLines(file.lines, compact), ...(set.stage ? ment(set.stage, file.model, compact) : [])]);
 }
 
 const FONT: Record<string, string> = { sans: '산세리프', serif: '세리프', mono: '고정폭' };
 const SHADOW: Record<string, string> = { none: '없음', soft: '약한 그림자', raised: '떠 있는 그림자' };
 
-function designBody(theme: Item, design: Line[], catalogVersion: number, compact: boolean): string {
+/** 토큰 표와 글자·간격·곡률. DESIGN.md와 활성 프리셋 문서가 같은 글을 쓴다 */
+export function tokenLines(theme: Item, compact: boolean): string[] {
   const roles = [...TOKEN_ROLES, ...(theme.light?.accent2 ? ['accent2'] : [])];
   const t = theme.typeScale!, sp = theme.spacing!, r = theme.radius!, b = theme.border!;
   const rows = roles.map((k) => `| ${k} | ${theme.light![k]} | ${theme.dark![k]} |`);
@@ -124,11 +125,7 @@ function designBody(theme: Item, design: Line[], catalogVersion: number, compact
     `- 그림자: ${SHADOW[theme.elevation!]}`,
     `- 선 두께: 얇게 ${b.thin}px, 굵게 ${b.thick}px`,
   ];
-  const head = [`# ${DESIGN_FILE}`];
-  if (!compact) head.push('', `> drawyourhtml 템플릿 · 디자인 규격 · ${theme.title} v${theme.version} · 카탈로그 v${catalogVersion}`);
-  return finish([
-    ...head,
-    ...lines(design, compact),
+  return [
     compact ? `## 토큰 · ${theme.title}` : `\n## 토큰 · ${theme.title}\n`,
     ...(compact ? [] : ['색은 아래 역할 이름으로만 쓴다.\n']),
     '| 역할 | 밝게 | 어둡게 |',
@@ -136,7 +133,13 @@ function designBody(theme: Item, design: Line[], catalogVersion: number, compact
     ...rows,
     compact ? '## 글자·간격·곡률' : '\n## 글자·간격·곡률\n',
     ...facts,
-  ]);
+  ];
+}
+
+function designBody(theme: Item, design: Line[], catalogVersion: number, compact: boolean): string {
+  const head = [`# ${DESIGN_FILE}`];
+  if (!compact) head.push('', `> drawyourhtml 템플릿 · 디자인 규격 · ${theme.title} v${theme.version} · 카탈로그 v${catalogVersion}`);
+  return finish([...head, ...ruleLines(design, compact), ...tokenLines(theme, compact)]);
 }
 
 /**

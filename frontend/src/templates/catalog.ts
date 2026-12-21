@@ -111,7 +111,7 @@ const validTokens = (v: unknown): v is Tokens =>
   Object.keys(v).every((k) => (TOKEN_ROLES.includes(k) || OPTIONAL_ROLES.includes(k)) && HEX.test(v[k] as string));
 
 /** 밝은 쪽과 어두운 쪽은 같은 역할 키를 가져야 한다 */
-function validPreset(v: Record<string, unknown>) {
+export function validPreset(v: Record<string, unknown>) {
   if (!validTokens(v.light) || !validTokens(v.dark)) return false;
   const a = Object.keys(v.light).sort().join(), b = Object.keys(v.dark).sort().join();
   if (a !== b) return false;
@@ -144,6 +144,11 @@ export const BODY_MAX = 8000;
 export const validBody = (v: unknown): v is string =>
   typeof v === 'string' && !!v.trim() && [...v].length <= BODY_MAX &&
   !/<\s*\/?\s*[a-zA-Z!?]|javascript\s*:|https?:\/\/|[\u0000-\u0008\u000b-\u001f]/i.test(v);
+
+export const TITLE_MAX = 60;
+/** 사용자가 적는 이름은 한 줄 평문 1~60자다(TPL-3c). 파일 경로에는 쓰지 않는다 */
+export const validTitle = (v: unknown): v is string =>
+  validBody(v) && !/[\n\r\t]/.test(v) && [...v].length <= TITLE_MAX;
 
 /** 팩만 잠금이 풀려 있고, 잠긴 규칙은 늘 필수다 */
 function validRule(v: Record<string, unknown>) {

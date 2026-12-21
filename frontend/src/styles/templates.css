@@ -1297,3 +1297,250 @@
 .rule-field input[aria-invalid='true'] {
   border-color: var(--ink);
 }
+
+/* TPL-3c 내 규칙·내 테마·통합 내보내기 */
+.rule-own {
+  margin-top: 20px;
+}
+.rule-own h3 {
+  margin: 0 0 8px;
+}
+.rule-own ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.rule-own li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 4px 0 12px;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.rule-own-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rule-own small {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.templates .rule-own button {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.sharing-dialog.rule-dialog form {
+  display: grid;
+  gap: 8px;
+}
+.sharing-dialog.rule-dialog .rule-strength select {
+  justify-self: start;
+}
+.rule-dialog .rule-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  border: 0;
+}
+.rule-dialog .rule-models legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.rule-dialog .rule-models label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+}
+.sharing-dialog.rule-dialog .rule-models input {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--strong);
+}
+.rule-dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.sharing-dialog .rule-dialog-foot p {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+.rule-dialog-foot .rule-drop {
+  margin-right: auto;
+}
+.theme-tools {
+  margin-top: 8px;
+}
+.theme-tools .rule-actions {
+  margin-top: 0;
+}
+.theme-edit {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 12px;
+  font-size: 12px;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.theme-edit summary {
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 28px;
+  cursor: pointer;
+}
+.theme-edit input,
+.theme-edit select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.theme-edit input[aria-invalid='true'] {
+  border-color: var(--ink);
+}
+.theme-head,
+.theme-color {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.theme-head {
+  color: var(--muted);
+}
+.theme-tone {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.theme-edit .theme-tone input[type='color'] {
+  flex: none;
+  width: 28px;
+  padding: 2px;
+}
+.theme-edit .theme-tone input:not([type='color']) {
+  padding: 0 4px;
+}
+.theme-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.theme-confirm {
+  flex-wrap: wrap;
+}
+.theme-confirm p {
+  width: 100%;
+  margin: 0;
+}
+
+/* 통합 내보내기 3칸: 담긴 내용 280 · 파일 264 · 본문. 1279px 이하에서도 셋 다 둔다 */
+.asm.kit-asm {
+  grid-template-columns: 280px 264px minmax(0, 1fr);
+}
+.kit-asm h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.asm-mid.kit-files {
+  position: static;
+}
+.kit-sum {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.kit-sum dt {
+  color: var(--muted);
+}
+.kit-sum dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.kit-asm .rule-note {
+  margin-top: 8px;
+}
+.kit-list {
+  display: grid;
+  gap: 4px;
+}
+.kit-list p {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.kit-list p:first-child {
+  margin-top: 0;
+}
+.templates .kit-list button {
+  height: 32px;
+  min-width: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-card);
+}
+.templates .kit-list button[aria-selected='true'] {
+  font-weight: 500;
+  border-color: var(--strong);
+}
+.kit-out {
+  align-content: start;
+}
+.kit-out h3 {
+  margin: 0;
+}
+.asm-out.kit-out textarea.rule-body {
+  height: 480px;
+}

@@ -1,7 +1,8 @@
 // TPL-3a AI 규칙 선택과 충돌 판정(명세 §5.1·§5.2, V10). 순수 함수만 둔다.
 // 규칙 원문은 카탈로그(kind: rule)에 있고 여기서는 고른 값(RuleSet)과 그 결과(모델별로 쓸 규칙·막힌 이유)만 다룬다.
 // 파일 본문·토큰은 compile.ts, 설정 저장은 config.ts(TPL-3b), 묶음 파일은 TPL-3c가 이 결과를 입력으로 쓴다.
-import { MODELS, refKey, validBody, type Item, type Model, type Ref, type RuleGroup, type Strength } from './catalog';
+import { MODELS, refKey, validBody, validTitle, type Item, type Model, type Ref, type RuleGroup, type Strength } from './catalog';
+import { isUserId } from './userThemes';
 import { chooseTheme, resolveSelection, togglePick, type Selection } from './selection';
 
 /** A = AI 규칙, B = 디자인 규격 */
@@ -9,6 +10,9 @@ export type Track = 'A' | 'B';
 export const STAGES = ['0', '1', '2', '3', '4', '3-P', 'handoff'] as const;
 export type Stage = (typeof STAGES)[number];
 export type PackPick = { ref: Ref; strength: Strength; targets: Model[]; /** 고친 본문. 원문이면 null */ body: string | null };
+/** 사용자가 직접 적은 규칙(TPL-3c). id는 user- 접두사, 대상 모델은 하나 이상 */
+export type CustomRule = { id: string; title: string; body: string; strength: Strength; targets: Model[] };
+export const CUSTOM_LIMIT = 50;
 export type RuleSet = {
   tracks: Track[];
   targets: Model[];
@@ -17,6 +21,8 @@ export type RuleSet = {
   compact: boolean;
   /** Local 토큰 예산 */
   budget: number;
+  /** 사용자 규칙. 만든 순서대로 팩 뒤에 출력한다 */
+  custom: CustomRule[];
 };
 
 export const MODEL_LABEL: Record<Model, string> = { claude: 'Claude', gpt: 'GPT/Codex', gemini: 'Gemini', local: 'Local' };
@@ -46,7 +52,7 @@ export type Limit = { files: number; diff: number };
 const PACK_LIMIT: Limit = { files: 7, diff: 700 };
 const LOCAL_LIMIT: Limit = { files: 3, diff: 300 };
 
-export const newRuleSet = (): RuleSet => ({ tracks: ['A'], targets: [], packs: [], stage: null, compact: false, budget: 3000 });
+export const newRuleSet = (): RuleSet => ({ tracks: ['A'], targets: [], packs: [], stage: null, compact: false, budget: 3000, custom: [] });
 
 const byRank = (a: Item, b: Item) => a.rank - b.rank || (a.id < b.id ? -1 : 1);
 const same = (a: Ref, b: Ref) => a.id === b.id && a.version === b.version;
@@ -83,13 +89,34 @@ export function editPack(set: RuleSet, item: Item, patch: Partial<Omit<PackPick,
   };
 }
 
+const CUSTOM_KEYS = ['id', 'title', 'body', 'strength', 'targets'];
+/** 저장·가져오기가 함께 쓰는 사용자 규칙 검사. 정한 항목 밖의 이름은 받지 않는다 */
+export function validCustom(v: unknown): v is CustomRule {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const r = v as CustomRule;
+  return Object.keys(r).length === CUSTOM_KEYS.length && CUSTOM_KEYS.every((k) => Object.hasOwn(r, k)) &&
+    isUserId(r.id) && validTitle(r.title) && validBody(r.body) && (r.strength === '필수' || r.strength === '권장') &&
+    Array.isArray(r.targets) && r.targets.length > 0 && new Set(r.targets).size === r.targets.length &&
+    r.targets.every((m) => (MODELS as readonly string[]).includes(m));
+}
+
+/** 같은 id면 그 자리에서 바꾸고 없으면 끝에 더한다. 검사에 걸리거나 자리가 없으면 그대로 둔다 */
+export function putCustom(set: RuleSet, rule: CustomRule): RuleSet {
+  const next = { ...rule, targets: inOrder(MODELS, rule.targets) };
+  if (!validCustom(next)) return set;
+  const at = set.custom.findIndex((r) => r.id === next.id);
+  if (at < 0) return set.custom.length >= CUSTOM_LIMIT ? set : { ...set, custom: [...set.custom, next] };
+  return { ...set, custom: set.custom.map((r, i) => (i === at ? next : r)) };
+}
+export const dropCustom = (set: RuleSet, id: string): RuleSet => ({ ...set, custom: set.custom.filter((r) => r.id !== id) });
+
 export type IssueCode =
   | 'TRACK_REQUIRED' | 'MODEL_REQUIRED' | 'THEME_REQUIRED' | 'FIXED_MISSING' | 'LOCKED_RULE' | 'PACK_LOST' | 'PACK_DUPLICATE'
-  | 'PACK_MISSING' | 'PACK_CONFLICT' | 'PACK_UNUSED' | 'BODY_INVALID' | 'STAGE_CONFLICT' | 'STAGE_PACK_MISSING';
+  | 'PACK_MISSING' | 'PACK_CONFLICT' | 'PACK_UNUSED' | 'CUSTOM_UNUSED' | 'BODY_INVALID' | 'STAGE_CONFLICT' | 'STAGE_PACK_MISSING';
 /** block이면 그 트랙의 출력을 만들지 않는다 */
 export type Issue = { code: IssueCode; level: 'block' | 'warn'; tracks: Track[]; message: string; /** 관련된 규칙 id */ ids: string[] };
 
-export type Line = { ref: Ref; title: string; group: RuleGroup; strength: Strength; body: string; locked: boolean };
+export type Line = { ref: Ref; title: string; group: RuleGroup | 'user'; strength: Strength; body: string; locked: boolean };
 export type RuleFile = { model: Model; file: string; lines: Line[]; limit: Limit | null };
 export type Resolution = {
   issues: Issue[];
@@ -155,6 +182,12 @@ export function resolveRules(set: RuleSet, items: Item[], theme: Item | null): R
         add('PACK_CONFLICT', `${item.title} 팩과 ${titleOf(r.id)} 팩은 함께 쓸 수 없어요`, pair);
       }
     }
+    for (const rule of set.custom) {
+      const { id, title, targets } = rule;
+      if (!validCustom(rule)) add('BODY_INVALID', `내 규칙 ${title}을(를) 쓸 수 없어요`, [id]);
+      else if (set.targets.length && !set.targets.some((m) => targets.includes(m)))
+        add('CUSTOM_UNUSED', `내 규칙 ${title}을(를) 쓸 모델이 없어요`, [id], ['A'], 'warn');
+    }
     const applies = (m: Model, id: string) =>
       packs.some(({ item, pick }) => item.id === id && item.targets!.includes(m) && pick.targets.includes(m));
     const hasConflict = set.targets.length ? set.targets.some((m) => applies(m, SPLIT)) : seen.has(SPLIT);
@@ -175,6 +208,9 @@ export function resolveRules(set: RuleSet, items: Item[], theme: Item | null): R
         ...rulesOf(items, 'base').filter((i) => i.targets!.includes(model)).map((i) => lineOf(i)),
         ...rulesOf(items, 'model').filter((i) => i.targets!.includes(model)).map((i) => lineOf(i)),
         ...mine.map(({ item, pick }) => lineOf(item, pick)),
+        ...set.custom.filter((r) => r.targets.includes(model)).map((r): Line => ({
+          ref: { id: r.id, version: 1 }, title: r.title, group: 'user', strength: r.strength, body: r.body, locked: false,
+        })),
       ],
       limit: model === 'local' ? LOCAL_LIMIT : mine.some(({ item }) => item.id === GOLDILOCKS) ? PACK_LIMIT : null,
     };

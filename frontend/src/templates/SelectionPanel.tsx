@@ -5,10 +5,15 @@ import React, { useState } from 'react';
 import { KIND_LABEL, refKey, type Item, type Ref } from './catalog';
 import { activeChoice, freshRequest, type Accepted, type BriefMemory } from './brief';
 import { ADDED, ChoiceDetail, PHASE_LABEL } from './ChoiceDialog';
+import { TOKEN_NOTE, compileAll, DESIGN_FILE } from './compile';
 import type { Combo, Mode } from './compose';
+import { CopyBody, FileTabs, tabId } from './FileViews';
 import { Preview, useAssembly } from './Preview';
+import { resolveRules, type RuleSet } from './rules';
 import { summarize, type Resolved } from './selection';
+import { ROLE_LABEL, ThemeEditor } from './ThemeEditor';
 import type { KitState } from './useKit';
+import type { UserTheme } from './userThemes';
 
 type Props = {
   resolved: Resolved;
@@ -26,56 +31,87 @@ type Props = {
   /** 담은 후보의 원본 */
   source: KitState;
   onImport: (item: Item, width: number, trigger: HTMLElement, combo: Combo) => void;
+  /** 출력 칸의 DESIGN.md와 내 테마(TPL-3c) */
+  rules: RuleSet;
+  catalogVersion: number;
+  themes: UserTheme[];
+  onCopyTheme: () => string | null;
+  onEditTheme: (theme: UserTheme) => void;
+  onDeleteTheme: (id: string) => void;
 };
 
 const SWATCH = ['bg1', 'text1', 'accent'] as const;
 
-const ROLE_LABEL: Record<string, string> = {
-  bg1: '배경 1', bg2: '배경 2', bg3: '배경 3', text1: '글자 1', text2: '글자 2', text3: '글자 3', line1: '선 1', line2: '선 2',
-  accent: '강조', accent2: '강조 2', success: '성공', warning: '경고', error: '오류',
-};
-
-/** 오른쪽 칸: 복사한 요청·통과한 조합의 근거·테마 값. TODO(stub): DESIGN.md 등 파일 탭은 TPL-3 */
-function Output({ brief, rev, choice, items, theme, mode }: {
+/**
+ * 오른쪽 칸. `요청` 탭은 복사한 요청·통과한 조합의 근거·테마 값,
+ * `DESIGN.md` 탭은 AI 규칙 화면과 같은 파일 본문이다(TPL-3c, 화면계약_TPL_선택함.md §9).
+ */
+function Output({ brief, rev, choice, items, theme, mode, rules, catalogVersion }: {
   brief: BriefMemory; rev: number; choice: Accepted | null; items: Item[]; theme: Item | null; mode: Mode;
+  rules: RuleSet; catalogVersion: number;
 }) {
+  const [tab, setTab] = useState('request');
   const request = freshRequest(brief, rev, brief.input.width);
   const tokens = theme?.[mode];
+  /** 그 화면의 `만들 내용`과 무관하게 디자인 규격만 만든다 */
+  const design = () => {
+    const set: RuleSet = { ...rules, tracks: ['B'] };
+    const res = resolveRules(set, items, theme);
+    const file = compileAll(set, res, theme, catalogVersion).files.find((f) => f.path === DESIGN_FILE);
+    if (!file) {
+      const why = res.issues.filter((i) => i.level === 'block').map((i) => i.message);
+      return <p className="tpl-bag-hint">{why.join(' · ') || '테마를 고르면 만들 수 있어요'}</p>;
+    }
+    return (
+      <>
+        <p className="rule-meta"><span>약 {file.tokens.now} 토큰 · {TOKEN_NOTE}</span></p>
+        <CopyBody name={file.path} body={file.body} />
+      </>
+    );
+  };
   return (
     <aside id="asm-out" className="asm-out" aria-label="출력" data-align-group="asm:top">
-      <h3>요청</h3>
-      {request ? (
-        <textarea aria-label={PHASE_LABEL[request.phase] + ' 요청 전문'} rows={6} readOnly value={request.text}
-          onFocus={(ev) => ev.target.select()} />
-      ) : (
-        <p className="tpl-bag-hint">{brief.request ? '선택이 바뀌었어요. 요청을 다시 복사해 주세요' : '아직 복사한 요청이 없어요'}</p>
-      )}
-      {choice && (
-        <>
-          <h3>고른 조합</h3>
-          <div className="asm-why"><ChoiceDetail choice={choice} items={items} /></div>
-        </>
-      )}
-      {theme && tokens && (
-        <>
-          <h3>토큰 · {mode === 'light' ? '밝게' : '어둡게'}</h3>
-          <ul className="asm-tokens">
-            {Object.entries(tokens).map(([role, value]) => (
-              <li key={role}>
-                <i style={{ background: value }} data-layout-ignore="G5b: 테마 견본은 카탈로그의 색 값을 그대로 보여 준다" />
-                <span>{ROLE_LABEL[role]}</span>
-                <code>{value}</code>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <FileTabs label="출력 종류" panel="asm-out-panel" align="out-tabs:top,height" active={tab} onPick={setTab}
+        items={[{ id: 'request', text: '요청' }, { id: 'design', text: DESIGN_FILE }]} />
+      <div id="asm-out-panel" role="tabpanel" aria-labelledby={tabId('asm-out-panel', tab)} className="rule-panel">
+        {tab === 'design' ? design() : (
+          <>
+            {request ? (
+              <textarea aria-label={PHASE_LABEL[request.phase] + ' 요청 전문'} rows={6} readOnly value={request.text}
+                onFocus={(ev) => ev.target.select()} />
+            ) : (
+              <p className="tpl-bag-hint">{brief.request ? '선택이 바뀌었어요. 요청을 다시 복사해 주세요' : '아직 복사한 요청이 없어요'}</p>
+            )}
+            {choice && (
+              <>
+                <h3>고른 조합</h3>
+                <div className="asm-why"><ChoiceDetail choice={choice} items={items} /></div>
+              </>
+            )}
+            {theme && tokens && (
+              <>
+                <h3>토큰 · {mode === 'light' ? '밝게' : '어둡게'}</h3>
+                <ul className="asm-tokens">
+                  {Object.entries(tokens).map(([role, value]) => (
+                    <li key={role}>
+                      <i style={{ background: value }} data-layout-ignore="G5b: 테마 견본은 카탈로그의 색 값을 그대로 보여 준다" />
+                      <span>{ROLE_LABEL[role]}</span>
+                      <code>{value}</code>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
+        )}
+      </div>
     </aside>
   );
 }
 
 export function SelectionPanel({
   resolved, headRef, onOpen, onRemove, onDropLost, onTheme, onFind, brief, onAsk, rev, items, source, onImport,
+  rules, catalogVersion, themes: own, onCopyTheme, onEditTheme, onDeleteTheme,
 }: Props) {
   const { picked, lost, needed, required, themes, theme, unsupported } = resolved;
   const sum = summarize(resolved);
@@ -190,6 +226,10 @@ export function SelectionPanel({
                 )}
               </fieldset>
             )}
+            {theme && (
+              <ThemeEditor theme={theme} own={own.find((t) => t.id === theme.id) ?? null} count={own.length}
+                onCopy={onCopyTheme} onChange={onEditTheme} onDelete={() => onDeleteTheme(theme.id)} />
+            )}
           </div>
           <section className="asm-mid" aria-label="조합 미리보기" data-align-group="asm:top">
             {(['plan', 'draft'] as const).map((ph) => {
@@ -213,7 +253,8 @@ export function SelectionPanel({
               <p className="tpl-bag-hint">편집기에는 정상 상태 한 장을 가져가요.</p>
             )}
           </section>
-          <Output brief={brief} rev={rev} choice={choice} items={items} theme={theme} mode={assembly.mode} />
+          <Output brief={brief} rev={rev} choice={choice} items={items} theme={theme} mode={assembly.mode}
+            rules={rules} catalogVersion={catalogVersion} />
         </div>
       )}
     </div>

@@ -3,9 +3,11 @@
 // 지원하지 않는 버전·없는 참조를 최신판으로 바꾸지 않는다. 요청 ID·인증·프로젝트·원본 장면·대화는 파일에 넣지 않는다.
 import { MODELS, refKey, validBody, type Item, type Model, type Ref, type Strength } from './catalog';
 import {
-  MODEL_LABEL, STAGES, STAGE_LABEL, TRACK_LABEL, resolveRules, type Issue, type PackPick, type RuleSet, type Stage, type Track,
+  CUSTOM_LIMIT, MODEL_LABEL, STAGES, STAGE_LABEL, TRACK_LABEL, resolveRules, validCustom, type CustomRule, type Issue,
+  type PackPick, type RuleSet, type Stage, type Track,
 } from './rules';
 import { PICKABLE, type Selection } from './selection';
+import { THEME_LIMIT, isUserId, validUserTheme, withUserThemes, type UserTheme } from './userThemes';
 
 export const CONFIG_SCHEMA = 'dyh.builder/v1';
 export const CONFIG_FILE = 'builder-config.json';
@@ -24,8 +26,8 @@ export type Config = {
   candidates: Ref[];
   /** 통과한 AI 조합. 복원하면 허용 집합 검사를 건너뛰게 되므로 아직 저장하지 않는다(TODO(stub): 조합 저장·복원) */
   selection: null;
-  /** 사용자 규칙·프리셋은 TPL-3c */
-  custom: [];
+  /** 사용자 규칙과 내 테마(TPL-3c) */
+  custom: (({ kind: 'rule' } & CustomRule) | ({ kind: 'preset' } & UserTheme))[];
   budget: number;
   compact: boolean;
   stage: Stage | null;
@@ -33,14 +35,19 @@ export type Config = {
 
 const ref = (r: Ref): Ref => ({ id: r.id, version: r.version });
 
-export function buildConfig(set: RuleSet, sel: Selection, catalogVersion: number): Config {
+export function buildConfig(set: RuleSet, sel: Selection, catalogVersion: number, themes: UserTheme[] = []): Config {
   return {
     schema: CONFIG_SCHEMA, catalogVersion,
     tracks: [...set.tracks], targets: [...set.targets],
     packs: set.packs.map((p) => ({ ref: ref(p.ref), strength: p.strength, targets: [...p.targets], body: p.body })),
     preset: sel.theme ? ref(sel.theme) : null,
     candidates: sel.picks.map(ref),
-    selection: null, custom: [], budget: set.budget, compact: set.compact, stage: set.stage,
+    selection: null,
+    custom: [
+      ...set.custom.map((r) => ({ kind: 'rule' as const, ...structuredClone(r) })),
+      ...themes.map((t) => ({ kind: 'preset' as const, ...structuredClone(t) })),
+    ],
+    budget: set.budget, compact: set.compact, stage: set.stage,
   };
 }
 
@@ -52,7 +59,7 @@ export const customCount = (config: Config) => config.packs.filter((p) => p.body
 
 export type Change = { label: string; text: string };
 export type Read =
-  | { ok: true; set: RuleSet; sel: Selection; changes: Change[]; issues: Issue[] }
+  | { ok: true; set: RuleSet; sel: Selection; themes: UserTheme[]; changes: Change[]; issues: Issue[] }
   | { ok: false; errors: string[] };
 
 const TOP = ['schema', 'catalogVersion', 'tracks', 'targets', 'packs', 'preset', 'candidates', 'selection', 'custom', 'budget', 'compact', 'stage'];
@@ -101,8 +108,10 @@ function swap(changes: Change[], label: string, was: string[], now: string[]) {
  * 구조·참조·잠금·본문이 어긋나면 실패하고, 선택이 서로 부딪치는 것은 적용 뒤 화면과 같은 '확인할 점'으로 알린다.
  */
 export function readConfig(
-  text: string, items: Item[], catalogVersion: number, now: { set: RuleSet; sel: Selection },
+  text: string, listed: Item[], catalogVersion: number, now: { set: RuleSet; sel: Selection; themes?: UserTheme[] },
 ): Read {
+  // 지금 메모리의 내 테마는 빼고 검사한다. 가져올 파일이 스스로 갖고 온 내 테마만 인정한다
+  const items = listed.filter((i) => !isUserId(i.id));
   const fail = (...errors: string[]): Read => ({ ok: false, errors });
   if (new TextEncoder().encode(text).length > CONFIG_MAX) return fail('1MiB를 넘는 파일은 읽지 않아요');
   let raw: unknown;
@@ -124,13 +133,33 @@ export function readConfig(
 
   const errors: string[] = [];
   const by = new Map(items.map((i) => [refKey(i), i]));
+
+  const custom: CustomRule[] = [], themes: UserTheme[] = [];
+  if (!Array.isArray(raw.custom) || raw.custom.length > CUSTOM_LIMIT + THEME_LIMIT) errors.push('사용자 항목 목록이 올바르지 않아요');
+  else {
+    const seen = new Set<string>();
+    for (const c of raw.custom) {
+      if (!isObject(c)) { errors.push('사용자 항목 모양이 올바르지 않아요'); continue; }
+      const { kind, ...value } = c;
+      const valid = kind === 'rule' ? validCustom(value) : kind === 'preset' ? validUserTheme(value) : false;
+      if (!valid) { errors.push(kind === 'preset' ? '내 테마 값이 올바르지 않아요' : '내 규칙이 올바르지 않아요'); continue; }
+      const entry = value as CustomRule & UserTheme;
+      if (seen.has(entry.id)) { errors.push('사용자 항목 id가 겹쳐요'); continue; }
+      seen.add(entry.id);
+      if (kind === 'rule') custom.push({ ...entry, targets: inOrder(MODELS, entry.targets) });
+      else if (by.get(refKey(entry.base))?.kind !== 'preset') errors.push(`${entry.title}의 원본 테마가 지금 목록에 없어요`);
+      else themes.push(entry);
+    }
+    if (custom.length > CUSTOM_LIMIT || themes.length > THEME_LIMIT) errors.push('사용자 항목이 너무 많아요');
+  }
+  for (const item of withUserThemes(items, themes)) if (isUserId(item.id)) by.set(refKey(item), item);
+
   const tracks = subset(raw.tracks, ['A', 'B'] as const) ? inOrder(['A', 'B'] as const, raw.tracks) : (errors.push('만들 내용이 올바르지 않아요'), []);
   const targets = subset(raw.targets, MODELS) ? inOrder(MODELS, raw.targets) : (errors.push('모델이 올바르지 않아요'), []);
   const stage = raw.stage === null || (STAGES as readonly unknown[]).includes(raw.stage) ? (raw.stage as Stage | null) : (errors.push('세션 단계가 올바르지 않아요'), null);
   if (typeof raw.compact !== 'boolean') errors.push('짧게 쓰기 값이 올바르지 않아요');
   if (!whole(raw.budget, 1) || raw.budget > BUDGET_MAX) errors.push('토큰 예산이 올바르지 않아요');
   if (raw.selection !== null) errors.push('AI 조합 복원은 아직 지원하지 않아요');
-  if (!Array.isArray(raw.custom) || raw.custom.length) errors.push('사용자 규칙은 아직 지원하지 않아요');
 
   const packs: PackPick[] = [];
   if (!Array.isArray(raw.packs)) errors.push('팩 목록이 올바르지 않아요');
@@ -174,12 +203,15 @@ export function readConfig(
   if (errors.length) return fail(...[...new Set(errors)].slice(0, 8));
 
   const set: RuleSet = {
-    tracks, targets, packs, stage, compact: raw.compact as boolean, budget: raw.budget as number,
+    tracks, targets, packs, stage, compact: raw.compact as boolean, budget: raw.budget as number, custom,
   };
-  const moved = !(sameList(picks, now.sel.picks) && sameTheme(theme, now.sel.theme));
+  const was = now.themes ?? [];
+  /** 고른 테마가 내 테마면 값이 바뀐 것도 테마가 바뀐 것이다(이전 AI 응답 무효) */
+  const repainted = !!theme && JSON.stringify(was.find((t) => t.id === theme!.id)) !== JSON.stringify(themes.find((t) => t.id === theme!.id));
+  const moved = repainted || !(sameList(picks, now.sel.picks) && sameTheme(theme, now.sel.theme));
   const sel: Selection = moved ? { picks, theme, rev: now.sel.rev + 1 } : now.sel;
 
-  const title = (r: Ref) => by.get(refKey(r))?.title ?? r.id;
+  const title = (r: Ref) => by.get(refKey(r))?.title ?? was.find((t) => t.id === r.id)?.title ?? r.id;
   const changes: Change[] = [];
   swap(changes, '만들 내용', now.set.tracks.map((t) => TRACK_LABEL[t]), tracks.map((t) => TRACK_LABEL[t]));
   swap(changes, '모델', now.set.targets.map((m) => MODEL_LABEL[m]), targets.map((m) => MODEL_LABEL[m]));
@@ -190,9 +222,22 @@ export function readConfig(
   if (!sameTheme(theme, now.sel.theme))
     changes.push({ label: '테마', text: `${now.sel.theme ? title(now.sel.theme) : '없음'} → ${theme ? title(theme) : '없음'}` });
   swap(changes, '디자인 후보', now.sel.picks.map(title), picks.map(title));
+  ownDiff(changes, '내 규칙', now.set.custom, custom);
+  ownDiff(changes, '내 테마', was, themes);
 
   const themeItem = theme ? by.get(refKey(theme)) ?? null : null;
-  return { ok: true, set, sel, changes, issues: resolveRules(set, items, themeItem).issues };
+  return { ok: true, set, sel, themes, changes, issues: resolveRules(set, items, themeItem).issues };
+}
+
+/** 내 규칙·내 테마는 id로 짝지어 더함·뺌·내용이 바뀐 것을 적는다 */
+function ownDiff(changes: Change[], label: string, was: { id: string; title: string }[], now: { id: string; title: string }[]) {
+  const before = new Map(was.map((x) => [x.id, x])), after = new Set(now.map((x) => x.id));
+  const plus = now.filter((x) => !before.has(x.id)).map((x) => x.title);
+  const minus = was.filter((x) => !after.has(x.id)).map((x) => x.title);
+  const moved = now.filter((x) => before.has(x.id) && JSON.stringify(before.get(x.id)) !== JSON.stringify(x)).map((x) => x.title);
+  const text = [plus.length && '더함 ' + plus.join(', '), minus.length && '뺌 ' + minus.join(', '), moved.length && '바꿈 ' + moved.join(', ')]
+    .filter(Boolean).join(' · ');
+  if (text) changes.push({ label, text });
 }
 
 /**
