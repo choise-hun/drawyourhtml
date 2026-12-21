@@ -213,10 +213,10 @@ test('거부: 고친 본문의 URL·태그·실행문·경로·제어 문자·�
   assert.equal(body(original).set.packs[0].body, null, '원문과 같으면 고치지 않은 것');
 });
 
-test('거부: 아직 지원하지 않는 값(AI 조합·사용자 규칙)을 조용히 버리지 않고 알린다', async () => {
+test('거부: 지원하지 않는 AI 조합과 모양이 어긋난 사용자 항목을 조용히 버리지 않고 알린다', async () => {
   const t = await setup();
   assert.match(errors(t.read(t.doc((o) => { o.selection = { result: 'selected' }; }))), /AI 조합 복원은 아직/);
-  assert.match(errors(t.read(t.doc((o) => { o.custom = [{ id: 'user-rule', body: 'x' }]; }))), /사용자 규칙은 아직/);
+  assert.match(errors(t.read(t.doc((o) => { o.custom = [{ id: 'user-rule', body: 'x' }]; }))), /내 규칙이 올바르지 않아요/);
 });
 
 test('실패하면 오류만 돌려주고 여러 문제는 한 번에 모아 보여 준다(중복 없이 8개까지)', async () => {

@@ -1,7 +1,7 @@
 // TPL-1b 템플릿 탐색·상세(명세 §2, 시안 정할 것 2 후보 A, 화면계약_TPL_템플릿_탐색.md).
 // 상세는 본문 전환이다. 분류·검색·필터·정렬·스크롤·초점은 탭 메모리에만 두고, 브라우저 기록에는 항목 ID만 남긴다.
 // 후보 체크와 선택함은 TPL-2a(selection.ts·SelectionPanel.tsx). 선택은 GalleryMemory.selection에 계정별로 둔다.
-import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useOutside } from '../ProjectMenu';
 import { Icon, Svg } from '../TopTabBar';
 import {
@@ -11,10 +11,12 @@ import {
 import { ChoiceDialog } from './ChoiceDialog';
 import { newBriefMemory, type BriefMemory } from './brief';
 import type { Combo } from './compose';
+import { ExportPanel } from './ExportPanel';
 import { RulesPanel } from './RulesPanel';
 import { newRuleSet, type RuleSet } from './rules';
 import { SelectionPanel } from './SelectionPanel';
 import { useKit } from './useKit';
+import { copyTheme, withUserThemes, type UserTheme } from './userThemes';
 import {
   chooseTheme, dropPick, emptySelection, resolveSelection, togglePick,
   type Change, type Resolved, type Selection,
@@ -26,7 +28,10 @@ const SourcePreview = lazy(() => import('./SourcePreview').then((m) => ({ defaul
 /** 읽기가 이보다 길면 중단하고 다시 읽게 한다(S-10) */
 const LOAD_LIMIT = 10000;
 
-type View = Query & { detail: string | null; /** 조립 화면(선택함) */ bag: boolean; /** 조립 화면 안에서 AI 규칙 */ rules: boolean; scroll: number; focus: string | null };
+/** 조립 화면 안의 세 화면 */
+const DESKS = [['design', '디자인 조립', '선택함'], ['rules', 'AI 규칙', 'AI 규칙'], ['export', '통합 내보내기', '통합 내보내기']] as const;
+type Desk = (typeof DESKS)[number][0];
+type View = Query & { detail: string | null; /** 조립 화면(선택함) */ bag: boolean; /** 조립 화면 안에서 보는 화면 */ desk: Desk; scroll: number; focus: string | null };
 type Entry = { prev: string | null; next: string | null; view: View; detached?: boolean };
 /** 계정 하나의 탐색 기록. App이 계정이 바뀔 때 새로 만든다. */
 export type GalleryMemory = {
@@ -37,13 +42,15 @@ export type GalleryMemory = {
   brief: BriefMemory;
   /** AI 규칙에서 고른 값(TPL-3a). 선택과 같은 수명이다 */
   rules: RuleSet;
+  /** 내 테마(TPL-3c). 고칠 때마다 새 배열로 바꾼다 */
+  themes: UserTheme[];
 };
 
-export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null, selection: emptySelection(), brief: newBriefMemory(), rules: newRuleSet() });
+export const newGalleryMemory = (): GalleryMemory => ({ entries: new Map(), last: null, catalog: null, selection: emptySelection(), brief: newBriefMemory(), rules: newRuleSet(), themes: [] });
 
 const FIRST: View = {
   text: '', category: null, kinds: [], widths: [], states: [], editable: [], sort: 'rank',
-  detail: null, bag: false, rules: false, scroll: 0, focus: null,
+  detail: null, bag: false, desk: 'design', scroll: 0, focus: null,
 };
 const NO_FILTER = { kinds: [], widths: [], states: [], editable: [] };
 
@@ -222,14 +229,14 @@ export function Gallery({ memory, onHome, onImport }: {
 
   useOutside(panel, [filterTrigger, filterPanel], () => setPanel(false));
 
-  const all = catalog?.items ?? [];
+  /** 내 테마를 더한 목록. 테마를 고치면 미리보기가 다시 만들어지도록 그때만 새로 만든다 */
+  const all = useMemo(() => withUserThemes(catalog?.items ?? [], memory.themes), [catalog, memory.themes]);
   const detail = view.detail ? all.find((i) => i.id === view.detail) : undefined;
   const shown = filterCatalog(all, view);
   const total = filterCatalog(all, FIRST).length;
   const inDetail = !!detail;
   const inDesk = !detail && view.bag;
-  const inRules = inDesk && view.rules;
-  const inBag = inDesk && !view.rules;
+  const inBag = inDesk && view.desk === 'design';
   const selection = memory.selection;
   const resolved: Resolved = resolveSelection(selection, all);
   // 원본은 선택함을 열었을 때만 읽는다(카드는 메타와 축소 그림만, 명세 §3.1)
@@ -282,11 +289,32 @@ export function Gallery({ memory, onHome, onImport }: {
     update({ focus: item.id, scroll: box.current?.scrollTop ?? entry.view.scroll });
     push({ detail: item.id, bag: false, scroll: 0 });
   };
-  /** 조립 화면(디자인 조립 = 선택함, AI 규칙). 이미 열려 있으면 그대로 둔다 */
-  const openDesk = (rules: boolean) => {
-    if (rules ? inRules : inBag) return;
+  /** 조립 화면(디자인 조립 = 선택함, AI 규칙, 통합 내보내기). 이미 열려 있으면 그대로 둔다 */
+  const openDesk = (desk: Desk) => {
+    if (inDesk && view.desk === desk) return;
     update({ scroll: box.current?.scrollTop ?? entry.view.scroll });
-    push({ bag: true, rules, detail: null, scroll: 0, focus: null });
+    push({ bag: true, desk, detail: null, scroll: 0, focus: null });
+  };
+  /** 지금 목록에 내 테마를 더한 결과. 내 테마를 바꾼 직후의 선택 계산에 쓴다 */
+  const listed = (themes: UserTheme[]) => withUserThemes(catalog?.items ?? [], themes);
+  const copyOwnTheme = () => {
+    const copy = resolved.theme && copyTheme(resolved.theme, memory.themes, memory.rules.custom.map((r) => r.id));
+    if (!copy) return null;
+    memory.themes = [...memory.themes, copy];
+    const items = listed(memory.themes);
+    commit(chooseTheme(selection, items.find((i) => i.id === copy.id)!, items));
+    return copy.id;
+  };
+  /** 고른 내 테마의 값이 바뀌면 rev를 올려 그 전의 요청·응답을 버린다 */
+  const editOwnTheme = (theme: UserTheme) => {
+    memory.themes = memory.themes.map((t) => (t.id === theme.id ? theme : t));
+    commit({ sel: { ...selection, rev: selection.rev + 1 }, note: '' });
+  };
+  const deleteOwnTheme = (id: string) => {
+    const gone = memory.themes.find((t) => t.id === id);
+    if (!gone) return;
+    memory.themes = memory.themes.filter((t) => t.id !== id);
+    commit({ sel: { ...selection, theme: { ...gone.base }, rev: selection.rev + 1 }, note: `${gone.title} 테마를 지웠어요` });
   };
   const reload = () => {
     memory.catalog = null;
@@ -345,7 +373,7 @@ export function Gallery({ memory, onHome, onImport }: {
                 전체
               </button>
             </li>
-            {inDesk && <li aria-current="page"><span>{inRules ? 'AI 규칙' : '선택함'}</span></li>}
+            {inDesk && <li aria-current="page"><span>{DESKS.find(([desk]) => desk === view.desk)![2]}</span></li>}
             {!inDesk && (detail?.category ?? view.category) && (
               <li>
                 <button aria-current={!detail ? 'page' : undefined} onClick={() => toList(detail?.category ?? view.category)}>
@@ -375,7 +403,7 @@ export function Gallery({ memory, onHome, onImport }: {
           </label>
         </div>
           <button className="tpl-bag-chip" aria-current={inBag ? 'page' : undefined} data-align-group="tpl-path:center-y"
-            aria-label={'선택함 ' + selection.picks.length + '개'} onClick={() => openDesk(false)}>
+            aria-label={'선택함 ' + selection.picks.length + '개'} onClick={() => openDesk('design')}>
             선택함 <b>{selection.picks.length}</b>
           </button>
         </div>
@@ -384,10 +412,10 @@ export function Gallery({ memory, onHome, onImport }: {
       <p className="tpl-sr" aria-live="polite" aria-atomic="true">{note}</p>
       {catalog && inDesk && (
         <nav className="asm-tabs" aria-label="조립">
-          {[false, true].map((rules) => (
-            <button key={String(rules)} aria-current={inRules === rules ? 'page' : undefined} data-align-group="asm-tabs:center-y,height"
-              onClick={() => openDesk(rules)}>
-              {rules ? 'AI 규칙' : '디자인 조립'}
+          {DESKS.map(([desk, label]) => (
+            <button key={desk} aria-current={view.desk === desk ? 'page' : undefined} data-align-group="asm-tabs:center-y,height"
+              onClick={() => openDesk(desk)}>
+              {label}
             </button>
           ))}
         </nav>
@@ -413,12 +441,17 @@ export function Gallery({ memory, onHome, onImport }: {
       ) : detail ? (
         <Detail key={detail.id} item={detail} all={all} headRef={heading} onImport={onImport}
           pick={pickOf(detail)} onPick={() => commit(togglePick(selection, detail, all))} />
-      ) : inRules ? (
-        <RulesPanel set={memory.rules} selection={selection} theme={resolved.theme} items={all} catalogVersion={catalog.version} headRef={heading}
-          onChange={(rules, text, sel = selection) => {
+      ) : inDesk && view.desk === 'rules' ? (
+        <RulesPanel set={memory.rules} selection={selection} theme={resolved.theme} items={all} userThemes={memory.themes}
+          catalogVersion={catalog.version} headRef={heading}
+          onChange={(rules, text, sel = selection, themes = memory.themes) => {
             memory.rules = rules;
+            memory.themes = themes;
             commit({ sel, note: text });
           }} />
+      ) : inDesk && view.desk === 'export' ? (
+        <ExportPanel set={memory.rules} selection={selection} themes={memory.themes} items={all} catalogVersion={catalog.version}
+          headRef={heading} onNote={setNote} />
       ) : inBag ? (
         <SelectionPanel
           resolved={resolved}
@@ -434,6 +467,12 @@ export function Gallery({ memory, onHome, onImport }: {
           items={all}
           source={source}
           onImport={onImport}
+          rules={memory.rules}
+          catalogVersion={catalog.version}
+          themes={memory.themes}
+          onCopyTheme={copyOwnTheme}
+          onEditTheme={editOwnTheme}
+          onDeleteTheme={deleteOwnTheme}
         />
       ) : (
         <>
