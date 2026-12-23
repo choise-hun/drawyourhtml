@@ -294,3 +294,18 @@ test('내 규칙 순서만 바뀐 설정도 차이로 잡혀 복원되고, ID �
   assert.equal(t.nextUserId('user-rule-', [t.theme({ id: 'user-rule-1' }).id]), 'user-rule-2');
   assert.equal(t.copyTheme(t.get('minimal-saas'), [], ['user-theme-1']).id, 'user-theme-2');
 });
+
+test('DEF-066 가져온 큰 번호 id가 있어도 새 id는 겹치지 않고 규칙·테마가 덮이거나 버려지지 않는다', async () => {
+  const t = await setup();
+  for (const id of ['user-rule-9007199254740992', 'user-rule-999999999999999999999999', 'user-rule-' + '9'.repeat(54), 'user-rule-1000000000']) {
+    const old = t.rule({ id, title: '기존' });
+    const set = t.putCustom(t.make(['claude']), old);
+    const next = t.nextUserId('user-rule-', set.custom.map((r) => r.id));
+    const added = t.putCustom(set, t.rule({ id: next, title: '새 규칙' }));
+    assert.deepEqual(added.custom.map((r) => r.title), ['기존', '새 규칙'], id);
+  }
+  assert.equal(t.nextUserId('user-rule-', ['user-rule-1000000000', 'user-rule-1000000001']), 'user-rule-1000000002', '세지 않는 번호와도 겹치지 않는다');
+  const theme = t.theme({ id: 'user-theme-9007199254740992' });
+  const copy = t.copyTheme(t.get('minimal-saas'), [theme]);
+  assert.ok(copy.id !== theme.id && t.validUserTheme(copy));
+});
