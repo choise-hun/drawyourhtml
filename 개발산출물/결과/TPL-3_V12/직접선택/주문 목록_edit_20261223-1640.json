@@ -1,0 +1,1191 @@
+{
+  "schema": "drawyourhtml.scene/v1",
+  "exportedAt": "2026-12-23T07:40:15.490Z",
+  "coordinateSystem": "css-px, origin=artboard top-left, png-px = value * image.pixelRatio",
+  "source": {
+    "fileName": "주문 목록.html",
+    "viewportWidth": 1280,
+    "pageHeight": 345,
+    "sha256": "cad30fa5e147e02e415bbb0d3ace5ebf554610e6394e7c0e820123e779980f41"
+  },
+  "artboard": {
+    "width": 1280,
+    "height": 345,
+    "background": "#F5F6F8"
+  },
+  "image": {
+    "fileName": "주문 목록_edit_20261223-1640.png",
+    "pixelRatio": 2
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "text",
+      "name": "h1 · 주문 목록",
+      "origin": "imported",
+      "source": {
+        "tag": "h1",
+        "selector": "main.page:nth-of-type(1) > div.row.wrap:nth-of-type(1) > h1.grow:nth-of-type(1)",
+        "text": "주문 목록",
+        "bbox": {
+          "x": 32,
+          "y": 35,
+          "w": 1112,
+          "h": 30
+        }
+      },
+      "bbox": {
+        "x": 32,
+        "y": 35,
+        "w": 1112,
+        "h": 30,
+        "rotation": 0
+      },
+      "z": 0,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "예약 목록",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 22,
+        "fontWeight": 700,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.3636363636363635,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "modified",
+        "fields": [
+          "text.content"
+        ],
+        "before": {
+          "text": {
+            "content": "주문 목록"
+          }
+        }
+      }
+    },
+    {
+      "id": "n2",
+      "kind": "button",
+      "name": "button · 주문 등록",
+      "origin": "imported",
+      "source": {
+        "tag": "button",
+        "selector": "main.page:nth-of-type(1) > div.row.wrap:nth-of-type(1) > button:nth-of-type(1)",
+        "text": "주문 등록",
+        "bbox": {
+          "x": 1152,
+          "y": 32,
+          "w": 96,
+          "h": 36
+        }
+      },
+      "bbox": {
+        "x": 900,
+        "y": 32,
+        "w": 96,
+        "h": 36,
+        "rotation": 0
+      },
+      "z": 1,
+      "style": {
+        "fill": "#2B4ACB",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 6,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "예약 등록",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#FFFFFF",
+        "align": "center",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#2B4ACB",
+            "stroke": null,
+            "strokeWidth": 0,
+            "radius": 6,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "예약 등록",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "color": "#FFFFFF",
+            "align": "center",
+            "lineHeight": 1.4285714285714286,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "modified",
+        "fields": [
+          "bbox.x",
+          "text.content"
+        ],
+        "before": {
+          "bbox": {
+            "x": 1152
+          },
+          "text": {
+            "content": "주문 등록"
+          }
+        }
+      }
+    },
+    {
+      "id": "n3",
+      "kind": "input",
+      "name": "input · 주문 번호나 고객 이름",
+      "origin": "imported",
+      "source": {
+        "tag": "input",
+        "selector": "main.page:nth-of-type(1) > div.row:nth-of-type(2) > input.grow:nth-of-type(1)",
+        "text": "주문 번호나 고객 이름",
+        "bbox": {
+          "x": 32,
+          "y": 84,
+          "w": 1112,
+          "h": 36
+        }
+      },
+      "bbox": {
+        "x": 32,
+        "y": 84,
+        "w": 1112,
+        "h": 36,
+        "rotation": 0
+      },
+      "z": 2,
+      "style": {
+        "fill": "#FFFFFF",
+        "stroke": "#D5D9E2",
+        "strokeWidth": 1,
+        "radius": 6,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "주문 번호나 고객 이름",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#FFFFFF",
+            "stroke": "#D5D9E2",
+            "strokeWidth": 1,
+            "radius": 6,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "주문 번호나 고객 이름",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "color": "#1F2430",
+            "align": "left",
+            "lineHeight": 1.4285714285714286,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n4",
+      "kind": "button",
+      "name": "button · 검색",
+      "origin": "imported",
+      "source": {
+        "tag": "button",
+        "selector": "main.page:nth-of-type(1) > div.row:nth-of-type(2) > button.sub:nth-of-type(1)",
+        "text": "검색",
+        "bbox": {
+          "x": 1152,
+          "y": 84,
+          "w": 96,
+          "h": 36
+        }
+      },
+      "bbox": {
+        "x": 1152,
+        "y": 84,
+        "w": 96,
+        "h": 36,
+        "rotation": 0
+      },
+      "z": 3,
+      "style": {
+        "fill": "#FFFFFF",
+        "stroke": "#D5D9E2",
+        "strokeWidth": 1,
+        "radius": 6,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "검색",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "center",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#FFFFFF",
+            "stroke": "#D5D9E2",
+            "strokeWidth": 1,
+            "radius": 6,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "검색",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "color": "#1F2430",
+            "align": "center",
+            "lineHeight": 1.4285714285714286,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n5",
+      "kind": "text",
+      "name": "span · 주문 번호",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(1) > span:nth-of-type(1)",
+        "text": "주문 번호",
+        "bbox": {
+          "x": 49,
+          "y": 149,
+          "w": 52.21875,
+          "h": 16
+        }
+      },
+      "bbox": {
+        "x": 49,
+        "y": 149,
+        "w": 52.21875,
+        "h": 16,
+        "rotation": 0
+      },
+      "z": 4,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "주문 번호",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#636B7B",
+        "align": "left",
+        "lineHeight": 1.6666666666666667,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n6",
+      "kind": "text",
+      "name": "span · 고객",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(2) > span:nth-of-type(1)",
+        "text": "고객",
+        "bbox": {
+          "x": 345.078125,
+          "y": 149,
+          "w": 24,
+          "h": 16
+        }
+      },
+      "bbox": {
+        "x": 345.078125,
+        "y": 149,
+        "w": 24,
+        "h": 16,
+        "rotation": 0
+      },
+      "z": 5,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "고객",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#636B7B",
+        "align": "left",
+        "lineHeight": 1.6666666666666667,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n7",
+      "kind": "text",
+      "name": "span · 금액",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(3) > span:nth-of-type(1)",
+        "text": "금액",
+        "bbox": {
+          "x": 604.125,
+          "y": 149,
+          "w": 24,
+          "h": 16
+        }
+      },
+      "bbox": {
+        "x": 604.125,
+        "y": 149,
+        "w": 24,
+        "h": 16,
+        "rotation": 0
+      },
+      "z": 6,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "금액",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#636B7B",
+        "align": "left",
+        "lineHeight": 1.6666666666666667,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n8",
+      "kind": "text",
+      "name": "span · 상태",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(4) > span:nth-of-type(1)",
+        "text": "상태",
+        "bbox": {
+          "x": 910.875,
+          "y": 149,
+          "w": 24,
+          "h": 16
+        }
+      },
+      "bbox": {
+        "x": 910.875,
+        "y": 149,
+        "w": 24,
+        "h": 16,
+        "rotation": 0
+      },
+      "z": 7,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "상태",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#636B7B",
+        "align": "left",
+        "lineHeight": 1.6666666666666667,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n9",
+      "kind": "text",
+      "name": "span · A-1042",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(1) > span:nth-of-type(1)",
+        "text": "A-1042",
+        "bbox": {
+          "x": 49,
+          "y": 191,
+          "w": 45.8125,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 49,
+        "y": 191,
+        "w": 45.8125,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 8,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "A-1042",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n10",
+      "kind": "text",
+      "name": "span · 김하늘",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(2) > span:nth-of-type(1)",
+        "text": "김하늘",
+        "bbox": {
+          "x": 345.078125,
+          "y": 191,
+          "w": 42,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 345.078125,
+        "y": 191,
+        "w": 42,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 9,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "김하늘",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n11",
+      "kind": "text",
+      "name": "span · 42,000원",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(3) > span:nth-of-type(1)",
+        "text": "42,000원",
+        "bbox": {
+          "x": 604.125,
+          "y": 191,
+          "w": 55.625,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 604.125,
+        "y": 191,
+        "w": 55.625,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 10,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "42,000원",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n12",
+      "kind": "group",
+      "name": "span · 결제 완료",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(4) > span.badge:nth-of-type(1)",
+        "text": "결제 완료",
+        "bbox": {
+          "x": 910.875,
+          "y": 188,
+          "w": 68.21875,
+          "h": 24
+        }
+      },
+      "bbox": {
+        "x": 910.875,
+        "y": 188,
+        "w": 68.21875,
+        "h": 24,
+        "rotation": 0
+      },
+      "z": 11,
+      "style": {
+        "fill": "#E6EBFA",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "결제 완료",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#2B4ACB",
+        "align": "left",
+        "lineHeight": 1.6666666666666667,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#E6EBFA",
+            "stroke": null,
+            "strokeWidth": 0,
+            "radius": 9999,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "결제 완료",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 12,
+            "fontWeight": 400,
+            "color": "#2B4ACB",
+            "align": "left",
+            "lineHeight": 1.6666666666666667,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n13",
+      "kind": "text",
+      "name": "span · A-1041",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2) > td:nth-of-type(1) > span:nth-of-type(1)",
+        "text": "A-1041",
+        "bbox": {
+          "x": 49,
+          "y": 236,
+          "w": 45.8125,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 49,
+        "y": 236,
+        "w": 45.8125,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 12,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "A-1041",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n14",
+      "kind": "text",
+      "name": "span · 이도윤",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2) > td:nth-of-type(2) > span:nth-of-type(1)",
+        "text": "이도윤",
+        "bbox": {
+          "x": 345.078125,
+          "y": 236,
+          "w": 42,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 345.078125,
+        "y": 236,
+        "w": 42,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 13,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "이도윤",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n15",
+      "kind": "text",
+      "name": "span · 18,500원",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2) > td:nth-of-type(3) > span:nth-of-type(1)",
+        "text": "18,500원",
+        "bbox": {
+          "x": 604.125,
+          "y": 236,
+          "w": 55.625,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 604.125,
+        "y": 236,
+        "w": 55.625,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 14,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "18,500원",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n16",
+      "kind": "group",
+      "name": "span · 배송 중",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2) > td:nth-of-type(4) > span.badge:nth-of-type(1)",
+        "text": "배송 중",
+        "bbox": {
+          "x": 910.875,
+          "y": 233,
+          "w": 56.21875,
+          "h": 24
+        }
+      },
+      "bbox": {
+        "x": 910.875,
+        "y": 233,
+        "w": 56.21875,
+        "h": 24,
+        "rotation": 0
+      },
+      "z": 15,
+      "style": {
+        "fill": "#E6EBFA",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "배송 중",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#2B4ACB",
+        "align": "left",
+        "lineHeight": 1.6666666666666667,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#E6EBFA",
+            "stroke": null,
+            "strokeWidth": 0,
+            "radius": 9999,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "배송 중",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 12,
+            "fontWeight": 400,
+            "color": "#2B4ACB",
+            "align": "left",
+            "lineHeight": 1.6666666666666667,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n17",
+      "kind": "text",
+      "name": "span · A-1040",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(3) > td:nth-of-type(1) > span:nth-of-type(1)",
+        "text": "A-1040",
+        "bbox": {
+          "x": 49,
+          "y": 281,
+          "w": 45.8125,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 49,
+        "y": 281,
+        "w": 45.8125,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 16,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "A-1040",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n18",
+      "kind": "text",
+      "name": "span · 박서연",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(3) > td:nth-of-type(2) > span:nth-of-type(1)",
+        "text": "박서연",
+        "bbox": {
+          "x": 345.078125,
+          "y": 281,
+          "w": 42,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 345.078125,
+        "y": 281,
+        "w": 42,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 17,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "박서연",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n19",
+      "kind": "text",
+      "name": "span · 73,200원",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(3) > td:nth-of-type(3) > span:nth-of-type(1)",
+        "text": "73,200원",
+        "bbox": {
+          "x": 604.125,
+          "y": 281,
+          "w": 55.625,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 604.125,
+        "y": 281,
+        "w": 55.625,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 18,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "73,200원",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#1F2430",
+        "align": "left",
+        "lineHeight": 1.4285714285714286,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n20",
+      "kind": "group",
+      "name": "span · 배송 완료",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(3) > td:nth-of-type(4) > span.badge:nth-of-type(1)",
+        "text": "배송 완료",
+        "bbox": {
+          "x": 910.875,
+          "y": 278,
+          "w": 68.21875,
+          "h": 24
+        }
+      },
+      "bbox": {
+        "x": 910.875,
+        "y": 278,
+        "w": 68.21875,
+        "h": 24,
+        "rotation": 0
+      },
+      "z": 19,
+      "style": {
+        "fill": "#E6EBFA",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "배송 완료",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#2B4ACB",
+        "align": "left",
+        "lineHeight": 1.6666666666666667,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#E6EBFA",
+            "stroke": null,
+            "strokeWidth": 0,
+            "radius": 9999,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "배송 완료",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 12,
+            "fontWeight": 400,
+            "color": "#2B4ACB",
+            "align": "left",
+            "lineHeight": 1.6666666666666667,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    }
+  ],
+  "groups": [],
+  "removed": [],
+  "warnings": []
+}

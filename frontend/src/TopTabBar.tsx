@@ -25,6 +25,13 @@ export const Icon = {
   ),
   grid: <path d="M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z" />,
   list: <path d="M3 4h10M3 8h10M3 12h10" />,
+  copy: (
+    <>
+      <rect x="5.5" y="5.5" width="8" height="8" rx="1" />
+      <path d="M10.5 3h-8v8" />
+    </>
+  ),
+  save: <path d="M8 2.5v8M5 7.5l3 3 3-3M3 13.5h10" />,
 };
 export function Svg({ children, small }: { children: React.ReactNode; small?: boolean }) {
   return (

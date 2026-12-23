@@ -1,0 +1,1337 @@
+{
+  "schema": "drawyourhtml.scene/v1",
+  "exportedAt": "2026-12-23T07:37:09.251Z",
+  "coordinateSystem": "css-px, origin=artboard top-left, png-px = value * image.pixelRatio",
+  "source": {
+    "fileName": "예약 목록.html",
+    "viewportWidth": 1280,
+    "pageHeight": 337,
+    "sha256": "0972ec4457631401234555536de0581e941eead016c26ba1d6c4fd6a0ad5ef57"
+  },
+  "artboard": {
+    "width": 1280,
+    "height": 337,
+    "background": "#F6F7F9"
+  },
+  "image": {
+    "fileName": "예약 목록_edit_20261223-1637.png",
+    "pixelRatio": 2
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "kind": "text",
+      "name": "h1 · 예약 목록",
+      "origin": "imported",
+      "source": {
+        "tag": "h1",
+        "selector": "main.page:nth-of-type(1) > div.row.wrap:nth-of-type(1) > h1.grow:nth-of-type(1)",
+        "text": "예약 목록",
+        "bbox": {
+          "x": 32,
+          "y": 35,
+          "w": 1112,
+          "h": 30
+        }
+      },
+      "bbox": {
+        "x": 32,
+        "y": 35,
+        "w": 1112,
+        "h": 30,
+        "rotation": 0
+      },
+      "z": 0,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "예약 목록",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 22,
+        "fontWeight": 700,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.3636363636363635,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n2",
+      "kind": "button",
+      "name": "button · 예약 추가",
+      "origin": "imported",
+      "source": {
+        "tag": "button",
+        "selector": "main.page:nth-of-type(1) > div.row.wrap:nth-of-type(1) > button:nth-of-type(1)",
+        "text": "예약 추가",
+        "bbox": {
+          "x": 1152,
+          "y": 32,
+          "w": 96,
+          "h": 36
+        }
+      },
+      "bbox": {
+        "x": 900,
+        "y": 32,
+        "w": 96,
+        "h": 36,
+        "rotation": 0
+      },
+      "z": 1,
+      "style": {
+        "fill": "#2563EB",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 6,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "예약 추가",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#FFFFFF",
+        "align": "center",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#2563EB",
+            "stroke": null,
+            "strokeWidth": 0,
+            "radius": 6,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "예약 추가",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "color": "#FFFFFF",
+            "align": "center",
+            "lineHeight": 1.5,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "modified",
+        "fields": [
+          "bbox.x"
+        ],
+        "before": {
+          "bbox": {
+            "x": 1152
+          }
+        }
+      }
+    },
+    {
+      "id": "n3",
+      "kind": "button",
+      "name": "button · 오늘",
+      "origin": "imported",
+      "source": {
+        "tag": "button",
+        "selector": "main.page:nth-of-type(1) > div.row.wrap:nth-of-type(2) > button.sub:nth-of-type(1)",
+        "text": "오늘",
+        "bbox": {
+          "x": 32,
+          "y": 84,
+          "w": 96,
+          "h": 36
+        }
+      },
+      "bbox": {
+        "x": 32,
+        "y": 84,
+        "w": 96,
+        "h": 36,
+        "rotation": 0
+      },
+      "z": 2,
+      "style": {
+        "fill": "#FFFFFF",
+        "stroke": "#D1D5DB",
+        "strokeWidth": 1,
+        "radius": 6,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "오늘",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "center",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#FFFFFF",
+            "stroke": "#D1D5DB",
+            "strokeWidth": 1,
+            "radius": 6,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "오늘",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "color": "#111827",
+            "align": "center",
+            "lineHeight": 1.5,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n4",
+      "kind": "button",
+      "name": "button · 이번 주",
+      "origin": "imported",
+      "source": {
+        "tag": "button",
+        "selector": "main.page:nth-of-type(1) > div.row.wrap:nth-of-type(2) > button.sub:nth-of-type(2)",
+        "text": "이번 주",
+        "bbox": {
+          "x": 136,
+          "y": 84,
+          "w": 96,
+          "h": 36
+        }
+      },
+      "bbox": {
+        "x": 136,
+        "y": 84,
+        "w": 96,
+        "h": 36,
+        "rotation": 0
+      },
+      "z": 3,
+      "style": {
+        "fill": "#FFFFFF",
+        "stroke": "#D1D5DB",
+        "strokeWidth": 1,
+        "radius": 6,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "날짜 선택",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "center",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#FFFFFF",
+            "stroke": "#D1D5DB",
+            "strokeWidth": 1,
+            "radius": 6,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "날짜 선택",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "color": "#111827",
+            "align": "center",
+            "lineHeight": 1.5,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "modified",
+        "fields": [
+          "text.content"
+        ],
+        "before": {
+          "text": {
+            "content": "이번 주"
+          }
+        }
+      }
+    },
+    {
+      "id": "n5",
+      "kind": "input",
+      "name": "input · 예약자 이름",
+      "origin": "imported",
+      "source": {
+        "tag": "input",
+        "selector": "main.page:nth-of-type(1) > div.row.wrap:nth-of-type(2) > input.grow:nth-of-type(1)",
+        "text": "예약자 이름",
+        "bbox": {
+          "x": 240,
+          "y": 84,
+          "w": 904,
+          "h": 36
+        }
+      },
+      "bbox": {
+        "x": 240,
+        "y": 84,
+        "w": 904,
+        "h": 36,
+        "rotation": 0
+      },
+      "z": 4,
+      "style": {
+        "fill": "#FFFFFF",
+        "stroke": "#D1D5DB",
+        "strokeWidth": 1,
+        "radius": 6,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "예약자 이름",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#FFFFFF",
+            "stroke": "#D1D5DB",
+            "strokeWidth": 1,
+            "radius": 6,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "예약자 이름",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "color": "#111827",
+            "align": "left",
+            "lineHeight": 1.5,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n6",
+      "kind": "button",
+      "name": "button · 검색",
+      "origin": "imported",
+      "source": {
+        "tag": "button",
+        "selector": "main.page:nth-of-type(1) > div.row.wrap:nth-of-type(2) > button.sub:nth-of-type(3)",
+        "text": "검색",
+        "bbox": {
+          "x": 1152,
+          "y": 84,
+          "w": 96,
+          "h": 36
+        }
+      },
+      "bbox": {
+        "x": 1152,
+        "y": 84,
+        "w": 96,
+        "h": 36,
+        "rotation": 0
+      },
+      "z": 5,
+      "style": {
+        "fill": "#FFFFFF",
+        "stroke": "#D1D5DB",
+        "strokeWidth": 1,
+        "radius": 6,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "검색",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "center",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#FFFFFF",
+            "stroke": "#D1D5DB",
+            "strokeWidth": 1,
+            "radius": 6,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "검색",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 14,
+            "fontWeight": 400,
+            "color": "#111827",
+            "align": "center",
+            "lineHeight": 1.5,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n7",
+      "kind": "text",
+      "name": "span · 시간",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(1) > span:nth-of-type(1)",
+        "text": "시간",
+        "bbox": {
+          "x": 49,
+          "y": 148,
+          "w": 24,
+          "h": 16
+        }
+      },
+      "bbox": {
+        "x": 49,
+        "y": 148,
+        "w": 24,
+        "h": 16,
+        "rotation": 0
+      },
+      "z": 6,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "시간",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#4B5563",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n8",
+      "kind": "text",
+      "name": "span · 예약자",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(2) > span:nth-of-type(1)",
+        "text": "예약자",
+        "bbox": {
+          "x": 348.53125,
+          "y": 148,
+          "w": 36,
+          "h": 16
+        }
+      },
+      "bbox": {
+        "x": 348.53125,
+        "y": 148,
+        "w": 36,
+        "h": 16,
+        "rotation": 0
+      },
+      "z": 7,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "예약자",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#4B5563",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n9",
+      "kind": "text",
+      "name": "span · 인원",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(3) > span:nth-of-type(1)",
+        "text": "인원",
+        "bbox": {
+          "x": 682.875,
+          "y": 148,
+          "w": 24,
+          "h": 16
+        }
+      },
+      "bbox": {
+        "x": 682.875,
+        "y": 148,
+        "w": 24,
+        "h": 16,
+        "rotation": 0
+      },
+      "z": 8,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "인원",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#4B5563",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n10",
+      "kind": "text",
+      "name": "span · 상태",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > thead:nth-of-type(1) > tr:nth-of-type(1) > th:nth-of-type(4) > span:nth-of-type(1)",
+        "text": "상태",
+        "bbox": {
+          "x": 935.890625,
+          "y": 148,
+          "w": 24,
+          "h": 16
+        }
+      },
+      "bbox": {
+        "x": 935.890625,
+        "y": 148,
+        "w": 24,
+        "h": 16,
+        "rotation": 0
+      },
+      "z": 9,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "상태",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#4B5563",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n11",
+      "kind": "text",
+      "name": "span · 10:00",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(1) > span:nth-of-type(1)",
+        "text": "10:00",
+        "bbox": {
+          "x": 49,
+          "y": 187.5,
+          "w": 33.90625,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 49,
+        "y": 187.5,
+        "w": 33.90625,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 10,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "10:00",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n12",
+      "kind": "text",
+      "name": "span · 최민준",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(2) > span:nth-of-type(1)",
+        "text": "최민준",
+        "bbox": {
+          "x": 348.53125,
+          "y": 187.5,
+          "w": 42,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 348.53125,
+        "y": 187.5,
+        "w": 42,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 11,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "최민준",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n13",
+      "kind": "text",
+      "name": "span · 2명",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(3) > span:nth-of-type(1)",
+        "text": "2명",
+        "bbox": {
+          "x": 682.875,
+          "y": 187.5,
+          "w": 21.71875,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 682.875,
+        "y": 187.5,
+        "w": 21.71875,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 12,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "2명",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n14",
+      "kind": "group",
+      "name": "span · 확정",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(4) > span.badge:nth-of-type(1)",
+        "text": "확정",
+        "bbox": {
+          "x": 935.890625,
+          "y": 186,
+          "w": 40,
+          "h": 22
+        }
+      },
+      "bbox": {
+        "x": 935.890625,
+        "y": 186,
+        "w": 40,
+        "h": 22,
+        "rotation": 0
+      },
+      "z": 13,
+      "style": {
+        "fill": "#ECEEF2",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "확정",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#1D4ED8",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#ECEEF2",
+            "stroke": null,
+            "strokeWidth": 0,
+            "radius": 9999,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "확정",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 12,
+            "fontWeight": 400,
+            "color": "#1D4ED8",
+            "align": "left",
+            "lineHeight": 1.5,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n15",
+      "kind": "text",
+      "name": "span · 11:30",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2) > td:nth-of-type(1) > span:nth-of-type(1)",
+        "text": "11:30",
+        "bbox": {
+          "x": 49,
+          "y": 230.5,
+          "w": 33.90625,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 49,
+        "y": 230.5,
+        "w": 33.90625,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 14,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "11:30",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n16",
+      "kind": "text",
+      "name": "span · 정지우",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2) > td:nth-of-type(2) > span:nth-of-type(1)",
+        "text": "정지우",
+        "bbox": {
+          "x": 348.53125,
+          "y": 230.5,
+          "w": 42,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 348.53125,
+        "y": 230.5,
+        "w": 42,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 15,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "정지우",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n17",
+      "kind": "text",
+      "name": "span · 4명",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2) > td:nth-of-type(3) > span:nth-of-type(1)",
+        "text": "4명",
+        "bbox": {
+          "x": 682.875,
+          "y": 230.5,
+          "w": 21.71875,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 682.875,
+        "y": 230.5,
+        "w": 21.71875,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 16,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "4명",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n18",
+      "kind": "group",
+      "name": "span · 확정",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(2) > td:nth-of-type(4) > span.badge:nth-of-type(1)",
+        "text": "확정",
+        "bbox": {
+          "x": 935.890625,
+          "y": 229,
+          "w": 40,
+          "h": 22
+        }
+      },
+      "bbox": {
+        "x": 935.890625,
+        "y": 229,
+        "w": 40,
+        "h": 22,
+        "rotation": 0
+      },
+      "z": 17,
+      "style": {
+        "fill": "#ECEEF2",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "확정",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#1D4ED8",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#ECEEF2",
+            "stroke": null,
+            "strokeWidth": 0,
+            "radius": 9999,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "확정",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 12,
+            "fontWeight": 400,
+            "color": "#1D4ED8",
+            "align": "left",
+            "lineHeight": 1.5,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n19",
+      "kind": "text",
+      "name": "span · 14:00",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(3) > td:nth-of-type(1) > span:nth-of-type(1)",
+        "text": "14:00",
+        "bbox": {
+          "x": 49,
+          "y": 273.5,
+          "w": 33.90625,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 49,
+        "y": 273.5,
+        "w": 33.90625,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 18,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "14:00",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n20",
+      "kind": "text",
+      "name": "span · 한예린",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(3) > td:nth-of-type(2) > span:nth-of-type(1)",
+        "text": "한예린",
+        "bbox": {
+          "x": 348.53125,
+          "y": 273.5,
+          "w": 42,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 348.53125,
+        "y": 273.5,
+        "w": 42,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 19,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "한예린",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n21",
+      "kind": "text",
+      "name": "span · 3명",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(3) > td:nth-of-type(3) > span:nth-of-type(1)",
+        "text": "3명",
+        "bbox": {
+          "x": 682.875,
+          "y": 273.5,
+          "w": 21.71875,
+          "h": 18
+        }
+      },
+      "bbox": {
+        "x": 682.875,
+        "y": 273.5,
+        "w": 21.71875,
+        "h": 18,
+        "rotation": 0
+      },
+      "z": 20,
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 0,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "3명",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 14,
+        "fontWeight": 400,
+        "color": "#111827",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    },
+    {
+      "id": "n22",
+      "kind": "group",
+      "name": "span · 대기",
+      "origin": "imported",
+      "source": {
+        "tag": "span",
+        "selector": "main.page:nth-of-type(1) > table.s-default:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(3) > td:nth-of-type(4) > span.badge:nth-of-type(1)",
+        "text": "대기",
+        "bbox": {
+          "x": 935.890625,
+          "y": 272,
+          "w": 40,
+          "h": 22
+        }
+      },
+      "bbox": {
+        "x": 935.890625,
+        "y": 272,
+        "w": 40,
+        "h": 22,
+        "rotation": 0
+      },
+      "z": 21,
+      "style": {
+        "fill": "#ECEEF2",
+        "stroke": null,
+        "strokeWidth": 0,
+        "radius": 9999,
+        "opacity": 1,
+        "shadow": null
+      },
+      "text": {
+        "content": "대기",
+        "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+        "fontSize": 12,
+        "fontWeight": 400,
+        "color": "#1D4ED8",
+        "align": "left",
+        "lineHeight": 1.5,
+        "letterSpacing": 0
+      },
+      "children": [
+        {
+          "kind": "box",
+          "style": {
+            "fill": "#ECEEF2",
+            "stroke": null,
+            "strokeWidth": 0,
+            "radius": 9999,
+            "opacity": 1,
+            "shadow": null
+          }
+        },
+        {
+          "kind": "text",
+          "text": {
+            "content": "대기",
+            "fontFamily": "system-ui, \"Segoe UI\", sans-serif",
+            "fontSize": 12,
+            "fontWeight": 400,
+            "color": "#1D4ED8",
+            "align": "left",
+            "lineHeight": 1.5,
+            "letterSpacing": 0
+          }
+        }
+      ],
+      "groupId": null,
+      "change": {
+        "status": "unchanged",
+        "fields": [],
+        "before": {}
+      }
+    }
+  ],
+  "groups": [],
+  "removed": [],
+  "warnings": []
+}

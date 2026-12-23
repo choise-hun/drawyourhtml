@@ -1,0 +1,383 @@
+drawyourhtml 템플릿 기획 요청(dyh.brief/v1)이에요. candidates 안에서만 고르고, 응답은 responseFormat의 JSON 하나로만 답해 주세요(JSON 밖의 설명 없이).
+
+{
+  "schema": "dyh.brief/v1",
+  "requestId": "1fa30b07-fc01-4905-8544-74e2cdbc59d5",
+  "phase": "plan",
+  "catalogVersion": 1,
+  "goal": "예약 내역을 날짜로 찾기",
+  "audience": "매장 운영 담당자",
+  "primaryAction": "날짜로 예약 찾기",
+  "width": 1280,
+  "preset": {
+    "ref": {
+      "id": "minimal-saas",
+      "version": 1
+    },
+    "title": "Minimal SaaS",
+    "light": {
+      "bg1": "#ffffff",
+      "bg2": "#f6f7f9",
+      "bg3": "#eceef2",
+      "text1": "#111827",
+      "text2": "#4b5563",
+      "text3": "#6b7280",
+      "line1": "#e5e7eb",
+      "line2": "#d1d5db",
+      "accent": "#2563eb",
+      "accent2": "#1d4ed8",
+      "success": "#15803d",
+      "warning": "#b45309",
+      "error": "#b91c1c"
+    },
+    "dark": {
+      "bg1": "#0b0f19",
+      "bg2": "#111827",
+      "bg3": "#1f2937",
+      "text1": "#f9fafb",
+      "text2": "#d1d5db",
+      "text3": "#9ca3af",
+      "line1": "#1f2937",
+      "line2": "#374151",
+      "accent": "#60a5fa",
+      "accent2": "#3b82f6",
+      "success": "#4ade80",
+      "warning": "#fbbf24",
+      "error": "#f87171"
+    },
+    "typeScale": {
+      "headingFont": "sans",
+      "bodyFont": "sans",
+      "monoFont": "mono",
+      "minSize": 12,
+      "lineHeight": 1.5,
+      "letterSpacing": 0
+    },
+    "spacing": {
+      "unit": 4,
+      "scale": [
+        4,
+        8,
+        12,
+        16,
+        24,
+        32
+      ]
+    },
+    "radius": {
+      "sm": 4,
+      "md": 6,
+      "lg": 8,
+      "pill": 9999
+    },
+    "elevation": "soft",
+    "border": {
+      "thin": 1,
+      "thick": 2
+    }
+  },
+  "candidates": {
+    "screens": [
+      {
+        "ref": {
+          "id": "order-list",
+          "version": 1
+        },
+        "title": "주문 목록",
+        "summary": "주문을 표로 훑고 상태를 확인하는 화면",
+        "usable": true,
+        "requires": [
+          {
+            "id": "search-bar",
+            "version": 1,
+            "title": "검색 바"
+          },
+          {
+            "id": "data-table",
+            "version": 1,
+            "title": "데이터 표"
+          },
+          {
+            "id": "error-retry",
+            "version": 1,
+            "title": "오류와 다시 시도"
+          }
+        ],
+        "excludes": [],
+        "states": [
+          "default",
+          "loading",
+          "empty",
+          "error"
+        ],
+        "widths": [
+          1280,
+          390
+        ],
+        "slots": [
+          {
+            "key": "search",
+            "type": "search",
+            "required": true,
+            "defaultRef": {
+              "id": "search-bar",
+              "version": 1
+            },
+            "allowed": [
+              {
+                "id": "search-bar",
+                "version": 1
+              }
+            ],
+            "patternRefs": [
+              {
+                "id": "error-retry",
+                "version": 1
+              }
+            ]
+          },
+          {
+            "key": "list",
+            "type": "list",
+            "required": true,
+            "defaultRef": {
+              "id": "data-table",
+              "version": 1
+            },
+            "allowed": [
+              {
+                "id": "data-table",
+                "version": 1
+              }
+            ],
+            "patternRefs": [
+              {
+                "id": "loading-skeleton",
+                "version": 1
+              },
+              {
+                "id": "empty-result",
+                "version": 1
+              },
+              {
+                "id": "error-retry",
+                "version": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "ref": {
+          "id": "reservation-list",
+          "version": 1
+        },
+        "title": "예약 목록",
+        "summary": "날짜별로 예약을 확인하는 화면",
+        "usable": true,
+        "requires": [
+          {
+            "id": "search-bar",
+            "version": 1,
+            "title": "검색 바"
+          },
+          {
+            "id": "data-table",
+            "version": 1,
+            "title": "데이터 표"
+          },
+          {
+            "id": "empty-result",
+            "version": 1,
+            "title": "빈 결과 안내"
+          }
+        ],
+        "excludes": [],
+        "states": [
+          "default",
+          "loading",
+          "empty",
+          "error"
+        ],
+        "widths": [
+          1280,
+          390
+        ],
+        "slots": [
+          {
+            "key": "search",
+            "type": "search",
+            "required": true,
+            "defaultRef": {
+              "id": "search-bar",
+              "version": 1
+            },
+            "allowed": [
+              {
+                "id": "search-bar",
+                "version": 1
+              }
+            ],
+            "patternRefs": [
+              {
+                "id": "error-retry",
+                "version": 1
+              }
+            ]
+          },
+          {
+            "key": "list",
+            "type": "list",
+            "required": true,
+            "defaultRef": {
+              "id": "data-table",
+              "version": 1
+            },
+            "allowed": [
+              {
+                "id": "data-table",
+                "version": 1
+              }
+            ],
+            "patternRefs": [
+              {
+                "id": "loading-skeleton",
+                "version": 1
+              },
+              {
+                "id": "empty-result",
+                "version": 1
+              },
+              {
+                "id": "error-retry",
+                "version": 1
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "parts": [
+      {
+        "ref": {
+          "id": "search-bar",
+          "version": 1
+        },
+        "title": "검색 바",
+        "summary": "검색 입력과 실행 버튼",
+        "usable": true,
+        "requires": [],
+        "excludes": [],
+        "slotType": "search",
+        "states": [
+          "default"
+        ],
+        "widths": [
+          1280,
+          390
+        ]
+      },
+      {
+        "ref": {
+          "id": "data-table",
+          "version": 1
+        },
+        "title": "데이터 표",
+        "summary": "머리 줄과 상태 배지가 있는 표",
+        "usable": true,
+        "requires": [],
+        "excludes": [],
+        "slotType": "list",
+        "states": [
+          "default",
+          "loading",
+          "empty",
+          "error"
+        ],
+        "widths": [
+          1280
+        ]
+      }
+    ],
+    "patterns": [
+      {
+        "ref": {
+          "id": "empty-result",
+          "version": 1
+        },
+        "title": "빈 결과 안내",
+        "summary": "안내 한 줄과 첫 행동 하나",
+        "usable": true,
+        "requires": [],
+        "excludes": [],
+        "appliesTo": [
+          "list"
+        ],
+        "trigger": "결과가 0건일 때",
+        "behavior": "이유 한 줄과 행동 버튼 하나를 보여요.",
+        "stateRules": "조건이 있으면 초기화를, 없으면 만들기를 제안해요.",
+        "accessibility": "버튼은 키보드로 닿고 안내는 상태 문구로 알려요."
+      },
+      {
+        "ref": {
+          "id": "error-retry",
+          "version": 1
+        },
+        "title": "오류와 다시 시도",
+        "summary": "실패를 알리고 같은 요청을 다시 보내기",
+        "usable": true,
+        "requires": [],
+        "excludes": [],
+        "appliesTo": [
+          "list",
+          "search"
+        ],
+        "trigger": "요청이 실패했을 때",
+        "behavior": "무엇이 안 됐는지 알리고 다시 시도 버튼을 줘요.",
+        "stateRules": "다시 시도하는 동안 버튼을 잠그고 입력은 남겨요.",
+        "accessibility": "알림 역할로 읽히고 버튼에 초점을 옮길 수 있어요."
+      }
+    ]
+  },
+  "fixedRules": [
+    {
+      "id": "allowed-only",
+      "strength": "필수",
+      "body": "candidates에 있는 id@version만 고른다. 목록 밖 id·다른 version·슬롯 허용 목록 밖 부품을 쓰지 않는다."
+    },
+    {
+      "id": "declare-additions",
+      "strength": "필수",
+      "body": "템플릿·명세에 없어 임의로 보완한 내용은 selection.proposedAdditions에 따로 적고 result를 partial_fit으로 한다. 사용자 확인을 구한다."
+    },
+    {
+      "id": "no-markup",
+      "strength": "필수",
+      "body": "응답에 HTML·CSS·스크립트를 넣지 않는다. 모든 설명은 평문이다."
+    },
+    {
+      "id": "no-fit",
+      "strength": "필수",
+      "body": "맞는 후보가 없으면 지어내지 않고 result를 no_fit으로, 부족한 기능을 reason에 적고 selection을 null로 한다."
+    }
+  ],
+  "lockedSelection": null,
+  "responseFormat": {
+    "schema": "dyh.choice/v1",
+    "requestId": "요청의 requestId를 그대로",
+    "phase": "요청의 phase를 그대로",
+    "catalogVersion": "요청의 catalogVersion을 그대로",
+    "result": "selected | partial_fit | no_fit",
+    "reason": "평문 1~1000자",
+    "selection": {
+      "screen": "{ id, version }",
+      "preset": "요청의 preset.ref",
+      "slots": "{ 슬롯key: { id, version } } — 모든 필수 슬롯과 기본 부품이 있는 슬롯을 적는다",
+      "patterns": "[{ id, version }]",
+      "copy": "{} (기획에서는 비운다)",
+      "alternatives": "[{ ref: { id, version }, reason: 평문 1~300자 }] — 배제한 화면",
+      "proposedAdditions": "[{ area, description, reason }] 각 평문 1~300자. 없으면 []"
+    },
+    "note": "no_fit이면 selection은 null. selected이면 proposedAdditions는 [], partial_fit이면 1개 이상."
+  }
+}
