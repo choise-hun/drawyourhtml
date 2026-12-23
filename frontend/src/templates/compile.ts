@@ -33,11 +33,16 @@ export const DESIGN_FILE = 'DESIGN.md';
 const GROUP_TITLE = { base: '고정 규칙', design: '고정 규칙', model: '모델 보정', pack: '선택 팩', user: '내 규칙' } as const;
 
 /** 예시 문장만 덜어 내는 표시. 고정 조건·선택지·스키마가 들어 있는 문장은 건드리지 않는다 */
-const EXAMPLE = /^(예|예시|예를 들어)\s*[:,]/;
+const EXAMPLE = /^(?:(?:예|예시)\s*:|예를 들어\s*[:,])/;
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 const RANK: Record<Strength, number> = { 권장: 0, 필수: 1 };
-const sentences = (body: string) => body.split(/(?<=[.。!?])\s+/).map(norm).filter((s) => s && !EXAMPLE.test(s));
+/** 줄바꿈도 문장의 끝이다(마침표 없이 줄로 나눈 조건이 앞줄의 예시와 함께 빠지지 않는다). 예시뿐인 본문은 그대로 둔다 */
+const sentences = (body: string) => {
+  const all = body.split(/(?<=[.。!?])\s+|\n/).map(norm).filter(Boolean);
+  const kept = all.filter((s) => !EXAMPLE.test(s));
+  return kept.length ? kept : all;
+};
 
 /**
  * 짧게 쓰기: 예시 문장과 같은 파일 안에서 되풀이한 같은 문장만 뺀다.

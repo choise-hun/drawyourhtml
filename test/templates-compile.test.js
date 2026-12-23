@@ -216,3 +216,16 @@ test('DESIGN.md: 고정 규칙 6개와 테마의 모든 색 역할·밝고 어�
   assert.ok(short.tokens.now < short.tokens.plain);
   assert.ok(short.body.includes(`| accent | ${theme.light.accent} | ${theme.dark.accent} |`), '짧게 써도 토큰 표는 그대로');
 });
+
+test('DEF-065 짧게 쓰기는 예시 줄만 빼고, 줄로 나눈 조건이나 예시뿐인 내 규칙을 없애지 않는다', async () => {
+  const t = await setup();
+  const short = (body) => {
+    const rule = { id: 'user-rule-1', title: '커밋 형식', body, strength: '필수', targets: ['claude'] };
+    return byPath(t.out(t.r.putCustom(t.make({ targets: ['claude'], compact: true }), rule)), 'CLAUDE.md').body;
+  };
+  const lines = short('예: feat(tpl): 요약\n커밋 메시지는 반드시 위 형식을 따른다');
+  assert.ok(lines.includes('- [필수] 커밋 형식: 커밋 메시지는 반드시 위 형식을 따른다'), '마침표 없이 줄만 바꾼 조건이 남는다');
+  assert.ok(!lines.includes('feat(tpl)'), '예시 줄은 뺀다');
+  assert.ok(short('예: 커밋 메시지는 feat(scope): 요약').includes('- [필수] 커밋 형식: 예: 커밋 메시지는 feat(scope): 요약'), '예시뿐이면 그대로 둔다');
+  assert.ok(short('예, 라고만 답하지 말고 근거를 적는다.').includes('근거를 적는다.'), '대답 "예,"는 예시 표시가 아니다');
+});
