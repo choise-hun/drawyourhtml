@@ -39,6 +39,20 @@
 
 변이마다 원본 바이트를 복원했고 `git diff --exit-code`는 0이었다. 복원 뒤 같은 3개 표적은 3/3 통과했다. 로그 및 JSON은 `test-results/mcp2-gate/{M1,M2,M3,restored}.{log,json}`에 있다.
 
+### 백엔드 가드 보충 변이 (2026-12-23 / Windows / Claude Opus 5.6)
+
+위 M1~M3가 모두 화면 파일이라 백엔드 가드 3곳을 추가로 변형했다. 구현하지 않은 새 세션에서 변이 검사만 실행했고 §5 7항목 전체는 재실행하지 않았다. 기존 관문 판정은 그대로다. 기준은 별도 detached 작업 트리의 `main` `05f20dc`(`e4cc0b0` 이후 `backend/` 변경 없음).
+
+실행: `gradlew.bat test --no-daemon --rerun --tests dyh.mcp.TokenApiTest --tests dyh.mcp.McpApiTest --tests dyh.mcp.publish.PublishQueueTest`. 테스트용 PostgreSQL 16 컨테이너를 사용했다.
+
+| 변이 | 적용 지점 | 결과와 실패 단언 |
+| --- | --- | --- |
+| K1 소유자 조건 | `TokenService.revoke`에서 `t.userId eq userId` 제거 | 1건 실패. `TokenApiTest.kt:276` 남의 폐기 뒤 활성 토큰 expected 1, was 0 |
+| K2 토큰 폐기 | `UserService.verifyPat`에서 `t.revokedAt.isNull()` 제거 | 4건 실패. `TokenApiTest.kt:178,283,336`, `McpApiTest.kt:198` expected 401, was 200 |
+| K3 동시 접수 | `PublishQueue.call`의 사용자별 `pg_advisory_xact_lock` 제거 | `PublishQueueTest.kt:520`(B13) 2건만 접수돼야 한다는 단언 실패. 경합 의존 여부를 보려고 3회 실행했고 3/3 실패 |
+
+변형 전 27/27, 원복 후 27/27 통과. 변이마다 `git diff --exit-code` 0을 확인했다. 새 결함은 없다. 게시 작업의 프로젝트 쓰기 권한(`requireWriter`), 토큰 만료, 리스 만료 가드는 변이하지 않았다.
+
 ## 실행 요약과 판정
 
 - `backend/gradlew.bat test --no-daemon --rerun-tasks`(backend 디렉터리) → 89/89, skip 0. `npm test` → 59/59. `npm run build` → 통과, Vite 청크 크기 경고.
