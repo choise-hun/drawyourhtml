@@ -111,4 +111,11 @@
 | `npm test` | 141/141 |
 | `PW_PORT=3215 PW_WORKERS=2 npm run test:e2e` | **319/319 (3.3분)**, 재실행 없음. 여유 메모리 약 1.1GB라 worker를 2로 낮춤 |
 
-- PR 번호·CI·리뷰 결과는 §9에 적는다.
+- PR 번호·CI·리뷰 결과는 §9.
+
+## 9. PR·CI·리뷰
+
+- PR [#70](https://github.com/choise-hun/drawyourhtml/pull/70) (`fix/tpl3-gate` → `main`).
+- head `67fe0d8`: 체크 20개(SKIPPED 1, SUCCESS 19), 실패 0.
+- 리뷰: `chatgpt-codex-connector[bot]` 완료, 지적 0건. 미해결 스레드·리뷰 본문 없음.
+- 머지는 사용자.
