@@ -309,3 +309,27 @@ test('DEF-066 가져온 큰 번호 id가 있어도 새 id는 겹치지 않고 �
   const copy = t.copyTheme(t.get('minimal-saas'), [theme]);
   assert.ok(copy.id !== theme.id && t.validUserTheme(copy));
 });
+
+test('DEF-067 가득 채운 설정도 2MiB 안에서 다시 읽히고, 넘는 설정은 가려낸다', async () => {
+  const t = await setup();
+  const packs = t.cat.items.filter((i) => i.kind === 'rule' && !i.locked);
+  const themes = Array.from({ length: t.THEME_LIMIT }, (_, n) => t.theme({ id: 'user-theme-' + (n + 1), title: '😀'.repeat(60) }));
+  // 본문 한도는 글자 수라 UTF-8 4바이트 글자로 채운 것이 가장 큰 정상 입력이다
+  const filled = (body) => {
+    let set = t.make(t.MODELS, packs.map((i) => i.id));
+    set = { ...set, packs: set.packs.map((p) => ({ ...p, body })) };
+    for (let n = 1; n <= t.CUSTOM_LIMIT; n++) set = t.putCustom(set, t.rule({ id: 'user-rule-' + n, title: '😀'.repeat(60), body, targets: t.MODELS }));
+    return { set, text: t.configText(t.buildConfig(set, t.pick(t.cat.items.filter((i) => i.kind === 'screen').map((i) => i.id)), t.cat.version, themes)) };
+  };
+  const read = (x) => t.readConfig(x, t.cat.items, t.cat.version, { set: t.newRuleSet(), sel: t.emptySelection() });
+  const most = filled('😀'.repeat(8000)), back = read(most.text);
+  assert.equal(most.set.packs.length, packs.length);
+  assert.ok(back.ok, Buffer.byteLength(most.text) + '바이트 ' + errors(back));
+  assert.deepEqual([back.set.custom.length, back.themes.length, t.configTooBig(most.text)], [t.CUSTOM_LIMIT, t.THEME_LIMIT, false]);
+  const over = filled('\ud800'.repeat(8000)).text; // 짝없는 대리 문자는 JSON에서 6바이트가 된다
+  assert.deepEqual([read(over).ok, t.configTooBig(over)], [false, true]);
+  const small = t.configText(t.buildConfig(t.make(['claude']), t.emptySelection(), t.cat.version));
+  const full = small + ' '.repeat(t.CONFIG_MAX - Buffer.byteLength(small));
+  assert.deepEqual([t.configTooBig(full), read(full).ok], [false, true]);
+  assert.deepEqual([t.configTooBig(full + ' '), read(full + ' ').ok], [true, false]);
+});

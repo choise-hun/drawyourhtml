@@ -7,7 +7,9 @@ import { MODELS, refKey, validBody, type Item, type Model, type Strength } from 
 import { TOKEN_NOTE, compileAll } from './compile';
 import { CustomRuleDialog, type RuleFields } from './CustomRuleDialog';
 import { CopyBody, FileTabs, download, tabId } from './FileViews';
-import { CONFIG_FILE, CONFIG_MAX, buildConfig, configText, customCount, readConfig, type Read } from './config';
+import {
+  CONFIG_BIG_NOTE, CONFIG_FILE, CONFIG_MAX, buildConfig, configText, configTooBig, customCount, readConfig, type Read,
+} from './config';
 import {
   BUNDLES, CUSTOM_LIMIT, MODEL_FILE, MODEL_LABEL, STAGES, STAGE_LABEL, TRACK_LABEL, dropCustom, editPack, planBundle, putCustom,
   resolveRules, rulesOf, togglePack, toggleTarget, toggleTrack, type CustomRule, type RuleSet, type Stage, type Track,
@@ -104,9 +106,9 @@ export function RulesPanel({ set, selection, theme, items, userThemes, catalogVe
   const budget = draft ?? String(set.budget);
   const budgetBad = draft !== null && !(/^\d+$/.test(draft) && Number(draft) >= 1 && Number(draft) <= BUDGET_MAX);
 
+  const config = buildConfig(set, selection, catalogVersion, userThemes), saved = configText(config);
   const saveConfig = () => {
-    const config = buildConfig(set, selection, catalogVersion, userThemes);
-    download(configText(config), CONFIG_FILE, 'application/json');
+    download(saved, CONFIG_FILE, 'application/json');
     onChange(set, `${CONFIG_FILE} 내려받기를 요청했어요`);
   };
   /** 파일을 읽는 동안 다른 파일을 고르면 먼저 고른 것은 버린다 */
@@ -126,7 +128,7 @@ export function RulesPanel({ set, selection, theme, items, userThemes, catalogVe
       }
     }
     if (seq !== readSeq.current) return;
-    if (chosen.size > CONFIG_MAX) return setFailure(['1MiB를 넘는 파일은 읽지 않아요']);
+    if (chosen.size > CONFIG_MAX) return setFailure(['2MiB를 넘는 파일은 읽지 않아요']);
     const now = latest.current;
     const read = readConfig(content, now.items, now.catalogVersion, { set: now.set, sel: now.selection, themes: now.userThemes });
     if (read.ok) setReview({ read, set: now.set, sel: now.selection, themes: now.userThemes });
@@ -242,10 +244,11 @@ export function RulesPanel({ set, selection, theme, items, userThemes, catalogVe
           }}>
             <summary>설정 파일</summary>
             <p className="rule-note">
-              고른 모델·팩·테마·후보와 고친 본문 {customCount(buildConfig(set, selection, catalogVersion))}개,
+              고른 모델·팩·테마·후보와 고친 본문 {customCount(config)}개,
               내 규칙 {set.custom.length}개, 내 테마 {userThemes.length}개가 들어가요.
               요청·로그인·프로젝트 정보는 들어가지 않아요.
             </p>
+            {configTooBig(saved) && <p className="rule-error">{CONFIG_BIG_NOTE}</p>}
             <div className="rule-actions">
               <button onClick={saveConfig}>설정 저장</button>
             </div>
