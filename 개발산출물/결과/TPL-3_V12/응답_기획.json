@@ -1,0 +1,49 @@
+{
+  "schema": "dyh.choice/v1",
+  "requestId": "1fa30b07-fc01-4905-8544-74e2cdbc59d5",
+  "phase": "plan",
+  "catalogVersion": 1,
+  "result": "selected",
+  "reason": "매장 운영 담당자가 날짜로 예약을 찾는 목표에 날짜별로 예약을 확인하는 예약 목록 화면이 정확히 부합합니다. 필수 슬롯인 검색 바와 데이터 표, 그리고 빈 결과 안내 및 오류와 다시 시도 패턴 모두 후보 목록에서 제공되며 1280 너비를 지원합니다.",
+  "selection": {
+    "screen": {
+      "id": "reservation-list",
+      "version": 1
+    },
+    "preset": {
+      "id": "minimal-saas",
+      "version": 1
+    },
+    "slots": {
+      "search": {
+        "id": "search-bar",
+        "version": 1
+      },
+      "list": {
+        "id": "data-table",
+        "version": 1
+      }
+    },
+    "patterns": [
+      {
+        "id": "empty-result",
+        "version": 1
+      },
+      {
+        "id": "error-retry",
+        "version": 1
+      }
+    ],
+    "copy": {},
+    "alternatives": [
+      {
+        "ref": {
+          "id": "order-list",
+          "version": 1
+        },
+        "reason": "주문을 표로 훑고 상태를 확인하는 화면으로, 날짜별 예약 내역을 찾는 목적과 맞지 않아 배제했습니다."
+      }
+    ],
+    "proposedAdditions": []
+  }
+}
