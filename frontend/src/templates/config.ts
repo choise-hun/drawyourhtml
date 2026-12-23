@@ -225,7 +225,10 @@ export function readConfig(
   if (now.set.budget !== set.budget) changes.push({ label: 'Local 토큰 예산', text: `${now.set.budget} → ${set.budget}` });
   if (!sameTheme(theme, now.sel.theme))
     changes.push({ label: '테마', text: `${now.sel.theme ? title(now.sel.theme) : '없음'} → ${theme ? title(theme) : '없음'}` });
+  const shown = changes.length;
   swap(changes, '디자인 후보', now.sel.picks.map(title), picks.map(title));
+  // 첫 화면 후보가 기본 미리보기라 순서만 달라도 다른 설정이다
+  if (changes.length === shown && !sameList(picks, now.sel.picks)) changes.push({ label: '디자인 후보', text: '순서 바뀜' });
   ownDiff(changes, '내 규칙', now.set.custom, custom);
   ownDiff(changes, '내 테마', was, themes);
 

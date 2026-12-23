@@ -333,3 +333,14 @@ test('DEF-067 가득 채운 설정도 2MiB 안에서 다시 읽히고, 넘는 �
   assert.deepEqual([t.configTooBig(full), read(full).ok], [false, true]);
   assert.deepEqual([t.configTooBig(full + ' '), read(full + ' ').ok], [true, false]);
 });
+
+test('DEF-068 후보 순서만 바뀐 설정도 차이로 잡혀 복원된다(첫 화면이 기본 미리보기다)', async () => {
+  const t = await setup();
+  const set = t.make(['claude']);
+  const screens = t.cat.items.filter((i) => i.kind === 'screen').slice(0, 2).map((i) => i.id);
+  const now = t.pick(screens), saved = t.pick([...screens].reverse());
+  const out = t.readConfig(t.configText(t.buildConfig(set, saved, t.cat.version)), t.cat.items, t.cat.version, { set, sel: now });
+  assert.equal(out.ok, true, errors(out));
+  assert.deepEqual(out.changes, [{ label: '디자인 후보', text: '순서 바뀜' }]);
+  assert.deepEqual(out.sel.picks.map((r) => r.id), [...screens].reverse());
+});
