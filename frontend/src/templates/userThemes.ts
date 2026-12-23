@@ -18,10 +18,14 @@ export const THEME_LIMIT = 20;
 const USER_ID = /^user-[a-z0-9-]{1,59}$/;
 export const isUserId = (v: unknown): v is string => typeof v === 'string' && USER_ID.test(v);
 
+/** 이보다 큰 번호(가져온 설정의 id)는 세지 않는다. 정수로 더할 수 없는 번호를 이으면 id가 겹치거나 깨진다 */
+const SEQ_MAX = 1e9;
 /** 이미 쓰는 번호 다음 것을 준다. 지운 번호는 마지막이 아니면 다시 쓰지 않는다 */
 export function nextUserId(prefix: 'user-rule-' | 'user-theme-', ids: string[]): string {
   const used = ids.filter((id) => id.startsWith(prefix)).map((id) => Number(id.slice(prefix.length)) || 0);
-  return prefix + (Math.max(0, ...used) + 1);
+  let next = Math.max(0, ...used.filter((n) => n <= SEQ_MAX)) + 1;
+  while (ids.includes(prefix + next)) next++;
+  return prefix + next;
 }
 
 const KEYS = ['id', 'title', 'base', 'light', 'dark', 'typeScale', 'spacing', 'radius', 'elevation', 'border'];

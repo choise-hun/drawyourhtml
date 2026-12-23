@@ -12,7 +12,7 @@ import { THEME_LIMIT, isUserId, validUserTheme, withUserThemes, type UserTheme }
 export const CONFIG_SCHEMA = 'dyh.builder/v1';
 export const CONFIG_FILE = 'builder-config.json';
 /** 가져올 수 있는 크기(명세 §5.2-5) */
-export const CONFIG_MAX = 1024 * 1024;
+export const CONFIG_MAX = 2 * 1024 * 1024;
 const BUDGET_MAX = 1_000_000;
 const CANDIDATE_MAX = 200;
 
@@ -53,6 +53,10 @@ export function buildConfig(set: RuleSet, sel: Selection, catalogVersion: number
 
 /** 같은 설정이면 늘 같은 글이다 */
 export const configText = (config: Config) => JSON.stringify(config, null, 2) + '\n';
+
+/** 저장할 수는 있어도 다시 가져올 수 없는 크기인지. 저장·내보내기 전에 알린다 */
+export const configTooBig = (text: string) => new TextEncoder().encode(text).length > CONFIG_MAX;
+export const CONFIG_BIG_NOTE = '본문이 많아 설정 파일이 2MiB를 넘어 다시 가져올 수 없어요. 고친 본문이나 내 규칙을 줄여 주세요';
 
 /** 파일에 사용자가 고친 본문이 들어가는지(저장 전에 알린다, 명세 §5.2-4) */
 export const customCount = (config: Config) => config.packs.filter((p) => p.body !== null).length;
@@ -113,7 +117,7 @@ export function readConfig(
   // 지금 메모리의 내 테마는 빼고 검사한다. 가져올 파일이 스스로 갖고 온 내 테마만 인정한다
   const items = listed.filter((i) => !isUserId(i.id));
   const fail = (...errors: string[]): Read => ({ ok: false, errors });
-  if (new TextEncoder().encode(text).length > CONFIG_MAX) return fail('1MiB를 넘는 파일은 읽지 않아요');
+  if (configTooBig(text)) return fail('2MiB를 넘는 파일은 읽지 않아요');
   let raw: unknown;
   try {
     raw = JSON.parse(text.replace(/^﻿/, ''));
@@ -221,7 +225,10 @@ export function readConfig(
   if (now.set.budget !== set.budget) changes.push({ label: 'Local 토큰 예산', text: `${now.set.budget} → ${set.budget}` });
   if (!sameTheme(theme, now.sel.theme))
     changes.push({ label: '테마', text: `${now.sel.theme ? title(now.sel.theme) : '없음'} → ${theme ? title(theme) : '없음'}` });
+  const shown = changes.length;
   swap(changes, '디자인 후보', now.sel.picks.map(title), picks.map(title));
+  // 첫 화면 후보가 기본 미리보기라 순서만 달라도 다른 설정이다
+  if (changes.length === shown && !sameList(picks, now.sel.picks)) changes.push({ label: '디자인 후보', text: '순서 바뀜' });
   ownDiff(changes, '내 규칙', now.set.custom, custom);
   ownDiff(changes, '내 테마', was, themes);
 

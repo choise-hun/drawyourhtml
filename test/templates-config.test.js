@@ -135,10 +135,10 @@ test('같은 팩의 본문·대상 모델·강도만 바뀐 설정도 차이로 
 
 test('거부: 크기·JSON·모양·버전·알 수 없는 필드 — 모두 이유만 돌려준다', async () => {
   const t = await setup();
-  assert.match(errors(t.read(' '.repeat(1024 * 1024 + 1))), /1MiB/);
-  const padded = t.read(t.doc() + ' '.repeat(1024 * 1024 - Buffer.byteLength(t.doc())));
-  assert.ok(padded.ok, '정확히 1MiB는 읽는다 ' + errors(padded));
-  assert.equal(t.read(t.doc() + ' '.repeat(1024 * 1024 - Buffer.byteLength(t.doc()) + 1)).ok, false, '1바이트 넘으면 거부');
+  assert.match(errors(t.read(' '.repeat(2 * 1024 * 1024 + 1))), /2MiB/);
+  const padded = t.read(t.doc() + ' '.repeat(2 * 1024 * 1024 - Buffer.byteLength(t.doc())));
+  assert.ok(padded.ok, '정확히 2MiB는 읽는다 ' + errors(padded));
+  assert.equal(t.read(t.doc() + ' '.repeat(2 * 1024 * 1024 - Buffer.byteLength(t.doc()) + 1)).ok, false, '1바이트 넘으면 거부');
   for (const bad of ['', '{', 'null', '[]', '"x"', '1']) assert.equal(t.read(bad).ok, false, bad);
   assert.match(errors(t.read(t.doc((o) => { o.schema = 'dyh.builder/v2'; }))), /지원하지 않는 설정 형식/);
   assert.match(errors(t.read(t.doc((o) => { o.catalogVersion = 2; }))), /카탈로그 v2용.*최신판으로 바꾸지 않고/);

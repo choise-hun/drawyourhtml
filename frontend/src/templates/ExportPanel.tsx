@@ -2,6 +2,7 @@
 // 왼쪽 담긴 내용, 가운데 ZIP 파일 목록, 오른쪽 고른 파일 본문. 파일·본문·ZIP은 package.ts가 만든 것 하나를 같이 쓴다.
 import React, { useState } from 'react';
 import type { Item } from './catalog';
+import { CONFIG_BIG_NOTE, CONFIG_FILE, configTooBig } from './config';
 import { CopyBody, FileTabs, download, tabId } from './FileViews';
 import { KIT_ROOT, KIT_ZIP, kitFiles, zipBytes } from './package';
 import { MODEL_LABEL, TRACK_LABEL, type RuleSet } from './rules';
@@ -25,6 +26,7 @@ export function ExportPanel({ set, selection, themes, items, catalogVersion, hea
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const kit = kitFiles({ set, selection, themes, items, catalogVersion });
   const file = kit.files.find((f) => f.path === active) ?? kit.files[0];
+  const tooBig = configTooBig(kit.files.find((f) => f.path === CONFIG_FILE)!.body);
 
   const ask = (name: string, data: BlobPart, type: string) => {
     const text = `${name} 내려받기를 요청했어요`;
@@ -78,6 +80,7 @@ export function ExportPanel({ set, selection, themes, items, catalogVersion, hea
               <ul>{kit.blocked.map((i) => <li key={i.code + i.ids.join()}>{i.message}</li>)}</ul>
             </div>
           )}
+          {tooBig && <p className="rule-error">{CONFIG_BIG_NOTE}</p>}
           {result?.ok && <p className="rule-note">{result.text}</p>}
           <p className="rule-note">내려받은 파일은 브라우저 밖에 남아요. 로그인·프로젝트·요청 내용은 담지 않아요.</p>
         </section>

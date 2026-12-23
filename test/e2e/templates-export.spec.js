@@ -277,3 +277,54 @@ test('TPL V7 계정이 바뀌면 이전 계정의 내 규칙·내 테마가 남�
   await tab(page, '통합 내보내기').click();
   await expect(page.locator('.asm-out')).not.toContainText('계정 A');
 });
+
+test('TPL V11 DEF-067 설정이 2MiB를 넘으면 저장·내보내기 전에 다시 가져올 수 없다고 알린다', async ({ page }) => {
+  await open(page, []);
+  await tab(page, 'AI 규칙').click();
+  await box(page, 'Claude').check();
+  const settings = page.locator('.rule-config'), warn = '2MiB를 넘어 다시 가져올 수 없어요';
+  await settings.locator('summary').click();
+  await expect(settings).not.toContainText(warn);
+  // 보통 글자로는 개수 한도까지 채워도 2MiB를 넘지 않는다. JSON에서 6바이트가 되는 짝없는 대리 문자로 43개를 채우고 화면에서 하나 더해 넘긴다
+  const [file] = await Promise.all([page.waitForEvent('download'), button(page, '설정 저장').click()]);
+  const config = JSON.parse(fs.readFileSync(await file.path(), 'utf8'));
+  config.custom = Array.from({ length: 43 }, (_, n) => ({
+    kind: 'rule', id: 'user-rule-' + (n + 1), title: '규칙 ' + (n + 1), body: '\ud800'.repeat(8000), strength: '필수', targets: ['claude'],
+  }));
+  await settings.locator('input[type=file]').setInputFiles({ name: 'a.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config, null, 2)) });
+  await button(page, '적용').click();
+  await expect(page.getByRole('heading', { name: '내 규칙 43개' })).toBeVisible();
+  await expect(settings).not.toContainText(warn);
+  await addRule(page, '넘치는 규칙', '😀'.repeat(8000));
+  await expect(settings).toContainText(warn);
+  await tab(page, '통합 내보내기').click();
+  await expect(page.locator('.asm-left')).toContainText(warn);
+  await expect(button(page, '패키지 다운로드')).toBeEnabled();
+});
+
+test('TPL V11 가져온 내 규칙·내 테마가 서로의 이름 자리를 써도 새 항목의 id가 겹치지 않아 다시 가져올 수 있다', async ({ page }) => {
+  await open(page);
+  await button(page, '복사해 고치기').click();
+  await tab(page, 'AI 규칙').click();
+  await box(page, 'Claude').check();
+  await addRule(page, '먼저 만든 규칙', '가져오기 전 본문.');
+  const settings = page.locator('.rule-config');
+  const save = async () => JSON.parse((await download(page, button(page, '설정 저장'))).bytes.toString('utf8'));
+  await settings.locator('summary').click();
+  const config = await save();
+  // 규칙은 테마 자리의 다음 번호를, 테마는 규칙 자리의 첫 번호를 쓴다
+  config.custom.find((c) => c.kind === 'rule').id = 'user-theme-1';
+  config.custom.find((c) => c.kind === 'preset').id = 'user-rule-1';
+  config.preset = { id: 'user-rule-1', version: 1 };
+  await settings.locator('input[type=file]').setInputFiles({ name: 'a.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(config)) });
+  await button(page, '적용').click();
+  await addRule(page, '새 규칙', '가져온 뒤 본문.');
+  await tab(page, '디자인 조립').click();
+  await page.getByRole('radio', { name: 'Minimal SaaS', exact: true }).check();
+  await button(page, '복사해 고치기').click();
+  await tab(page, 'AI 규칙').click();
+  await settings.locator('summary').click();
+  const ids = (await save()).custom.map((c) => c.id);
+  expect(ids).toHaveLength(4);
+  expect(new Set(ids).size).toBe(4);
+});

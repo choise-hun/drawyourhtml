@@ -348,7 +348,7 @@ test.describe('설정 저장과 복원', () => {
     await expectRejected('x.json', body({ packs: [{ ...good.packs[0], ref: { id: 'pack-ghost', version: 1 } }] }), '지금 목록에 없어요');
     await expectRejected('x.json', JSON.stringify(good).replace(/^\{/, '{"__proto__":{"polluted":true},'), '허용하지 않는 이름');
     await expectRejected('x.json', body({ custom: [{ id: 'user-x' }] }), '내 규칙이 올바르지 않아요');
-    await expectRejected('big.json', ' '.repeat(1024 * 1024 + 1), '1MiB');
+    await expectRejected('big.json', ' '.repeat(2 * 1024 * 1024 + 1), '2MiB');
     expect(await page.evaluate(() => ({}).polluted)).toBeUndefined();
     // 실행문이 들어 있어도 글자일 뿐이다
     await page.evaluate(() => { window.__ran = 0; });
