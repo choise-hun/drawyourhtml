@@ -1,0 +1,9 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!frontend/index.html
+!frontend/build-hosting.mjs
+!frontend/src/**
+!frontend/public/**
+!frontend/nginx.conf
