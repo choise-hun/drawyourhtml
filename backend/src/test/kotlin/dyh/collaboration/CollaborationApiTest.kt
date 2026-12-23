@@ -357,6 +357,7 @@ class CollaborationApiTest {
             object : InvitationMailSender {
                 override val idempotencyWindow = Duration.ofHours(24)
                 override suspend fun send(mail: InvitationMail): InvitationMailResult {
+                    assertEquals(retryId, mail.invitationId)
                     attempts++
                     return InvitationMailResult.RETRY
                 }
@@ -421,6 +422,11 @@ class CollaborationApiTest {
         okWorker.runBatch()
         assertEquals(listOf(recoverId), sentIds)
         assertEquals(1L, Ws.count("SELECT count(*) FROM project_invitation_mail WHERE invitation_id='$expiredId' AND status='cancelled'"))
+        now = now.plus(Duration.ofDays(30))
+        okWorker.runBatch()
+        assertEquals(0L, Ws.count("SELECT count(*) FROM project_invitations WHERE id='$expiredId'"))
+        assertEquals(0L, Ws.count("SELECT count(*) FROM project_invitation_mail WHERE invitation_id='$expiredId'"))
+        assertEquals(listOf(recoverId), sentIds)
     }
 
     private fun invitation(id: UUID) = buildJsonObject {
