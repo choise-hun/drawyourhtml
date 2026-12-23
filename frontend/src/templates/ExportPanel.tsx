@@ -1,6 +1,7 @@
 // TPL-3c 통합 내보내기(명세 §5.2-3·6, 시안 정할 것 3 후보 A, 화면계약_TPL_AI규칙.md §9-2).
 // 왼쪽 담긴 내용, 가운데 ZIP 파일 목록, 오른쪽 고른 파일 본문. 파일·본문·ZIP은 package.ts가 만든 것 하나를 같이 쓴다.
 import React, { useState } from 'react';
+import { Icon, Svg } from '../TopTabBar';
 import type { Item } from './catalog';
 import { CONFIG_BIG_NOTE, CONFIG_FILE, configTooBig } from './config';
 import { CopyBody, FileTabs, download, tabId } from './FileViews';
@@ -92,8 +93,8 @@ export function ExportPanel({ set, selection, themes, items, catalogVersion, hea
         <section id="kit-panel" className="asm-out kit-out rule-panel" role="tabpanel" aria-labelledby={tabId('kit-panel', file.path)}
           data-align-group="asm:top">
           <h3>{file.path}</h3>
-          <CopyBody key={file.path} name={nameOf(file.path)} body={file.body} rows={24}>
-            <button onClick={takeOne}>이 파일 저장</button>
+          <CopyBody key={file.path} name={nameOf(file.path)} body={file.body} rows={24} icon>
+            <button className="rule-icon" aria-label="이 파일 저장" title="이 파일 저장" onClick={takeOne}><Svg>{Icon.save}</Svg></button>
           </CopyBody>
         </section>
       </div>

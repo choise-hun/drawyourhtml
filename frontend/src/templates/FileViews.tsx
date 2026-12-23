@@ -1,6 +1,7 @@
 // TPL-3 파일 탭과 본문 복사(AI 규칙·DESIGN.md 탭·통합 내보내기가 같이 쓴다, 명세 §5.2-6).
 // 보이는 본문과 복사하는 본문은 같은 문자열이고, 늦게 끝난 복사는 바뀐 파일 위에 결과를 남기지 않는다.
 import React, { useRef, useState } from 'react';
+import { Icon, Svg } from '../TopTabBar';
 
 type TabsProps = {
   label: string;
@@ -45,8 +46,10 @@ export function FileTabs({ label, items, active, onPick, panel, className = 'rul
   );
 }
 
-/** 읽기 전용 본문과 `선택 파일 복사`. name은 알림에 적는 파일 이름이다 */
-export function CopyBody({ name, body, rows = 16, children }: { name: string; body: string; rows?: number; children?: React.ReactNode }) {
+/** 읽기 전용 본문과 `선택 파일 복사`. name은 알림에 적는 파일 이름이다. icon이면 상자 없는 아이콘 버튼으로 둔다 */
+export function CopyBody({ name, body, rows = 16, icon, children }: {
+  name: string; body: string; rows?: number; icon?: boolean; children?: React.ReactNode;
+}) {
   const [copied, setCopied] = useState<{ name: string; body: string; ok: boolean } | null>(null);
   const shown = useRef<HTMLTextAreaElement>(null), seq = useRef(0);
   /** 비동기 복사가 끝났을 때 지금 보이는 파일을 읽는다 */
@@ -73,7 +76,10 @@ export function CopyBody({ name, body, rows = 16, children }: { name: string; bo
     <>
       <textarea ref={shown} readOnly rows={rows} className="rule-body" aria-label={name + ' 내용'} value={body} />
       <div className="rule-actions">
-        <button className="rule-apply" onClick={() => void copy()}>선택 파일 복사</button>
+        <button className={icon ? 'rule-icon' : 'rule-apply'} aria-label={icon ? '선택 파일 복사' : undefined}
+          title={icon ? '선택 파일 복사' : undefined} onClick={() => void copy()}>
+          {icon ? <Svg>{Icon.copy}</Svg> : '선택 파일 복사'}
+        </button>
         {children}
       </div>
       {note?.ok && <p role="status" className="rule-note">{note.name}를 복사했어요</p>}

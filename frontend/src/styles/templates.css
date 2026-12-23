@@ -1091,6 +1091,17 @@
   border: 1px solid var(--seam);
   border-radius: var(--radius-card);
 }
+.templates .rule-actions .rule-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.templates .rule-actions .rule-icon:hover {
+  background: var(--lit);
+}
 .templates .rule-actions .rule-apply {
   color: var(--paper);
   background: var(--strong);

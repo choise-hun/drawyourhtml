@@ -89,6 +89,15 @@ for (const width of [1150, 1280, 1413]) {
     expect(new Set(rows.map((r) => r.height))).toEqual(new Set([32]));
     expect(await spill('.asm-mid')).toBe(0);
     expect(await spill('.asm-out')).toBe(0);
+    // DEF-070 강한 버튼은 `패키지 다운로드` 하나: 본문 아래 두 버튼은 이름만 남긴 상자 없는 32px 아이콘
+    const acts = await page.locator('.asm-out .rule-actions button').evaluateAll((all) => all.map((el) => {
+      const css = getComputedStyle(el), r = el.getBoundingClientRect();
+      return { name: el.getAttribute('aria-label'), text: el.textContent, icon: !!el.querySelector('svg'),
+        size: [r.width, r.height], border: css.borderTopWidth, fill: css.backgroundColor, top: r.top };
+    }));
+    expect(acts.map((a) => a.name)).toEqual(['선택 파일 복사', '이 파일 저장']);
+    for (const a of acts) expect(a).toMatchObject({ text: '', icon: true, size: [32, 32], border: '0px', fill: 'rgba(0, 0, 0, 0)' });
+    expect(acts[1].top).toBe(acts[0].top);
     // 머리의 다운로드는 제목과 같은 중앙선, 오른쪽 끝
     const h2 = await rect('.tpl-bag h2'), take = await rect('.kit-download'), bag = await rect('.tpl-bag');
     expect(Math.abs(h2.top + h2.height / 2 - take.top - take.height / 2)).toBeLessThan(1);
