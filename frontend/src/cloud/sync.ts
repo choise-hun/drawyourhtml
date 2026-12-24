@@ -382,7 +382,8 @@ export class CloudSync {
         ...rest, collaborationAccess: 'revoked', collaborationRevokedAt: collaborationRevokedAt ?? Date.now(),
       } : {
         ...rest, role,
-        ...(held === 'revoked' || held === 'write-held' || (role === 'viewer' && snapDirty(s)) ?
+        // 보류는 지킬 변경이 있을 때만 남긴다. 없는데 남기면 재초대된 편집자가 이유 없이 잠긴다.
+        ...((held || role === 'viewer') && snapDirty(s) ?
           { collaborationAccess: 'write-held' as const } : {}),
       };
       if (previous.role !== next.role || held !== next.collaborationAccess) w.put('links', next);
