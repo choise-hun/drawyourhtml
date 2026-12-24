@@ -1022,6 +1022,57 @@ test('F7 viewer 승격 때 임시 파일 읽기 실패 후 다시 반영할 때�
   await expect.poll(() => project.frames.get('single/default').revision).toBe(remoteRevision + 1);
 });
 
+for (const pending of [false, true])
+  test(`F7 제거 뒤 재초대: 보낼 변경이 ${pending ? '있으면 보류를 유지' : '없으면 편집자로 바로 편집'}한다`, async ({ page }) => {
+    const cloud = await installFakeCloud(page);
+    const pid = await loginAndUpload(page);
+    const project = cloud.projects.get(pid);
+    const link = async () => (await readIdb(page)).links.find((row) => row.projectId === pid);
+    const recheck = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const writes = () => cloud.log.filter(isR9).length;
+    project.role = pending ? 'editor' : 'viewer';
+    await page.reload();
+    await idle(page);
+    await expect.poll(async () => (await link())?.role).toBe(project.role);
+    if (pending) {
+      await hook(page, 'retryUnit', 1e7);
+      cloud.hooks.push((row) => (isR9(row) ? 'drop-before' : undefined));
+      await nudge(page);
+      await expect(badge(page)).toHaveText(OFFLINE);
+      cloud.hooks.pop();
+    }
+    const before = writes();
+
+    cloud.projects.delete(pid);
+    await recheck();
+    await expect(page.getByText('찾을 수 없는 프로젝트예요')).toBeVisible();
+    await expect.poll(async () => (await link())?.collaborationAccess).toBe('revoked');
+
+    project.role = 'viewer';
+    cloud.projects.set(pid, project);
+    await page.reload();
+    await idle(page);
+    await openHome(page);
+    await page.locator(`[aria-describedby="home-meta-${pid}"]`).click();
+    await expect(page.locator('.tabbar')).toContainText('보기 전용이에요');
+    project.role = 'editor';
+    await recheck();
+
+    const masking = page.getByRole('button', { name: '마스킹' });
+    if (pending) {
+      await expect(page.getByRole('button', { name: '보류한 변경 확인' })).toBeVisible();
+      await expect(masking).toBeDisabled();
+      expect((await link()).collaborationAccess).toBe('write-held');
+      expect(writes()).toBe(before);
+    } else {
+      await expect(masking).toBeEnabled();
+      expect((await link()).collaborationAccess).toBeUndefined();
+      const revision = project.frames.get('single/default').revision;
+      await nudge(page);
+      await expect.poll(() => project.frames.get('single/default').revision).toBe(revision + 1);
+    }
+  });
+
 const optionIds = (p) => hook(p, 'projectList').then((l) => l.map((x) => x.id));
 const remoteCard = (p, id) =>
   p.locator('.home-card').filter({ has: p.locator(`[aria-describedby="home-meta-${id}"]`) });
