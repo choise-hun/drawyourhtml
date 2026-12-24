@@ -182,7 +182,9 @@ internal class Realtime(private val db: Database, val clock: Clock) {
         }
     }
 
-    fun listen(scope: CoroutineScope, dbConfig: DatabaseConfig, log: Logger) = scope.launch(Dispatchers.IO) {
+    fun listen(
+        scope: CoroutineScope, dbConfig: DatabaseConfig, log: Logger, heartbeatMillis: Long = 20_000,
+    ) = scope.launch(Dispatchers.IO) {
         val properties = Properties().apply {
             setProperty("user", dbConfig.username)
             setProperty("password", dbConfig.password)
@@ -193,10 +195,19 @@ internal class Realtime(private val db: Database, val clock: Clock) {
             try {
                 // LISTEN is session-scoped. The independent connection stays in autocommit.
                 DriverManager.getConnection(dbConfig.jdbcUrl, properties).use { connection ->
-                    connection.createStatement().use { it.execute("LISTEN dyh_collaboration_v1") }
+                    fun subscribe() = connection.createStatement().use { it.execute("LISTEN dyh_collaboration_v1") }
+                    subscribe()
+                    var lastQuery = System.nanoTime()
                     val pg = connection.unwrap(PGConnection::class.java)
                     listenerState(true)
                     while (isActive) {
+                        // Supabase pooler sends ParameterStatus after 60 idle seconds. pgjdbc drops the
+                        // connection when it reads that inside getNotifications, so never stay idle that long.
+                        // Repeating LISTEN is a no-op and keeps notifications that arrive during the query.
+                        if (System.nanoTime() - lastQuery >= heartbeatMillis * 1_000_000) {
+                            subscribe()
+                            lastQuery = System.nanoTime()
+                        }
                         val first = pg.getNotifications(250).orEmpty()
                         if (first.isNotEmpty()) delay(250)
                         val projects = (first.asSequence() + pg.getNotifications().orEmpty().asSequence())

@@ -17,13 +17,17 @@ import io.ktor.http.*
 import io.ktor.server.testing.*
 import io.ktor.websocket.*
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.BeforeEach
 import org.postgresql.PGConnection
+import org.slf4j.LoggerFactory
 import java.sql.DriverManager
+import java.time.Clock
 import java.util.UUID
 import kotlin.test.*
 
@@ -166,6 +170,30 @@ class RealtimeTest {
         ws.connect().useSocket { socket ->
             socket.auth(freshTicket)
             assertEquals("ready", socket.next().text("type"))
+        }
+    }
+
+    @Test
+    fun listenerQueriesPeriodicallySoPoolerNeverSeesIdleConnection() = runBlocking {
+        val job = Realtime(TestDb.database, Clock.systemUTC())
+            .listen(this, TestDb.config, LoggerFactory.getLogger("test"), heartbeatMillis = 100)
+        try {
+            dbConnection().use { admin ->
+                fun listeners() = admin.createStatement().use { stmt ->
+                    stmt.executeQuery("""
+                        SELECT pid, query_start::text FROM pg_stat_activity
+                        WHERE datname=current_database() AND query='LISTEN dyh_collaboration_v1'
+                    """.trimIndent()).use { rows -> buildMap { while (rows.next()) put(rows.getInt(1), rows.getString(2)) } }
+                }
+                withTimeout(8000) {
+                    while (listeners().isEmpty()) delay(20)
+                    val first = listeners()
+                    // Same backend, newer query: the connection survived and was used again.
+                    while (listeners().none { (pid, start) -> pid in first && first[pid] != start }) delay(50)
+                }
+            }
+        } finally {
+            job.cancelAndJoin()
         }
     }
 
