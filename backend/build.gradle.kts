@@ -13,6 +13,17 @@ version = "0.1.0"
 
 repositories {
     mavenCentral()
+    // Release jar의 SHA-256은 gradle/verification-metadata.xml에서 검증한다.
+    exclusiveContent {
+        forRepository {
+            ivy {
+                url = uri("https://github.com/choise-hun/auth-kit/releases/download")
+                patternLayout { artifact("v[revision]/[artifact]-[revision].[ext]") }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup("authkit") }
+    }
 }
 
 val ktorVersion = "3.6.2"
@@ -23,6 +34,7 @@ val hikariVersion = "6.3.3"
 val postgresDriverVersion = "42.7.15"
 
 dependencies {
+    implementation("authkit:auth-kit-jvm:0.1.0")
     implementation("io.ktor:ktor-server-core-jvm:$ktorVersion")
     implementation("io.ktor:ktor-server-netty-jvm:$ktorVersion")
     implementation("io.ktor:ktor-server-websockets-jvm:$ktorVersion")

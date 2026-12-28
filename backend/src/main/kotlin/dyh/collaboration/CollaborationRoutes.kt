@@ -1,11 +1,11 @@
 package dyh.collaboration
 
+import authkit.SupabaseJwtVerifier
 import dyh.api.ApiException
 import dyh.api.InvalidInputException
 import dyh.api.PayloadTooLarge
 import dyh.api.receiveJsonLimited
 import dyh.auth.AuthPlugin
-import dyh.auth.SupabaseJwtVerifier
 import dyh.auth.requireAuth
 import dyh.user.UserService
 import dyh.workspace.Role

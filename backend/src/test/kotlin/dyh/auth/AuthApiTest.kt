@@ -2,6 +2,8 @@
 // 275-341(JWT 실패), 344-412(JWKS 캐시), 415-441(CORS), 866-934(이름 100자·A↔B) — F5-1 명세 §7 T1~T13·T16·T17
 package dyh.auth
 
+import authkit.HttpJwksProvider
+import authkit.SupabaseJwtVerifier
 import com.sun.net.httpserver.HttpServer
 import dyh.db.UsersTable
 import dyh.support.MutableClock

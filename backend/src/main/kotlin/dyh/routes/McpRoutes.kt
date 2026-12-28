@@ -1,11 +1,11 @@
 package dyh.routes
 
+import authkit.SupabaseJwtVerifier
 import dyh.api.ServiceUnavailableException
 import dyh.api.receiveBytesLimited
 import dyh.api.receiveJsonLimited
 import dyh.api.withinDepth
 import dyh.auth.AuthPlugin
-import dyh.auth.SupabaseJwtVerifier
 import dyh.auth.requireAuth
 import dyh.mcp.McpHttpResult
 import dyh.mcp.McpServer

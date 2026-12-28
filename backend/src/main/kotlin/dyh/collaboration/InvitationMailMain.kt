@@ -1,6 +1,6 @@
 package dyh.collaboration
 
-import dyh.auth.SupabaseAuthConfig
+import authkit.SupabaseAuthConfig
 import dyh.db.DatabaseFactory
 import dyh.parseAllowedOrigins
 import kotlinx.coroutines.delay

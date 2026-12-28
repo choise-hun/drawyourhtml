@@ -1,8 +1,8 @@
 package dyh.routes
 
+import authkit.SupabaseJwtVerifier
 import dyh.auth.AuthKind
 import dyh.auth.AuthPlugin
-import dyh.auth.SupabaseJwtVerifier
 import dyh.auth.requireAuth
 import dyh.user.UserService
 import io.ktor.server.response.*

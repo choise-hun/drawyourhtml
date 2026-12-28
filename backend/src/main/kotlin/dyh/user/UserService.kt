@@ -1,10 +1,10 @@
 package dyh.user
 
+import authkit.AuthenticatedUser
 import dyh.api.ServiceUnavailableException
 import dyh.api.UnauthorizedException
 import dyh.auth.AuthContext
 import dyh.auth.AuthKind
-import dyh.auth.AuthenticatedUser
 import dyh.auth.PatTokens
 import dyh.db.DatabaseFactory.dbQuery
 import dyh.db.PersonalAccessTokensTable
