@@ -37,6 +37,11 @@ export function createClient(_url: string, _key: string, opts: { auth: { storage
   };
   return {
     auth: {
+      async exchangeCodeForSession(code) {
+        if (!code.startsWith('fake-')) return { data: { session: null }, error: Error('invalid') };
+        write(make(localStorage.getItem('dyh-fake-user') || 'u1', 1));
+        return { data: { session: read() }, error: null };
+      },
       async getSession() {
         await exchange;
         return { data: { session: read() }, error: null };
