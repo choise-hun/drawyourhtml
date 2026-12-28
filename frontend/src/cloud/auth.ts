@@ -33,15 +33,16 @@ type SessionResult = Promise<{ data: { session: Session }; error: unknown }>;
 export type SdkClient = {
   auth: {
     getSession(): SessionResult;
+    exchangeCodeForSession(code: string, options?: { flowId: string }): SessionResult;
     refreshSession(): SessionResult;
-    signInWithOAuth(o: { provider: Provider; options: { redirectTo: string } }): Promise<{ error: unknown }>;
+    signInWithOAuth(o: { provider: Provider; options: { redirectTo: string; queryParams?: Record<string, string> } }): Promise<{ error: unknown }>;
     signOut(o?: { scope?: 'local' | 'global' | 'others' }): Promise<{ error: unknown }>;
     onAuthStateChange(cb: (event: string, session: Session) => void): unknown;
   };
 };
 type SdkModule = { createClient(url: string, key: string, opts: object): SdkClient };
 
-async function loadSdk(): Promise<SdkModule> {
+export async function loadSdk(): Promise<SdkModule> {
   // 빌드 때 MODE가 상수로 바뀌어 운영 번들에는 대역이, 테스트 번들에는 SDK가 들어가지 않는다.
   if (import.meta.env.MODE === 'test') return (await import('./fakeAuth')) as SdkModule;
   return (await import('@supabase/supabase-js')) as unknown as SdkModule;

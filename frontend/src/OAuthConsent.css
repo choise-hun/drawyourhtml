@@ -1,0 +1,129 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'Noto Sans KR', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.6;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+#root {
+  min-height: 100dvh;
+  padding: 16px;
+  display: grid;
+  place-items: center;
+}
+.consent {
+  width: min(100%, 420px);
+  min-width: 0;
+  min-height: 396px;
+  padding: 24px;
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.brand,
+small {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.brand {
+  letter-spacing: 0.08em;
+  margin-bottom: 8px;
+}
+.brand::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  background: var(--accent);
+}
+h1,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: -0.03em;
+  outline: none;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-info);
+  background: var(--frost);
+}
+.who span {
+  width: 32px;
+  line-height: 32px;
+  text-align: center;
+  flex: none;
+  color: var(--cream);
+  background: var(--strong);
+  border-radius: var(--radius-pill);
+}
+.actions {
+  margin-top: auto;
+  padding-top: 4px;
+}
+.actions p {
+  margin-top: 16px;
+  border-top: 1px solid var(--seam);
+  padding-top: 16px;
+  color: var(--muted);
+}
+.choices {
+  display: flex;
+  gap: 12px;
+}
+.choices button {
+  flex: 1;
+  height: 48px;
+}
+button {
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  color: inherit;
+  white-space: nowrap;
+}
+.primary {
+  width: 100%;
+  height: 48px;
+  font-size: 15px;
+  background: var(--lit);
+  border: 1px solid var(--seam);
+  border-bottom: 2px solid var(--relief);
+  border-radius: var(--radius-pill);
+  color: var(--strong);
+}
+.primary:disabled {
+  cursor: wait;
+}
+.alt {
+  border: 0;
+  background: transparent;
+  padding: 8px 0;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@media (max-width: 370px) {
+  .consent {
+    padding: 16px;
+  }
+}
