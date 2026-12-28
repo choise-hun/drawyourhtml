@@ -5,12 +5,16 @@ package dyh.auth
 import authkit.HttpJwksProvider
 import authkit.SupabaseJwtVerifier
 import com.sun.net.httpserver.HttpServer
+import dyh.collaboration.CollaborationConfig
+import dyh.collaboration.InvitationKeys
 import dyh.db.UsersTable
 import dyh.support.MutableClock
 import dyh.support.TEST_ORIGIN
 import dyh.support.TestDb
 import dyh.support.TestJwt
 import dyh.support.TestPat
+import dyh.support.TestUser
+import dyh.support.Ws.createProject
 import dyh.support.assertStandardError
 import dyh.support.configureApiTestApp
 import dyh.user.UserService
@@ -23,7 +27,9 @@ import io.ktor.server.testing.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
 import org.jetbrains.exposed.sql.deleteWhere
@@ -85,6 +91,44 @@ class AuthApiTest {
         assertEquals(HttpStatusCode.NotFound, res.status)
         assertEquals("no-store", res.headers[HttpHeaders.CacheControl])
         assertStandardError(res.bodyAsText(), "NOT_FOUND")
+    }
+
+    @Test
+    fun `AK8b T2 REST와 실시간 티켓은 client_id가 있는 JWT를 거절한다`() = testApplication {
+        val config = CollaborationConfig(InvitationKeys("test", mapOf("test" to ByteArray(32)))) { _, _ ->
+            error("Realtime must not call the email verifier")
+        }
+        configureApiTestApp(collaborationConfig = config)
+        val owner = TestUser.create("owner")
+        val project = client.createProject(owner)
+        val sub = owner.id.toString()
+        val direct = TestJwt.token(sub)
+        val oauth = TestJwt.token(sub, clientId = UUID.randomUUID().toString())
+
+        suspend fun me(token: String) = client.get("/api/v1/me") { bearerAuth(token) }
+        suspend fun ticket(token: String) = client.post("/api/v1/projects/$project/realtime-ticket") {
+            bearerAuth(token)
+        }
+
+        assertEquals(HttpStatusCode.OK, me(direct).status)
+        // 실시간 리스너가 준비될 때까지 기존 RealtimeTest와 같은 한도로 기다린다.
+        val issued = withTimeout(8000) {
+            var response = ticket(direct)
+            while (response.status == HttpStatusCode.ServiceUnavailable) {
+                delay(20)
+                response = ticket(direct)
+            }
+            response
+        }
+        assertEquals(HttpStatusCode.Created, issued.status)
+        assertTrue(body(issued.bodyAsText()).getValue("ticket").jsonPrimitive.content.isNotBlank())
+
+        for (response in listOf(me(oauth), ticket(oauth))) {
+            assertEquals(HttpStatusCode.Unauthorized, response.status)
+            val text = response.bodyAsText()
+            assertStandardError(text, "UNAUTHORIZED")
+            assertFalse(text.contains(oauth))
+        }
     }
 
     @Test

@@ -150,7 +150,8 @@ object TestJwt {
         kid: String = EC_KID,
         isAnonymous: Boolean? = null,
         fullName: String? = null,
-        privateKey: PrivateKey = ecKeyPair.private
+        privateKey: PrivateKey = ecKeyPair.private,
+        clientId: String? = null
     ): String {
         val headerJson = buildJsonObject {
             put("alg", alg)
@@ -164,6 +165,7 @@ object TestJwt {
             put("sub", sub)
             put("email", email)
             put("exp", exp)
+            if (clientId != null) put("client_id", clientId)
             if (nbf != null) put("nbf", nbf)
             if (isAnonymous != null) put("is_anonymous", isAnonymous)
             if (fullName != null) putJsonObject("user_metadata") { put("full_name", fullName) }

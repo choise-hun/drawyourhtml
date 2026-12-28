@@ -8,9 +8,9 @@
       </trusted-artifacts>
    </configuration>
    <components>
-      <component group="authkit" name="auth-kit-jvm" version="0.1.0">
-         <artifact name="auth-kit-jvm-0.1.0.jar">
-            <sha256 value="e412c4c24c4757174c41b65ca5e5edb857f47c77448089cf6de2c1b761f149c4"/>
+      <component group="authkit" name="auth-kit-jvm" version="0.2.0">
+         <artifact name="auth-kit-jvm-0.2.0.jar">
+            <sha256 value="a7f34a566959300ea9970dad3941d551252301e7c370dbdeffb64087b5cb7518"/>
          </artifact>
       </component>
    </components>
