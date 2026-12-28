@@ -90,7 +90,9 @@ fun Application.module(
         null
     }
 
-    val jwtVerifier: SupabaseJwtVerifier? = authConfig?.let { SupabaseJwtVerifier(it) }
+    val jwtVerifier: SupabaseJwtVerifier? = authConfig?.let {
+        SupabaseJwtVerifier(it.copy(directLoginOnly = true))
+    }
     val userService: UserService? = db?.let { UserService(it, clock) }
     val workspaceService: WorkspaceService? = db?.let { WorkspaceService(it, clock, planLimits) }
     val assetService: AssetService? = db?.let { AssetService(it, clock, planLimits) }

@@ -34,7 +34,7 @@ val hikariVersion = "6.3.3"
 val postgresDriverVersion = "42.7.15"
 
 dependencies {
-    implementation("authkit:auth-kit-jvm:0.1.0")
+    implementation("authkit:auth-kit-jvm:0.2.0")
     implementation("io.ktor:ktor-server-core-jvm:$ktorVersion")
     implementation("io.ktor:ktor-server-netty-jvm:$ktorVersion")
     implementation("io.ktor:ktor-server-websockets-jvm:$ktorVersion")
