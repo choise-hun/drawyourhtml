@@ -1,10 +1,10 @@
 package dyh.routes
 
+import authkit.SupabaseJwtVerifier
 import dyh.api.ServiceUnavailableException
 import dyh.api.receiveBytesLimited
 import dyh.api.receiveJsonLimited
 import dyh.auth.AuthPlugin
-import dyh.auth.SupabaseJwtVerifier
 import dyh.auth.requireAuth
 import dyh.user.UserService
 import dyh.workspace.AssetPutResponse

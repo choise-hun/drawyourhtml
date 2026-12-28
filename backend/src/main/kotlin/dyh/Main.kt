@@ -2,11 +2,11 @@
 // CORS, 커밋된 응답 finish, ContentNegotiation, StatusPages(C8로 재작성), 보안 헤더, 최상위 catch-all 404
 package dyh
 
+import authkit.SupabaseAuthConfig
+import authkit.SupabaseJwtVerifier
 import dyh.api.ApiException
 import dyh.api.NotFoundException
 import dyh.api.respondApiError
-import dyh.auth.SupabaseAuthConfig
-import dyh.auth.SupabaseJwtVerifier
 import dyh.collaboration.CollaborationConfig
 import dyh.collaboration.CollaborationService
 import dyh.collaboration.Realtime

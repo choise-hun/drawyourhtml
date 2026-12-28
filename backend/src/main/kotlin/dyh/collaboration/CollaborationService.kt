@@ -1,11 +1,11 @@
 package dyh.collaboration
 
+import authkit.AuthenticatedUser
 import dyh.api.ApiException
 import dyh.api.Conflict
 import dyh.api.Forbidden
 import dyh.api.ServiceUnavailableException
 import dyh.auth.AuthContext
-import dyh.auth.AuthenticatedUser
 import dyh.db.DatabaseFactory.dbQuery
 import dyh.db.change
 import dyh.db.first

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
+   <configuration>
+      <verify-metadata>false</verify-metadata>
+      <verify-signatures>false</verify-signatures>
+      <trusted-artifacts>
+         <trust group="^(?!authkit$).*$" regex="true"/>
+      </trusted-artifacts>
+   </configuration>
+   <components>
+      <component group="authkit" name="auth-kit-jvm" version="0.1.0">
+         <artifact name="auth-kit-jvm-0.1.0.jar">
+            <sha256 value="e412c4c24c4757174c41b65ca5e5edb857f47c77448089cf6de2c1b761f149c4"/>
+         </artifact>
+      </component>
+   </components>
+</verification-metadata>

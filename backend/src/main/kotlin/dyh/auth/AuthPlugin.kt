@@ -2,6 +2,9 @@
 // 수정: Locales·ProfileService 제거, 검증기·DB 미설정은 401이 아닌 503(C16), JWT/PAT 분기(C9), AuthContext 저장
 package dyh.auth
 
+import authkit.InvalidTokenException
+import authkit.SupabaseJwtVerifier
+import authkit.parseBearer
 import dyh.api.ServiceUnavailableException
 import dyh.api.UnauthorizedException
 import dyh.user.UserService
@@ -66,7 +69,7 @@ val AuthPlugin = createRouteScopedPlugin(
         }
 
         val authHeader = call.request.headers[HttpHeaders.Authorization]
-        val raw = parseBearer(authHeader)
+        val raw = authenticate { parseBearer(authHeader) }
 
         val context = if (raw.startsWith(PatTokens.PREFIX)) {
             if (!acceptPat) throw UnauthorizedException(PAT_NOT_ACCEPTED)
@@ -74,7 +77,7 @@ val AuthPlugin = createRouteScopedPlugin(
         } else {
             if (patOnly) throw UnauthorizedException(PAT_REQUIRED)
             // JWKS HTTP 조회는 검증기 안에서 트랜잭션 밖에 일어난다(불변식 6).
-            val user = verifier.verifyBearerHeader(authHeader)
+            val user = authenticate { verifier.verifyToken(raw) }
             if (persistJwtUser) userService.ensureUser(user)
             else AuthContext(user.id, user.email, user.displayNameHint, AuthKind.JWT, jwtExpiresAtEpochSecond = user.expiresAtEpochSecond)
         }
@@ -82,21 +85,12 @@ val AuthPlugin = createRouteScopedPlugin(
     }
 }
 
-/** `SupabaseJwtVerifier.verifyBearerHeader`와 같은 문구로 헤더 형식만 검사한다(분기 전 원문이 필요). */
-private fun parseBearer(authHeader: String?): String {
-    if (authHeader.isNullOrBlank()) {
-        throw UnauthorizedException("Authorization 헤더가 누락되었습니다.")
+private inline fun <T> authenticate(block: () -> T): T =
+    try {
+        block()
+    } catch (e: InvalidTokenException) {
+        throw UnauthorizedException(requireNotNull(e.message))
     }
-    val prefix = "Bearer "
-    if (!authHeader.startsWith(prefix, ignoreCase = true)) {
-        throw UnauthorizedException("Bearer 토큰 형식이 아닙니다.")
-    }
-    val token = authHeader.substring(prefix.length).trim()
-    if (token.isEmpty()) {
-        throw UnauthorizedException("인증 토큰이 비어 있습니다.")
-    }
-    return token
-}
 
 fun ApplicationCall.requireAuth(): AuthContext =
     attributes.getOrNull(AuthContextKey)
