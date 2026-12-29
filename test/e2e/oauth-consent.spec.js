@@ -156,3 +156,66 @@ test('T4 Google 콜백이 실패해도 코드와 오류 원문을 남기지 않�
     expect(calls).toEqual([]);
   }
 });
+
+const web = 'https://localone.choisehun-service.cloud/login';
+for (const [label, action, query] of [
+  ['허용', 'approve', 'code=private-result&state=xyz'],
+  ['취소', 'deny', 'error=access_denied&state=xyz'],
+  ['기존 동의', null, 'code=private-result&state=xyz'],
+]) {
+  test('AK-8f 웹 복귀 ' + label, async ({ page }) => {
+    const target = web + '?' + query;
+    const calls = await setup(page, (route, history) =>
+      route.fulfill({
+        json: action && history.length === 1 ? { ...details, redirect_uri: web } : { redirect_url: target },
+      }),
+    );
+    await page.goto(path);
+    await expect(page.getByText('kim@example.com')).toBeVisible();
+    expect(calls).toEqual([]);
+    await press(page, '계속하기');
+    if (action) {
+      await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+      await press(page, label);
+    }
+    await expect.poll(() => returned(page)).toBe(target);
+    expect(calls).toEqual(action ? ['GET', action] : ['GET']);
+    await cleared(page);
+  });
+}
+
+for (const [label, result] of [
+  ['다른 호스트', { redirect_url: web.replace('.cloud', '.cloud.invalid') + '?code=x' }],
+  ['경로 추가', { redirect_url: web + '/next?code=x' }],
+  ['HTTP', { ...details, redirect_uri: web.replace('https:', 'http:') }],
+  ['요청에 쿼리 추가', { ...details, redirect_uri: web + '?next=x' }],
+  ['fragment', { redirect_url: web + '?code=x#extra' }],
+  ['중복 코드', { redirect_url: web + '?code=x&code=y' }],
+]) {
+  test('AK-8f 웹 차단 ' + label, async ({ page }) => {
+    const calls = await setup(page, (route) => route.fulfill({ json: result }));
+    await page.goto(path);
+    await press(page, '계속하기');
+    await expect(page.getByText('이동을 중단했어요')).toBeVisible();
+    expect(await returned(page)).toBeUndefined();
+    expect(calls).toEqual(['GET']);
+    await cleared(page);
+  });
+}
+
+for (const [from, to] of [[callback, web], [web, callback]]) {
+  test('AK-8f 첫 동의 후 복귀 주소 교체 차단 ' + from, async ({ page }) => {
+    const calls = await setup(page, (route, history) =>
+      route.fulfill({
+        json: history.length === 1 ? { ...details, redirect_uri: from } : { redirect_url: to + '?code=x' },
+      }),
+    );
+    await page.goto(path);
+    await press(page, '계속하기');
+    await press(page, '허용');
+    await expect(page.getByText('이동을 중단했어요')).toBeVisible();
+    expect(calls).toEqual(['GET', 'approve']);
+    expect(await returned(page)).toBeUndefined();
+    await cleared(page);
+  });
+}
