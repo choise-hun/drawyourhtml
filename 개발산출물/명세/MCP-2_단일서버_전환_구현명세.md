@@ -162,10 +162,10 @@ V4·V6·V7 파일은 **수정하지 않는다**(Flyway 체크섬). 순서:
 첨부 §2 초안을 본문으로 쓰되 아래만 고친다.
 
 1. "기존 프레임 읽기·수정" 5번: `409 REVISION_CONFLICT`이면 `read_frame`부터 다시, `404`면 `list_design_files`로 대상을 다시 확인(C6). `DOCUMENT_REPLACED` 문구 삭제.
-2. "연결 확인"에 한 줄 추가: Antigravity IDE에서는 도구가 `<mcp_servers>`의 `Lazy:` 목록에만 보일 수 있으므로 `call_mcp_tool(ServerName="drawyourhtml", ToolName="list_projects", Arguments={})`로 호출한다(DEF-047 ②의 호출법만 유지, 설정 편집 안내는 없음).
+2. "연결 확인"에 한 줄 추가: Antigravity IDE에서는 도구가 `<mcp_servers>`의 `Lazy:` 목록에만 보일 수 있으므로 `call_mcp_tool(ServerName="drawyourhtml", ToolName="list_projects", Arguments={})`로 호출한다(DEF-047 ②의 호출법 유지).
 3. 게시 4번: "`projectName`은 `intent: "create"`일 때만. 같은 이름이 있어도 새 프로젝트가 생기므로 기존 프로젝트면 `projectId`를 쓴다."
-4. 도구가 보이지 않을 때 안내 문구는 첨부 그대로(앱 → MCP AI 설정 → 등록 → 새로고침/새 대화). 설치·티켓·설정 파일 편집·재시작 절차는 0줄.
-5. 금지 문자열 가드(B15): `dyh_tkt_`, `dyh_ptkt_`, `dyh_ppat_`, `redeem`, `setup-tickets`, `config.toml`, `mcp_config.json`, `curl`, `dyh-<`가 본문에 없어야 한다. (가드레일 문장 "`curl`·PowerShell로 우회하지 않는다"는 남겨야 하므로 `curl` 검사는 "명령 블록 안"으로 한정.)
+4. 2026-12-29 사용자 요청 반영. 미등록·401이면 AI는 앱의 MCP AI 설정과 §5의 클라이언트별 편집 위치(내용 노출 없이 행 번호만 조회) 또는 일반 터미널을 연다. 사용자가 발급·복사·입력·저장·명령 실행을 마치고 클라이언트를 재시작한 뒤 네이티브 `list_projects({})`로 확인한다. AI의 토큰 열람·설정 변경은 금지한다.
+5. B15는 Codex·Cursor·Antigravity 설정 파일명을 §4-4에 따른 클라이언트 표에서만 한 번씩 허용한다. Claude Code는 터미널 방식을 쓴다. 이전 일괄 등록 안내와 직접 편집 명령을 금지한다. 금지 문자열 가드(B15): `dyh_tkt_`, `dyh_ptkt_`, `dyh_ppat_`, `redeem`, `setup-tickets`, `curl`, `dyh-<`가 본문에 없어야 한다. (가드레일 문장 "`curl`·PowerShell로 우회하지 않는다"는 남겨야 하므로 `curl` 검사는 "명령 블록 안"으로 한정.)
 
 ## 5. 화면 계약 — `MCP AI 설정` 창
 

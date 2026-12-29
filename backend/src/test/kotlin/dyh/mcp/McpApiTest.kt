@@ -551,9 +551,23 @@ class McpApiTest {
         )) {
             assertTrue(text.contains(step), step)
         }
-        // B15: 이전 방식(티켓·프로젝트 별칭·설정 파일 편집) 회귀 금지
+        // B15: 파일명은 클라이언트별 열기 안내에만 허용한다.
+        val setup = text.substringAfter("## MCP 인증 설정 지원", "").substringBefore("## 연결 확인")
+        for (rule in listOf(
+            "401", "MCP AI 설정", "사용자가 직접", "토큰 값을 읽거나", "설정 파일을 수정하지 않는다",
+            "행 번호만", "code -g", "Claude Code", "Codex", "Cursor", "Antigravity",
+            "[mcp_servers.drawyourhtml]", "mcpServers", "재시작", "list_projects({})"
+        )) {
+            assertTrue(setup.contains(rule), rule)
+        }
+        for (path in listOf("~/.codex/config.toml", "~/.cursor/mcp.json", "~/.gemini/config/mcp_config.json")) {
+            val name = path.substringAfterLast('/')
+            assertEquals(1, text.lines().count { name in it })
+            assertTrue(setup.lines().any { it.startsWith("| ") && path in it }, path)
+        }
+        // B15: 이전 방식(티켓·프로젝트 별칭·AI의 직접 편집) 회귀 금지
         for (banned in listOf(
-            "dyh_tkt_", "dyh_ptkt_", "dyh_ppat_", "redeem", "setup-tickets", "config.toml", "mcp_config.json", "dyh-<",
+            "dyh_tkt_", "dyh_ptkt_", "dyh_ppat_", "redeem", "setup-tickets", "1줄 등록 명령", "sed -i", "tee -a", "dyh-<",
             "DOCUMENT_REPLACED", "get_project_context"
         )) {
             assertFalse(text.contains(banned), "금지 문자열: $banned")
