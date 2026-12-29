@@ -234,6 +234,68 @@ function candidateName({ id, label }: { id: string; label: string }) {
   return label.startsWith(prefix) ? label : prefix + label;
 }
 
+function ZoomControl({ editor, enabled }: { editor: Editor | null; enabled: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [invalid, setInvalid] = useState(false);
+  const timer = useTimer();
+  const dirty = useRef(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!editing && restoreFocus.current) button.current?.focus();
+    restoreFocus.current = false;
+  }, [editing]);
+  const percent = Math.round((editor?.canvas.getZoom() ?? 1) * 100);
+  const common = { className: 'tb-zoom', 'data-align-group': 'tbRow:center-y@1150' };
+  function finish(input: HTMLInputElement, enter: boolean) {
+    if (dirty.current) {
+      const match = /^(\d+)%?$/.exec(input.value.trim());
+      const n = Number(match?.[1]);
+      if (!match || n < 10 || n > 400) {
+        setInvalid(true);
+        if (enter) return;
+        timer.set(() => setInvalid(false), 3000);
+      } else {
+        editor?.zoomAt(n / 100);
+        setInvalid(false);
+      }
+    }
+    dirty.current = false;
+    setEditing(false);
+    restoreFocus.current = enter;
+  }
+  return <>
+    {editing && enabled ? (
+      <input {...common} aria-label="배율 (%)" inputMode="numeric" autoFocus
+        defaultValue={percent + '%'} aria-invalid={invalid}
+        onFocus={ev => ev.currentTarget.select()}
+        onChange={() => { dirty.current = true; setInvalid(false); }}
+        onBlur={ev => finish(ev.currentTarget, false)}
+        onKeyDown={ev => {
+          ev.stopPropagation();
+          if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
+          if (ev.key === 'Escape' || ev.key === 'Enter') {
+            ev.preventDefault();
+            if (ev.key === 'Escape') {
+              dirty.current = false;
+              setInvalid(false);
+            }
+            finish(ev.currentTarget, true);
+          }
+        }} />
+    ) : (
+      <button {...common} ref={button} title="배율 직접 입력" disabled={!enabled}
+        onKeyDown={ev => {
+          if (ev.key === 'Escape' && editor?.tool === 'zoom') editor.setTool('select');
+        }}
+        onClick={() => { timer.clear(); setInvalid(false); dirty.current = false; setEditing(true); }}>
+        <output>{editor?.board ? percent + '%' : '—'}</output>
+      </button>
+    )}
+    {invalid && <span role="alert" className="zoom-error">10~400 사이의 정수를 입력하세요</span>}
+  </>;
+}
+
 export function App() {
   const [invite, setInvite] = useState<InviteLink | null>(readInvite);
   const [inviteFailed, setInviteFailed] = useState(false);
@@ -711,6 +773,7 @@ export function App() {
           viewState: () => ({
             mode: e.readonly ? 'preview' : 'edit',
             zoom: e.canvas.getZoom(),
+            offset: e.canvas.viewportTransform.slice(4),
             undo: e.canUndo,
             // 미리보기 맞춤 완료: 캔버스가 무대 크기로 바뀐 뒤 아트보드가 가운데(패널 접힘 → ResizeObserver 재맞춤 이후)
             centered:
@@ -1871,6 +1934,13 @@ export function App() {
   const retryPage = !nonEditor && s?.status === 'error' ? stuckPage : null;
   // F6-2: 이력 패널은 클라우드 프로젝트·편집 모드에서만. 미리보기 중에는 내보내기·가져오기·놓기를 막는다.
   const historyView = s?.historyView ?? null;
+  const zoomLoading = viewLocked || !!s?.opening || collaborationBlocked;
+  const zoomEnabled = !!board && !zoomLoading && !previewing && !historyView && !compare;
+  useLayoutEffect(() => {
+    if (!e) return;
+    e.viewLoading = zoomLoading;
+    e.readonlyPreview = previewing || !!historyView || !!compare;
+  }, [e, zoomLoading, previewing, historyView, compare]);
   const cloudState = s?.cloud && active ? s.cloud.sync.status(active.id, s.doc?.documentId) : 'local';
   const historyShown = history && !collaborationBlocked && !nonEditor && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
   const exportOff = collaborationBlocked || !board || busy || saving || !!switching || !!compare || !!historyView;
@@ -2114,9 +2184,7 @@ export function App() {
           )}
           {!nonEditor && !collaborationBlocked && s && (s.status !== 'off' || s.readOnlyProject) && saveBadge(s)}
           {!nonEditor && (
-            <output className="tb-zoom" data-align-group="tbRow:center-y@1150">
-              {Math.round((e?.canvas.getZoom() || 1) * 100)}%
-            </output>
+            <ZoomControl key={String(zoomEnabled)} editor={zoomLoading ? null : e} enabled={zoomEnabled} />
           )}
           {auth.current && (
             <AccountControl
@@ -2660,6 +2728,7 @@ export function App() {
             {!previewing && (
               <nav role="toolbar" aria-label="편집 도구">
                 <button
+                  data-align-group="editTools:center-y@1150"
                   aria-label="선택"
                   title="선택 (V)"
                   aria-pressed={e?.tool === 'select'}
@@ -2671,6 +2740,7 @@ export function App() {
                   V
                 </button>
                 <button
+                  data-align-group="editTools:center-y@1150"
                   aria-label="마스킹"
                   title="마스킹 (M)"
                   disabled={s?.readOnlyProject}
@@ -2683,6 +2753,7 @@ export function App() {
                   M
                 </button>
                 <button
+                  data-align-group="editTools:center-y@1150"
                   aria-label="이동"
                   title="이동 (Space)"
                   aria-pressed={e?.tool === 'pan'}
@@ -2693,6 +2764,23 @@ export function App() {
                   </svg>
                 </button>
                 <button
+                  data-align-group="editTools:center-y@1150"
+                  aria-label="돋보기"
+                  title="좌클릭 확대 · 우클릭 축소"
+                  disabled={!zoomEnabled}
+                  aria-pressed={e?.tool === 'zoom'}
+                  onClick={ev => {
+                    e?.setTool('zoom');
+                    if (ev.detail) ev.currentTarget.blur();
+                  }}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24">
+                    <path d="M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6M7 10h6M10 7v6" />
+                  </svg>
+                  돋보기
+                </button>
+                <button
+                  data-align-group="editTools:center-y@1150"
                   aria-label="맨 앞으로"
                   title="맨 앞으로"
                   disabled={s?.readOnlyProject || !e?.ids.length}
@@ -2703,6 +2791,7 @@ export function App() {
                   </svg>
                 </button>
                 <button
+                  data-align-group="editTools:center-y@1150"
                   aria-label="실행 취소"
                   disabled={!e?.canUndo}
                   onClick={() => e?.undo()}
@@ -2710,13 +2799,14 @@ export function App() {
                   ↶
                 </button>
                 <button
+                  data-align-group="editTools:center-y@1150"
                   aria-label="다시 실행"
                   disabled={!e?.canRedo}
                   onClick={() => e?.undo(true)}
                 >
                   ↷
                 </button>
-                <button onClick={() => e?.fit()}>폭 맞춤</button>
+                <button data-align-group="editTools:center-y@1150" disabled={!board || zoomLoading} onClick={() => e?.fit()}>폭 맞춤</button>
               </nav>
             )}
           </section>
