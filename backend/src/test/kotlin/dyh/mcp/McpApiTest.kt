@@ -560,6 +560,19 @@ class McpApiTest {
         )) {
             assertTrue(setup.contains(rule), rule)
         }
+        for (step in listOf("⌘F", "Ctrl+F", "Esc", "빈 프롬프트", "포커스", "클립보드", "준비하지 못한")) {
+            assertTrue(setup.contains(step), step)
+        }
+        val locations = mapOf(
+            "Codex" to listOf("~/.codex/config.toml", "`mcp_servers.drawyourhtml`"),
+            "Cursor" to listOf("~/.cursor/mcp.json", "`mcpServers`", "`drawyourhtml`"),
+            "Claude Code" to listOf("새 터미널", "claude mcp add"),
+            "Antigravity" to listOf("새 터미널", "agy mcp add", "~/.gemini/config/mcp_config.json", "`mcpServers`", "`drawyourhtml`")
+        )
+        for ((client, terms) in locations) {
+            val row = setup.lines().single { it.startsWith("| $client |") }
+            terms.forEach { assertTrue(it in row, "$client: $it") }
+        }
         for (path in listOf("~/.codex/config.toml", "~/.cursor/mcp.json", "~/.gemini/config/mcp_config.json")) {
             val name = path.substringAfterLast('/')
             assertEquals(1, text.lines().count { name in it })
