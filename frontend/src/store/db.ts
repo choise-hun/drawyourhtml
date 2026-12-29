@@ -6,7 +6,7 @@ import type { FrameAction } from '../import/spec';
 import type { PartSummary } from '../cloud/api';
 
 export const DB_NAME = 'drawyourhtml_v1';
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 /** 로그아웃 뒤 이 기기의 클라우드 사본 보관 기간(F5-3 B2·E2) */
 export const HIDDEN_KEEP_MS = 7 * 24 * 3600 * 1000;
 /** v1 작업 공간을 옮긴 문서의 고정 식별자(R9) */
@@ -240,6 +240,7 @@ export class Store {
             keyPath: ['projectId', 'documentId', 'variantId', 'stateId'],
           })
           .createIndex('projectId', 'projectId', { unique: false });
+      if (event.oldVersion >= 4) return;
       db.createObjectStore('documents', { keyPath: ['projectId', 'documentId'] })
         .createIndex('projectId', 'projectId');
       if (event.oldVersion) migrateDocuments(req.transaction!);

@@ -1978,3 +1978,18 @@ aside.history {
 }
 .collaboration-offline h2, .collaboration-offline p { margin: 0; }
 .collaboration-band { justify-content: space-between; }
+nav.drawing-tools {
+  bottom: 68px;
+  width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.drawing-tools button {
+  padding-inline: 4px;
+}
+.drawing-tools span {
+  padding-inline: 6px;
+  color: var(--strong);
+  white-space: nowrap;
+}

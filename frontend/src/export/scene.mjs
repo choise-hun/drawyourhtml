@@ -94,7 +94,7 @@ export function toScene(nodes, meta) {
         }
       : {}),
     nodes: nodes.map(
-      ({ id, kind, name, origin, source, bbox, style, text, icons, groupId }, z) => {
+      ({ id, kind, name, origin, source, bbox, style, text, icons, groupId, drawing }, z) => {
         const prior = original.get(id);
         const children = ['group', 'button', 'input'].includes(kind)
           ? [
@@ -131,6 +131,7 @@ export function toScene(nodes, meta) {
           z,
           style,
           text,
+          ...(drawing ? { drawing } : {}),
           children,
           groupId: groupId ?? null,
           change,

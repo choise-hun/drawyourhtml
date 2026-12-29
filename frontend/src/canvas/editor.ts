@@ -1,5 +1,6 @@
 import {
   Canvas,
+  Rect,
   Point,
   FabricImage,
   Textbox,
@@ -8,6 +9,7 @@ import {
   type FabricObject,
 } from 'fabric';
 import { AligningGuidelines } from './aligning.mjs';
+import { makeLeaf, erased, fitText, type DrawTool } from './drawing';
 import { objectFor, setBackdrop } from './objects';
 import { blurBackdrop, glassKey } from './glass.mjs';
 import { alignBoxes, type AlignMode } from './align.mjs';
@@ -35,7 +37,7 @@ export class Editor {
   canvas: Canvas;
   board?: Board;
   nodes: Leaf[] = [];
-  tool: 'select' | 'mask' | 'pan' | 'zoom' = 'select';
+  tool: 'select' | 'mask' | 'pan' | 'zoom' | 'draw' = 'select';
   viewLoading = false;
   readonlyPreview = false;
   /** 전환·문서 교체 중 편집 잠금(F4-2 §2.3). 잠긴 동안 리프 변경·실행 취소·단축키를 받지 않는다. */
@@ -89,6 +91,7 @@ export class Editor {
       selectionKey: 'shiftKey',
       stopContextMenu: false,
     }));
+    this.bindDrawing();
     this.observer = new ResizeObserver(() => {
       c.setDimensions({ width: host.clientWidth, height: host.clientHeight });
       // 미리보기는 패널이 접혀 무대 크기가 바뀌므로 다시 가운데 맞춘다. 편집 복귀 직후 한 번도 맞춘다.
@@ -176,6 +179,10 @@ export class Editor {
         return;
       }
       const n = this.active;
+      if (n?.text && (n.drawing || n.origin === 'drawn')) {
+        this.write(n,true);
+        return;
+      }
       if (target && !(target instanceof Textbox) && n?.text) {
         const pos = new Point(n.bbox.x, n.bbox.y).transform(
           c.viewportTransform
@@ -352,6 +359,7 @@ export class Editor {
     past: Leaf[][],
     future: Leaf[][]
   ) {
+    this.cancelDrawing();
     this.epoch++;
     this.board = board;
     this.past = past;
@@ -378,6 +386,7 @@ export class Editor {
   }
   /** 빈 편집기로 되돌린다(보드 없는 프로젝트로 전환할 때). */
   clear() {
+    this.cancelDrawing();
     this.epoch++;
     this.board = undefined;
     this.past = [];
@@ -492,6 +501,13 @@ export class Editor {
       if (entry?.node !== node) {
         if (entry) c.remove(entry.object);
         entry = { node, object: objectFor(node, this.backdropFor(node)) };
+        if (this.board && (node.drawing || node.origin === 'drawn' && node.kind !== 'mask')) {
+          const { width, height } = this.board.artboard;
+          entry.object.clipPath = new Rect({
+            absolutePositioned: true, originX: 'left', originY: 'top',
+            left: 0, top: 0, width, height, strokeWidth: 0,
+          });
+        }
         this.rendered.set(node.id, entry);
         c.add(entry.object);
       }
@@ -569,6 +585,7 @@ export class Editor {
    * Fabric이 이어서 쓰다 예외를 내므로, 이벤트 없이 끝낸 뒤 한 번만 기록한다.
    */
   finishText() {
+    this.writing?.blur();
     const active = this.canvas.getActiveObject();
     if (!(active instanceof Textbox) || !active.isEditing) return;
     active.exitEditingImpl();
@@ -625,7 +642,16 @@ export class Editor {
   }
   update(id: string, patch: Partial<Leaf>) {
     this.commit(
-      this.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)),
+      this.nodes.map(n => {
+        if (n.id !== id) return n;
+        const next = {...n,...patch};
+        if (next.drawing?.type === 'textBox') {
+          if (patch.bbox && patch.bbox.h !== n.bbox.h)
+            next.drawing = {...next.drawing,minHeight:patch.bbox.h};
+          return fitText(next);
+        }
+        return patch.text && n.origin === 'drawn' ? fitText(next) : next;
+      }),
       [id]
     );
   }
@@ -704,7 +730,7 @@ export class Editor {
         const b = obj.getBoundingRect();
         // Compare with the untouched object: a text glyph run may sit inside its box.
         const o = objectFor(n).getBoundingRect();
-        return {
+        const next = {
           ...n,
           bbox: {
             ...n.bbox,
@@ -714,6 +740,12 @@ export class Editor {
             h: Math.max(1, (n.bbox.h * b.height) / o.height),
           },
         };
+        if (next.drawing?.type === 'textBox') {
+          if (Math.abs(next.bbox.h-n.bbox.h) > 0.01)
+            next.drawing = {...next.drawing,minHeight:next.bbox.h};
+          return fitText(next);
+        }
+        return next;
       }),
       ids
     );
@@ -730,7 +762,152 @@ export class Editor {
       this.onChange?.();
     }
   }
+  drawTool: DrawTool = 'rect';
+  private drawingEnabled = false;
+  private gesture?: { pointer: number; path: Point[]; shift: boolean };
+  private writing?: HTMLTextAreaElement;
+
+  allowDrawing(enabled: boolean) {
+    this.drawingEnabled = enabled;
+    if (!enabled) {
+      this.cancelDrawing();
+      if (this.tool === 'draw') this.setTool('select');
+    }
+  }
+  chooseDrawing(tool: DrawTool) {
+    if (!this.drawingEnabled) return;
+    this.cancelDrawing();
+    this.drawTool = tool;
+    this.setTool('draw');
+  }
+  private cancelDrawing() {
+    const active = this.gesture;
+    this.gesture = undefined;
+    if (active) {
+      const el = this.canvas.wrapperEl;
+      if (el.hasPointerCapture(active.pointer)) el.releasePointerCapture(active.pointer);
+      this.canvas.requestRenderAll();
+    }
+    const input = this.writing;
+    this.writing = undefined;
+    input?.remove();
+    return !!active || !!input;
+  }
+  private write(n: Leaf, existing = false) {
+    if (!this.drawingEnabled || !n.text) return;
+    const epoch = this.epoch;
+    const c = this.canvas;
+    const z = c.getZoom();
+    const p = new Point(n.bbox.x,n.bbox.y).transform(c.viewportTransform);
+    const input = this.writing = document.createElement('textarea');
+    input.className = 'inline-edit';
+    input.setAttribute('aria-label','글 입력');
+    input.value = n.text.content;
+    input.wrap = n.drawing ? 'soft' : 'off';
+    Object.assign(input.style, { left:p.x+'px', top:p.y+'px', fontSize:n.text.fontSize*z+'px',
+      width: Math.max(64,n.bbox.w*z)+'px', minHeight:Math.max(48,n.bbox.h*z)+'px' });
+    input.oninput = () => {
+      if (!n.drawing) {
+        input.style.width = '64px';
+        input.style.width = Math.max(64,input.scrollWidth+6)+'px';
+      }
+      input.style.height = 'auto';
+      input.style.height = input.scrollHeight+6+'px';
+    };
+    input.onkeydown = event => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        this.cancelDrawing();
+      } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        input.blur();
+      }
+    };
+    input.onblur = () => {
+      if (this.writing !== input) return;
+      this.cancelDrawing();
+      if (this.epoch !== epoch || !this.drawingEnabled || !input.value.trim() ||
+          input.value === n.text!.content) return;
+      const next = fitText({...n,text:{...n.text!,content:input.value}});
+      if (existing) this.update(n.id,next);
+      else this.insert([next]);
+    };
+    c.wrapperEl.append(input);
+    input.focus();
+  }
+  private bindDrawing() {
+    const c = this.canvas, el = c.wrapperEl;
+    // 캡처 단계에서 처리해 Fabric이 아래 리프의 이동을 시작하지 않게 한다.
+    const options = { capture:true, signal:this.events.signal };
+    const sample = (ev: PointerEvent) => this.scenePoint(ev.clientX,ev.clientY);
+    el.addEventListener('pointerdown', ev => {
+      if (this.tool !== 'draw' || this.space || ev.target === this.writing) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (this.writing) { this.writing.blur(); return; }
+      if (!this.drawingEnabled || this.locked || !this.board || !ev.isPrimary || ev.button !== 0) return;
+      const p = sample(ev);
+      const {width,height} = this.board.artboard;
+      if (p.x < 0 || p.y < 0 || p.x >= width || p.y >= height) return;
+      el.setPointerCapture(ev.pointerId);
+      this.gesture = { pointer:ev.pointerId, path:[p], shift:ev.shiftKey };
+    },options);
+    const move = (ev:PointerEvent) => {
+      const g = this.gesture;
+      if (!g || g.pointer !== ev.pointerId || !this.board) return;
+      const {width,height} = this.board.artboard;
+      const p = sample(ev);
+      p.x = Math.max(0,Math.min(width,p.x));
+      p.y = Math.max(0,Math.min(height,p.y));
+      if (!p.eq(g.path[g.path.length-1])) {
+        if (g.path.length > 1 && !['pen','highlighter','erase'].includes(this.drawTool)) g.path.pop();
+        g.path.push(p);
+      }
+      g.shift = ev.shiftKey;
+      c.requestRenderAll();
+      return g;
+    };
+    el.addEventListener('pointermove',move,options);
+    el.addEventListener('pointerup', ev => {
+      const g = move(ev);
+      if (!g) return;
+      this.cancelDrawing();
+      if (!this.drawingEnabled || this.locked || this.readonly || this.tool !== 'draw') return;
+      const tool = this.drawTool;
+      if (tool === 'erase') {
+        const next = this.nodes.filter(n => !erased(n,g.path));
+        if (next.length !== this.nodes.length) this.commit(next,[]);
+        return;
+      }
+      const leaf = makeLeaf(tool,g.path,g.shift);
+      if (!leaf) return;
+      if (leaf.text) this.write(leaf);
+      else if (tool === 'pen' || tool === 'highlighter') this.commit([...this.nodes,leaf],[leaf.id]);
+      else this.insert([leaf]);
+    },options);
+    for (const type of ['lostpointercapture','pointercancel'] as const)
+      el.addEventListener(type, ev => {
+        if (this.gesture?.pointer === ev.pointerId) this.cancelDrawing();
+      },options);
+    c.on('after:render',({ctx})=>{
+      const g = this.gesture;
+      if (!g) return;
+      const leaf = makeLeaf(this.drawTool,g.path,g.shift);
+      if (!leaf || this.drawTool === 'text') return;
+      ctx.save();
+      ctx.transform(...c.viewportTransform);
+      if (this.board) {
+        ctx.beginPath();
+        ctx.rect(0,0,this.board.artboard.width,this.board.artboard.height);
+        ctx.clip();
+      }
+      objectFor(leaf).render(ctx);
+      ctx.restore();
+    });
+  }
   setTool(tool: Editor['tool']) {
+    if (this.locked || this.readonly || this.space || tool !== this.tool) this.cancelDrawing();
     this.start = undefined;
     this.end = undefined;
     if (this.tool !== tool) this.pan = undefined;
@@ -739,7 +916,7 @@ export class Editor {
       tool !== 'select' || this.space || this.locked || this.readonly;
     this.canvas.selection = !this.canvas.skipTargetFind;
     this.canvas.defaultCursor =
-      tool === 'mask'
+      tool === 'mask' || tool === 'draw'
         ? 'crosshair'
         : tool === 'pan' || this.space
           ? 'grab'
@@ -786,7 +963,8 @@ export class Editor {
       return;
     const key = e.key.toLowerCase(),
       mod = e.ctrlKey || e.metaKey;
-    if (key === 'escape' && this.tool === 'zoom') {
+    if (key === 'escape' && this.tool === 'draw' && this.cancelDrawing()) return;
+    if (key === 'escape' && (this.tool === 'zoom' || this.tool === 'draw')) {
       this.setTool('select');
       return;
     }
@@ -810,6 +988,16 @@ export class Editor {
     const ids = this.ids;
     if (!ids.length) return;
     const selected = (n: Leaf) => ids.includes(n.id);
+    if (mod && key === 'd' && this.drawingEnabled) {
+      const chosen = this.nodes.filter(selected);
+      if (!chosen.every(n => n.drawing || n.origin === 'drawn' && ['box','text'].includes(n.kind))) return;
+      e.preventDefault();
+      const copies = chosen.map(({groupId, ...n}) => ({
+        ...n,id:crypto.randomUUID(),bbox:{...n.bbox,x:n.bbox.x+10,y:n.bbox.y+10},
+      }));
+      this.insert(copies);
+      return;
+    }
     if (mod && key === 'g') {
       // 브라우저 '다음 찾기'(Ctrl+G)를 막는다.
       e.preventDefault();
@@ -853,6 +1041,7 @@ export class Editor {
     }
   };
   dispose() {
+    this.cancelDrawing();
     this.events.abort();
     this.guides.dispose();
     this.observer.disconnect();

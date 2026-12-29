@@ -286,3 +286,20 @@ test('U5: readAsset은 정상 WebP/PNG/SVG를 복원하고 잘못된 MIME·초�
     /해석하지 못했어요/
   );
 });
+
+test('EDIT-2 V5 그리기 왕복 및 잘못된 점 거부', async () => {
+  const { fromServerContent, toServerContent } = await load();
+  const data = structuredClone(require('../backend/src/test/resources/edit-drawing.json'));
+  const read = () => fromServerContent(data, async () => BG, new AbortController().signal);
+  assert.deepEqual(toServerContent(await read(), () => data.board.backgroundAsset), data);
+  const local = await read();
+  assert.throws(() => toServerContent(local, () => data.board.backgroundAsset, false), /drawingVersion/);
+  assert.equal(toServerContent({...local,nodes:[]}, () => data.board.backgroundAsset, true).drawingVersion, 1);
+  data.drawingVersion = 2;
+  await assert.rejects(read(), /drawingVersion/);
+  delete data.drawingVersion;
+  await assert.rejects(read(), /drawingVersion/);
+  data.drawingVersion = 1;
+  data.nodes[0].drawing.points = [[2, 0]];
+  await assert.rejects(read(), /drawing/);
+});

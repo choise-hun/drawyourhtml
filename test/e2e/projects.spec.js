@@ -258,7 +258,7 @@ function dump(p) {
 }
 const frameOf = (d, v, s) => d.frames.find((f) => f.variantId === v && f.stateId === s);
 
-test('S1 실제 v1 DB를 v4로 한 번만 이관하고, 이관 중단 시 v1 원본을 보존한 채 다음 열기에서 재시도한다', async ({ page }) => {
+test('S1 실제 v1 DB를 v5로 한 번만 이관하고, 이관 중단 시 v1 원본을 보존한 채 다음 열기에서 재시도한다', async ({ page }) => {
   // v1 레코드에 넣을 실제 직렬화 보드: 지금 앱에서 가져와 수정·저장한 프레임을 쓴다.
   await upload(page);
   await page.locator('.layer').last().click();
@@ -350,7 +350,7 @@ test('S1 실제 v1 DB를 v4로 한 번만 이관하고, 이관 중단 시 v1 원
   });
   await expect(page.locator('.frames')).toHaveCount(0); // 일반 HTML은 전환 줄 없음
   d = await dump(page);
-  expect(d.version).toBe(4); // F8-2: v1 프레임 이관과 파일 목록 등록을 같은 업그레이드에서 수행한다.
+  expect(d.version).toBe(5); // F8-2: v1 프레임 이관과 파일 목록 등록을 같은 업그레이드에서 수행한다.
   expect(d.projects.map((x) => [x.id, x.updatedAt])).toEqual([['p1', 2000], ['p2', 1500], ['p3', 1200]]);
   expect(d.parts.map((x) => x.id)).toEqual(['part1']);
   expect(d.workspaces).toEqual([
@@ -365,7 +365,7 @@ test('S1 실제 v1 DB를 v4로 한 번만 이관하고, 이관 중단 시 v1 원
   expect(p1.nodes[0].x).toBeCloseTo(40, 0);
   expect(p2).toMatchObject({ board: null, nodes: [], groups: [], revision: 0, updatedAt: 1500 });
 
-  // v4 재열기는 이관을 반복하지 않는다(같은 레코드 그대로).
+  // v5 재열기는 이관을 반복하지 않는다(같은 레코드 그대로).
   await page.reload();
   await idle(page);
   expect(await dump(page)).toEqual(d);
@@ -755,7 +755,7 @@ test('F8-2 v3 파일과 대기 작업을 보존하고 파일 추가·저장 실�
     db.close();
     return { version: db.version, ...result };
   }, { name: DB, stores: ['projects', 'documents', ...Object.keys(v3)] });
-  expect(migrated.version).toBe(4);
+  expect(migrated.version).toBe(5);
   for (const [store, rows] of Object.entries(v3)) {
     expect(migrated[store]).toHaveLength(rows.length);
     expect(migrated[store]).toEqual(expect.arrayContaining(rows));

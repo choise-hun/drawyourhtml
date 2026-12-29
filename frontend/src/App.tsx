@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useReducer, useCallback, useLayoutEffect, useMemo } from 'react';
+import { drawNames, type DrawTool } from './canvas/drawing';
 import { Editor } from './canvas/editor';
 import { download, sceneFor, type ExportFrame } from './export/download';
 import { Inspector } from './Inspector';
@@ -1942,6 +1943,11 @@ export function App() {
     e.readonlyPreview = previewing || !!historyView || !!compare;
   }, [e, zoomLoading, previewing, historyView, compare]);
   const cloudState = s?.cloud && active ? s.cloud.sync.status(active.id, s.doc?.documentId) : 'local';
+  const drawEnabled = zoomEnabled && !s?.readOnlyProject && (!active || !s?.linkOf(active.id) ||
+    (s.cloud?.user.drawingVersion === 1 && !['offline','conflict','expired','error'].includes(cloudState)));
+  useLayoutEffect(() => {
+    if (e) e.allowDrawing(drawEnabled);
+  }, [e, drawEnabled]);
   const historyShown = history && !collaborationBlocked && !nonEditor && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
   const exportOff = collaborationBlocked || !board || busy || saving || !!switching || !!compare || !!historyView;
   const shownAsk = nameAsk && nameAsk.account === account ? nameAsk : null;
@@ -2725,8 +2731,17 @@ export function App() {
                 )}
               </div>
             )}
+            {!previewing && e?.tool === 'draw' && drawEnabled && (
+                <nav className="drawing-tools" role="toolbar" aria-label="시안에 추가" data-align-group="drawBars:center-x@1150">
+                  <span>시안에 추가</span>
+                  {(Object.keys(drawNames) as DrawTool[]).map(tool =>
+                    <button key={tool} data-align-group="drawTools:center-y@1150"
+                      title={drawNames[tool]} aria-pressed={e.drawTool === tool}
+                      onClick={() => e.chooseDrawing(tool)}>{drawNames[tool]}</button>)}
+                </nav>
+            )}
             {!previewing && (
-              <nav role="toolbar" aria-label="편집 도구">
+              <nav role="toolbar" aria-label="편집 도구" data-align-group={e?.tool === 'draw' ? 'drawBars:center-x@1150' : undefined}>
                 <button
                   data-align-group="editTools:center-y@1150"
                   aria-label="선택"
@@ -2779,6 +2794,10 @@ export function App() {
                   </svg>
                   돋보기
                 </button>
+                <button data-align-group="editTools:center-y@1150" aria-label="그리기"
+                  title={drawEnabled ? '시안에 추가' : '편집 가능한 시안과 그리기를 지원하는 저장소가 필요해요'}
+                  disabled={!drawEnabled} aria-pressed={e?.tool === 'draw'}
+                  onClick={() => e?.chooseDrawing('rect')}>그리기</button>
                 <button
                   data-align-group="editTools:center-y@1150"
                   aria-label="맨 앞으로"

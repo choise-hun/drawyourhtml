@@ -84,7 +84,8 @@ export function describe(err: unknown, projectName = ''): string {
     case 'QUOTA_EXCEEDED':
       return `저장 공간 한도를 넘었어요(사용 ${((d.usedBytes ?? 0) / MB).toFixed(1)} MB / 한도 ${((d.limitBytes ?? 0) / MB).toFixed(1)} MB).`;
     case 'PAYLOAD_TOO_LARGE':
-      return projectName ? `'${projectName}'은 너무 커서 올리지 못했어요.` : '너무 커서 올리지 못했어요.';
+      return (projectName ? `'${projectName}'은 너무 커서 올리지 못했어요.` : '너무 커서 올리지 못했어요.') +
+        ' 이미지나 획을 줄인 뒤 다시 저장해 주세요.';
     case 'OWNER_ONLY':
       return '소유자만 삭제할 수 있어요.';
     case 'READ_ONLY':
@@ -593,7 +594,7 @@ export class CloudSync {
           variants: meta.variants,
           frames: frames.map((f) => ({
             variantId: f.variantId, stateId: f.stateId, label: f.label, kind: f.kind,
-            baseStateId: f.baseStateId, actions: f.actions, content: toServerContent(f, ref),
+            baseStateId: f.baseStateId, actions: f.actions, content: toServerContent(f, ref, this.user.drawingVersion === 1 && f.nodes.some(n => !!n.drawing)),
           })),
         }),
         localRevisions: Object.fromEntries(frames.map((f) => [frameKeyString(f), f.revision])),
@@ -662,7 +663,7 @@ export class CloudSync {
           kind: f.kind,
           baseStateId: f.baseStateId,
           actions: f.actions,
-          content: toServerContent(f, ref),
+          content: toServerContent(f, ref, this.user.drawingVersion === 1 && f.nodes.some(n => !!n.drawing)),
         })),
       };
       while (true) {
@@ -714,7 +715,7 @@ export class CloudSync {
             saveId,
             baseRevision: rec.serverRevision,
             localRevision: f.revision,
-            body: JSON.stringify({ baseRevision: rec.serverRevision, saveId, content: toServerContent(f, ref) }),
+            body: JSON.stringify({ baseRevision: rec.serverRevision, saveId, content: toServerContent(f, ref, this.user.drawingVersion === 1) }),
           };
           if (!(await this.store.setPending(skey, next, f.revision, signal))) continue; // 그 사이 로컬 저장됨
           pending = next;
@@ -818,6 +819,8 @@ export class CloudSync {
         await this.updateOps(pid, (ops) => void delete ops[id]);
         return;
       }
+      if (this.user.drawingVersion !== 1 && part.nodes.some(n => n.drawing))
+        throw new Error('그리기 파츠는 서버 업데이트 후 저장해 주세요.');
       const ref = await this.upAssets(pid, [part.thumbnailDataUrl, ...leafDataUrls(part.nodes)], signal);
       const text = JSON.stringify({
         name: part.name,
@@ -1422,7 +1425,7 @@ export class CloudSync {
         saveId,
         baseRevision: frame.revision,
         localRevision: local.revision,
-        body: JSON.stringify({ baseRevision: frame.revision, saveId, content: toServerContent(local, ref) }),
+        body: JSON.stringify({ baseRevision: frame.revision, saveId, content: toServerContent(local, ref, this.user.drawingVersion === 1) }),
       };
       const ok = await this.store.atomic(
         pid,

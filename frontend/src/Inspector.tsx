@@ -1,3 +1,4 @@
+import { makeLeaf } from './canvas/drawing';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from './canvas/editor';
 import type { Glass, Leaf, Paint, TypeStyle } from './model';
@@ -246,6 +247,17 @@ export function Inspector({ editor }: { editor: Editor | null }) {
           k === 'w' || k === 'h' ? 1 : undefined
         )
       )}
+      {(n.drawing?.type === 'line' || n.drawing?.type === 'arrow') &&
+        n.drawing.points.map(([x,y],i) => (['x','y'] as const).map(axis =>
+          numeric((i ? '끝점 ' : '시작점 ') + axis.toUpperCase(),
+            axis === 'x' ? n.bbox.x+x*n.bbox.w : n.bbox.y+y*n.bbox.h, v => {
+              const d = n.drawing;
+              if (d?.type !== 'line' && d?.type !== 'arrow') return;
+              const points = d.points.map(([u,t])=>({x:n.bbox.x+u*n.bbox.w,y:n.bbox.y+t*n.bbox.h}));
+              points[i][axis] = v;
+              const shape = makeLeaf(d.type,points,false,n.style.strokeWidth);
+              if (shape) editor.update(n.id,{drawing:shape.drawing,bbox:shape.bbox});
+            })))}
       <h2>외형·채우기</h2>
       {numeric('곡률', n.style.radius, (v) => paint({ radius: v }), 0)}
       {numeric('투명도', n.style.opacity, (v) => paint({ opacity: v }), 0, 1)}
@@ -254,7 +266,12 @@ export function Inspector({ editor }: { editor: Editor | null }) {
             paint({ glass: { ...n.style.glass!, tint: v } })
           )
         : picker('배경색', n.style.fill, (v) => paint({ fill: v }))}
-      {GLASS_KINDS.includes(n.kind) && <Material editor={editor} n={n} />}
+      {(n.origin === 'drawn' || n.drawing) && n.style.fill &&
+        <button onClick={() => paint({fill:null})}>채움 없음</button>}
+      {n.drawing?.type === 'textBox' && numeric('안쪽 여백',n.drawing.padding,v => {
+        if (n.drawing?.type === 'textBox') editor.update(n.id,{drawing:{...n.drawing,padding:v}});
+      },0)}
+      {!n.drawing && GLASS_KINDS.includes(n.kind) && <Material editor={editor} n={n} />}
       <h2>외곽선</h2>
       {picker('테두리 색', n.style.stroke, (v) => paint({ stroke: v }))}
       {numeric(
@@ -266,6 +283,8 @@ export function Inspector({ editor }: { editor: Editor | null }) {
       {n.text && (
         <>
           <h2>글자</h2>
+          {(n.drawing || n.origin === 'drawn') &&
+            <label>글꼴<input value={n.text.fontFamily} onChange={e => text({fontFamily:e.target.value})} /></label>}
           <label>
             내용
             <input
