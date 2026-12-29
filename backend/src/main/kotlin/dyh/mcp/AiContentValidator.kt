@@ -52,6 +52,9 @@ object AiContentValidator {
             .mapNotNull { it as? JsonObject }
             .associateBy { (it["id"] as? JsonPrimitive)?.content }
         val nodes = content.getValue("nodes").jsonArray
+        fun drawings(items: JsonArray) = items.filter { "drawing" in it.jsonObject }
+        if (drawings(nodes) != drawings(stored.getValue("nodes").jsonArray))
+            rule("$ROOT.nodes", "그리기 요소는 원형을 유지해야 해요")
         val seen = HashSet<String>()
         nodes.forEachIndexed { i, e ->
             val at = "$ROOT.nodes[$i]"

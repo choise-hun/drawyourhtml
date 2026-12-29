@@ -47,12 +47,67 @@ object FrameContent {
         return REF.matchEntire(p.content)?.groupValues?.get(1) ?: rule(path, "sha256 참조 형식이 아닙니다")
     }
 
+    private fun hasDrawing(items: JsonArray) = items.any { it is JsonObject && "drawing" in it }
+
+    fun requireCompatible(bytes: ByteArray) {
+        val text = gunzip(bytes)
+        val old = Json.parseToJsonElement(text).jsonObject
+        if (hasDrawing(old.getValue("nodes").jsonArray))
+            rule("content.drawingVersion", "그리기가 포함된 시안입니다. 최신 편집기로 다시 열어 주세요")
+    }
+
+    private fun validateDrawing(leaf: JsonObject, path: String) {
+        fun invalid(): Nothing = rule(path, "그리기 종류, 크기 또는 점 좌표가 올바르지 않습니다")
+        fun number(value: JsonElement?): Double {
+            val p = value as? JsonPrimitive ?: invalid()
+            if (p.isString) invalid()
+            return p.doubleOrNull?.takeIf { it.isFinite() } ?: invalid()
+        }
+        val d = leaf["drawing"] as? JsonObject ?: invalid()
+        val b = leaf["bbox"] as? JsonObject ?: invalid()
+        if (leaf["kind"] != JsonPrimitive("box") || leaf["source"] != JsonNull ||
+            leaf["origin"] !in listOf(JsonPrimitive("drawn"), JsonPrimitive("library")) ||
+            "imageAsset" in leaf || "icons" in leaf || leaf["style"] !is JsonObject ||
+            number(b["w"]) <= 0 || number(b["h"]) <= 0) invalid()
+        listOf("x", "y", "rotation").forEach { number(b[it]) }
+        val style = leaf["style"] as? JsonObject ?: invalid()
+        if (number(style["strokeWidth"]) < 0 || number(style["opacity"]) !in 0.0..1.0 ||
+            number(style["radius"]) < 0) invalid()
+        val type = (d["type"] as? JsonPrimitive)?.content ?: invalid()
+        if (type != "textBox" && leaf["text"] != JsonNull) invalid()
+        when (type) {
+            "ellipse" -> if (d.size != 1) invalid()
+            "textBox" -> {
+                val t = leaf["text"] as? JsonObject ?: invalid()
+                if (d.size != 3 || number(d["padding"]) < 0 || number(d["minHeight"]) <= 0 ||
+                    !isString(t["content"]) || !isString(t["fontFamily"]) || !isString(t["color"]) ||
+                    number(t["fontSize"]) <= 0 || number(t["lineHeight"]) <= 0 ||
+                    number(t["fontWeight"]) !in 1.0..1000.0) invalid()
+                number(t["letterSpacing"])
+            }
+            "pen", "highlighter", "line", "arrow" -> {
+                val points = d["points"] as? JsonArray ?: invalid()
+                if (d.size != 2 || points.isEmpty() || (type in listOf("line", "arrow") &&
+                    points.size != 2)) invalid()
+                for (point in points) {
+                    if (point !is JsonArray || point.size != 2 || point.any { number(it) !in 0.0..1.0 }) invalid()
+                }
+                if (type in listOf("line", "arrow") && (0..1).all {
+                        number(points[0].jsonArray[it]) == number(points[1].jsonArray[it])
+                    }) invalid()
+            }
+            else -> invalid()
+        }
+    }
+
     /** 프레임 본문 `{board, nodes, groups}`. 참조 해시(hex) 집합을 돌려준다 */
     fun validateFrame(content: JsonObject, path: String): Set<String> {
         val refs = linkedSetOf<String>()
-        content.keys.firstOrNull { it !in CONTENT_KEYS }?.let { rule("$path.$it", "board·nodes·groups 밖의 키는 받지 않습니다") }
+        content.keys.firstOrNull { it !in CONTENT_KEYS && it != "drawingVersion" }?.let { rule("$path.$it", "board·nodes·groups 밖의 키는 받지 않습니다") }
         CONTENT_KEYS.firstOrNull { it !in content }?.let { rule("$path.$it", "필수 키가 없습니다") }
 
+        if ("drawingVersion" in content && content["drawingVersion"] != JsonPrimitive(1))
+            rule("$path.drawingVersion", "지원하지 않는 그리기 버전입니다")
         val board = content.getValue("board")
         when (board) {
             is JsonNull -> Unit
@@ -60,6 +115,7 @@ object FrameContent {
                 if ("backgroundDataUrl" in board) rule("$path.board.backgroundDataUrl", "dataURL 대신 backgroundAsset 참조를 써야 합니다")
                 refs += ref(board["backgroundAsset"], "$path.board.backgroundAsset")
                 val original = board["original"] as? JsonArray ?: rule("$path.board.original", "배열이어야 합니다")
+                if (hasDrawing(original)) rule("$path.board.original", "원본에 그리기를 추가할 수 없습니다")
                 refs += validateLeaves(original, "$path.board.original")
             }
             else -> rule("$path.board", "null 또는 객체여야 합니다")
@@ -68,6 +124,8 @@ object FrameContent {
         val nodes = content.getValue("nodes") as? JsonArray ?: rule("$path.nodes", "배열이어야 합니다")
         if (board is JsonNull && nodes.isNotEmpty()) rule("$path.nodes", "board가 null이면 비어 있어야 합니다")
         refs += validateLeaves(nodes, "$path.nodes")
+        if (hasDrawing(nodes) && "drawingVersion" !in content)
+            rule("$path.drawingVersion", "그리기 버전이 필요합니다")
 
         val groups = content.getValue("groups") as? JsonArray ?: rule("$path.groups", "배열이어야 합니다")
         if (groups.size > MAX_GROUPS) rule("$path.groups", "${MAX_GROUPS}개를 넘을 수 없습니다")
@@ -86,10 +144,13 @@ object FrameContent {
     fun validateLeaves(leaves: JsonArray, path: String): Set<String> {
         if (leaves.size > MAX_LEAVES) rule(path, "${MAX_LEAVES}개를 넘을 수 없습니다")
         val refs = linkedSetOf<String>()
+        val ids = mutableSetOf<JsonElement?>()
         leaves.forEachIndexed { i, e ->
             val at = "$path[$i]"
             val leaf = e as? JsonObject ?: rule(at, "객체여야 합니다")
             if (!isString(leaf["id"])) rule("$at.id", "문자열이어야 합니다")
+            if (!ids.add(leaf["id"])) rule("$at.id", "중복 id입니다")
+            if ("drawing" in leaf) validateDrawing(leaf, "$at.drawing")
             if ("imageDataUrl" in leaf) rule("$at.imageDataUrl", "dataURL 대신 imageAsset 참조를 써야 합니다")
             if ("imageAsset" in leaf) refs += ref(leaf["imageAsset"], "$at.imageAsset")
             if ("icons" in leaf) {
