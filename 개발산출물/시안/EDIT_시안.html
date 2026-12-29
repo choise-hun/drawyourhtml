@@ -210,7 +210,7 @@ function toolbar(){
  }
  const pick=t=>{dismissInput();tool=t;hidden=false;expanded=layout()!=='C';render()}
  for(const k of ['이동','돋보기'])btn(bar,k,()=>pick(k),tool===k,layout()!=='B')
- const mode=a=>{ai=a;expanded=true;pick('사각형');expanded=true;render()}
+ const mode=a=>{ai=a;pick(layout()==='B'?tool:'사각형');expanded=true;render()}
  const modes=p=>{btn(p,'그리기',()=>mode(false),!ai);btn(p,'AI 표시',()=>mode(true),ai)}
  const set=p=>names.forEach((t,i)=>btn(p,t,()=>pick(t),tool===t,layout()!=='B'&&[0,4,6].includes(i)))
  if(!preview){
@@ -234,7 +234,7 @@ function write(x,y){
 }
 $('done').onclick=()=>{
  if(!field.value.trim()){field.focus();return}
- checkpoint();const note={...pos,text:field.value,t:tool}
+ checkpoint();const note={...pos,text:field.value,t:tool==='글자 박스'?'글자 박스':'글자'}
  if(ai){items.push({parts:[...pending,note],checked:true});pending=[]}else art.push(note)
  if(tool.startsWith('글자'))tool='사각형'
  dismissInput();render()
