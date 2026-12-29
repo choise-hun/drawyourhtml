@@ -109,6 +109,10 @@ test('EDIT-1 입력 검증·실수 유지·휠·Space 이동·폭 맞춤', async
   const fit = await view(page);
   const input = page.locator('input.tb-zoom');
   const error = page.getByText('10~400 사이의 정수를 입력하세요');
+  await page.locator('button.tb-zoom').press('Space');
+  await expect(input).toBeFocused();
+  await input.press('Escape');
+  await expect(page.locator('button.tb-zoom')).toBeFocused();
   await page.locator('button.tb-zoom').press('Enter');
   for (const key of ['Enter', 'Escape']) {
     await input.dispatchEvent('keydown', { key, isComposing: true, bubbles: true });

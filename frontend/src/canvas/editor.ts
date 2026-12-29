@@ -187,7 +187,10 @@ export class Editor {
       e.preventDefault();
       if (!this.board || this.locked || this.viewLoading) return;
       if (e.ctrlKey) this.zoomAt(c.getZoom() * Math.exp(-e.deltaY * 0.002), viewportPoint);
-      else c.relativePan(new Point(-e.deltaX, -e.deltaY));
+      else {
+        c.relativePan(new Point(-e.deltaX, -e.deltaY));
+        this.notify();
+      }
     });
     c.on('mouse:down', ({ scenePoint, viewportPoint }) => {
       if (this.space || this.tool === 'pan') this.pan = viewportPoint;

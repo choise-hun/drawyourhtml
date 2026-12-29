@@ -93,6 +93,20 @@ async function goState(page, id) {
   await expect.poll(async () => (await state(page)).stateId).toBe(id);
 }
 
+test('EDIT-1 미리보기 일반 휠 이동에 클릭 영역이 따라간다', async ({ page }) => {
+  await openSpec(page);
+  await preview(page);
+  // 저장 직후 썸네일 갱신에 의한 별도 렌더가 휠 알림 누락을 가리지 않게 한다.
+  await expect.poll(() => hook(page, 'thumbsSettled')).toBeGreaterThan(0);
+  const button = action(page, '메모 삭제');
+  const before = await button.boundingBox();
+  const offset = async () => (await hook(page, 'viewState')).offset[1];
+  const start = await offset();
+  await page.locator('.upper-canvas').dispatchEvent('wheel', { deltaY: 20 });
+  expect(await offset()).toBeCloseTo(start - 20);
+  await expect.poll(async () => (await button.boundingBox()).y).toBeCloseTo(before.y - 20, 1);
+});
+
 test('V1 미리보기 경로: 메모 삭제 → 확인 → 취소/삭제, goto·toast 각각, 잘못된 ID·자기 상태, 포커스, 기록 없음', async ({ page }) => {
   await openSpec(page);
   const before = await trace(page);
