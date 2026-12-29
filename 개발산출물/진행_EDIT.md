@@ -12,11 +12,11 @@ git status -sb, git rev-parse --short HEAD, rg 및 sed로 요구사항·App·edi
 
 | 범위 | 상태 | 입력과 완료 조건 |
 | --- | --- | --- |
-| EDIT-1 배율 | 주니어 4단계 회귀 수행, PR 검증 중 | P1~P2, V1·V7 |
+| EDIT-1 배율 | [PR #83](https://github.com/choise-hun/drawyourhtml/pull/83) 사용자 머지 대기 · [결과](결과/EDIT-1_배율.md) | P1~P2, V1·V7 |
 | EDIT-2 그리기 | 구현 전 | P3~P4, V2·V5·V7 |
 | EDIT-3 AI 표시 | 구현 전 | P4~P5, V3~V7 |
 
-제품 구현 전에는 확장 필드 호환성·공유 범위·MCP 선택 외 노출 방지를 확정한다.
+EDIT-2 시니어는 [PR #83](https://github.com/choise-hun/drawyourhtml/pull/83) 사용자 머지를 실제 확인하고 변경을 보존해 main을 안전하게 동기화한 뒤 별도 브랜치에서 시작한다. 명세 §3의 저장 확장·구버전 호환·공유 범위 및 MCP 노출 경계를 먼저 대조하고 미승인 계약을 확정한 뒤 그리기 범위만 구현한다. EDIT-3은 별도다.
 
 ## 후속 요청 — HTML 시안 비교
 
@@ -72,4 +72,5 @@ git diff --check
 사용자가 중간 step 종료 회귀 1회와 EDIT-1 커밋·push·main PR·CI 및 리뷰 처리·결과 문서 게시를 승인했다. feat/edit-1-zoom 시작 HEAD 707380e와 origin/main 일치, 인계 6파일 일치, 열린 PR 없음. 미추적 backend/bin/은 제외했다. 제품·시험 5파일은 65087fa, 진행·결과·인수인계는 별도 문서 커밋으로 분리한다.
 
 - 명세·시안과 diff, 공통·React 체크리스트 대조. 원격 verify 종료 0, Chrome 전체 E2E 종료 1, 실패 6건만 지정 Chromium 재검증 종료 0. 기존 단언과 구현 유지.
-- 다음 행동은 main PR에 대해 bash ~/config/bin/pr-wait.sh로 CI·리뷰 확인, 결과 문서 게시 후 재확인이다. 사용자 머지·EDIT-2·3·배포는 이번 실행 범위 밖이다.
+- 2b767de 게시 후 main 대상 PR #83을 생성했다. bash ~/config/bin/pr-wait.sh 83 종료 3. P2 두 건 중 일반 휠 이동 후 미리보기 클릭 영역 불일치 재현, Space 활성화는 기존 헤더 가드로 통과했다.
+- 523879b에서 frontend/src/canvas/editor.ts 일반 휠 이동 후 notify 복원, test/e2e/frames-view.spec.js에 썸네일 갱신 후 버튼·캔버스 이동량 검사, test/e2e/layout/edit-zoom.spec.js에 Space 진입·Esc 복귀 검사를 추가했다. 제품 문구 변경 없음. 타깃 12/12 및 npm run build 성공. 두 답글과 resolve 후 같은 대기 명령 종료 0. [결과](결과/EDIT-1_배율.md)에 세부 명령·판정 기록, 인수인계 메모 §1·2·7 갱신. 문서 push 후 최종 확인은 세션 보고에 남긴다. 사용자 머지·EDIT-2·3·배포 제외.
