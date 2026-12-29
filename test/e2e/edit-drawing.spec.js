@@ -216,3 +216,46 @@ test('EDIT-2 V2 취소·Shift·끝점·재입력', async ({ page }) => {
   await click('실행 취소');
   expect((await nodes()).at(-1).text.content).toBe('첫 글자');
 });
+
+test('EDIT-2 V2 글자 박스 재편집 시 최소 높이를 보존한다', async ({ page }) => {
+  await page.goto('/');
+  await setRenderWidth(page, 390);
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'textbox-minheight.html',
+    mimeType: 'text/html',
+    buffer: Buffer.from('<style>body{height:600px}</style><button>기준</button>'),
+  });
+  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  const nodes = () => page.evaluate(() => window.__DYH_TEST__.getScene().nodes);
+  await click('그리기');
+  await click('글자 박스');
+  const b = await page.locator('.upper-canvas').boundingBox();
+  const x = b.x + b.width / 2 - 40,
+    y = b.y + b.height / 2 - 20;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 140, y + 150);
+  await page.mouse.up();
+  const field = page.getByRole('textbox', { name: '글 입력' });
+  await field.fill('한 줄');
+  await field.press('Control+Enter');
+  const initial = (await nodes()).at(-1);
+  const initialMin = initial.drawing.minHeight;
+  expect(initial.bbox.h).toBeCloseTo(initialMin, 1);
+
+  // 더블클릭 재편집으로 여러 줄 확장해도 minHeight는 원래 값을 유지한다.
+  await page.mouse.dblclick(x + 20, y + 15);
+  await field.fill('1줄\n2줄\n3줄\n4줄\n5줄');
+  await field.press('Control+Enter');
+  const expanded = (await nodes()).at(-1);
+  expect(expanded.bbox.h).toBeGreaterThan(initialMin);
+  expect(expanded.drawing.minHeight).toBeCloseTo(initialMin, 1);
+
+  // 다시 한 줄로 줄이면 원래 최소 높이로 돌아온다.
+  await page.mouse.dblclick(x + 20, y + 15);
+  await field.fill('다시 한 줄');
+  await field.press('Control+Enter');
+  const shrunk = (await nodes()).at(-1);
+  expect(shrunk.drawing.minHeight).toBeCloseTo(initialMin, 1);
+  expect(shrunk.bbox.h).toBeCloseTo(initialMin, 1);
+});

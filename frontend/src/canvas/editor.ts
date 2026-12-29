@@ -829,9 +829,9 @@ export class Editor {
       this.cancelDrawing();
       if (this.epoch !== epoch || !this.drawingEnabled || !input.value.trim() ||
           input.value === n.text!.content) return;
-      const next = fitText({...n,text:{...n.text!,content:input.value}});
-      if (existing) this.update(n.id,next);
-      else this.insert([next]);
+      const text = {...n.text!,content:input.value};
+      if (existing) this.update(n.id,{text});
+      else this.insert([fitText({...n,text})]);
     };
     c.wrapperEl.append(input);
     input.focus();
