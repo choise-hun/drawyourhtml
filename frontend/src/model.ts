@@ -28,7 +28,12 @@ export type TypeStyle = {
   lineHeight: number;
   letterSpacing: number;
 };
+export type Drawing =
+  | { type: 'ellipse' }
+  | { type: 'textBox'; padding: number; minHeight: number }
+  | { type: 'line' | 'arrow' | 'pen' | 'highlighter'; points: [number, number][] };
 export type Leaf = {
+  drawing?: Drawing;
   id: string;
   kind: 'text' | 'box' | 'button' | 'input' | 'image' | 'mask' | 'group';
   name: string;

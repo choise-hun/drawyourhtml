@@ -125,6 +125,7 @@ object SceneV1 {
             n["bbox"]?.let { put("bbox", it) }
             put("z", z)
             n["style"]?.let { put("style", it) }
+            n["drawing"]?.let { put("drawing", it) }
             n["text"]?.let { put("text", it) }
             put("children", children)
             put("groupId", n["groupId"] ?: JsonNull)

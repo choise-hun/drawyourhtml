@@ -1,4 +1,5 @@
 import {
+  Ellipse,
   Shadow,
   Rect,
   Textbox,
@@ -9,6 +10,7 @@ import {
   FixedLayout,
   LayoutManager,
 } from 'fabric';
+import { trace } from './drawing';
 import type { Bounds, Leaf } from '../model';
 import { GLASS_KINDS, rgba } from './glass.mjs';
 declare module 'fabric' {
@@ -103,14 +105,26 @@ export function objectFor(node: Leaf, backdrop?: HTMLCanvasElement | null) {
       backdrops.set(obj, img);
     }
   }
-  if (node.image) {
+  if (node.drawing?.type === 'ellipse') {
+    obj = new Ellipse({...base, rx: width/2, ry: height/2, strokeWidth: sw, stroke:s.stroke, fill:s.fill});
+  } else if (node.drawing && 'points' in node.drawing) {
+    obj = new class extends Rect {
+      override _render(ctx: CanvasRenderingContext2D) {
+        ctx.save();
+        ctx.translate(-b.w/2, -b.h/2);
+        trace(ctx,node);
+        ctx.restore();
+      }
+    }({...base, width:b.w, height:b.h, objectCaching:false});
+  } else if (node.image) {
     obj = new FabricImage(node.image, {
       ...base,
       scaleX: b.w / node.image.naturalWidth,
       scaleY: b.h / node.image.naturalHeight,
     });
   } else if (t) {
-    const inset = node.inset || { x: 0, y: 0, w: 0 };
+    const pad = node.drawing?.type === 'textBox' ? node.drawing.padding : 0;
+    const inset = pad ? {x:pad,y:pad,w:pad} : node.inset || { x: 0, y: 0, w: 0 };
     const text = new Textbox(t.content, {
       ...base,
       width: Math.max(1, b.w - inset.x - inset.w),
@@ -128,7 +142,7 @@ export function objectFor(node: Leaf, backdrop?: HTMLCanvasElement | null) {
     const linePx = t.lineHeight * t.fontSize;
     text.set({ lineHeight: t.lineHeight / text._fontSizeMult });
     // A single source line must stay single even if canvas metrics are a bit wider.
-    if (text.textLines.length > 1 && b.h - 2 * inset.y < linePx * 1.5) {
+    if (!node.drawing && text.textLines.length > 1 && b.h - 2 * inset.y < linePx * 1.5) {
       const line = new FabricText(t.content, {
         fontFamily: t.fontFamily,
         fontSize: t.fontSize,
@@ -138,7 +152,7 @@ export function objectFor(node: Leaf, backdrop?: HTMLCanvasElement | null) {
       if (line.textLines.length === 1)
         text.set({ width: Math.max(text.width, Math.ceil(line.width) + 1) });
     }
-    if (node.kind === 'text' && !s.fill && !sw) {
+    if (node.kind === 'text' && node.origin !== 'drawn' && !s.fill && !sw) {
       // Half-leading: CSS centres the glyph run inside each line box.
       text.set({
         top: b.y + Math.max(0, (linePx - t.fontSize * text._fontSizeMult) / 2),

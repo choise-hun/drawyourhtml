@@ -60,15 +60,18 @@ export function leafDataUrls(nodes: SerializedLeaf[]) {
 
 export function toServerContent(
   rec: Pick<FrameRecord, 'board' | 'nodes' | 'groups'>,
-  refOf: (dataUrl: string) => string
+  refOf: (dataUrl: string) => string,
+  supported = rec.nodes.some(n => n.drawing)
 ): object {
-  if (!rec.board) return { board: null, nodes: [], groups: rec.groups };
+  if (!supported && rec.nodes.some(n => n.drawing)) bad('content.drawingVersion', '서버 업데이트 후 저장해 주세요');
+  const version = supported ? { drawingVersion: 1 } : {};
+  if (!rec.board) return { ...version, board: null, nodes: [], groups: rec.groups };
   const board = renameKeys(rec.board, (k, v) => {
     if (k === 'backgroundDataUrl') return ['backgroundAsset', refOf(v as string)];
     if (k === 'original') return [k, (v as SerializedLeaf[]).map((l) => leaf(l, refOf))];
     return [k, v];
   });
-  return { board, nodes: rec.nodes.map((l) => leaf(l, refOf)), groups: rec.groups };
+  return { ...version, board, nodes: rec.nodes.map((l) => leaf(l, refOf)), groups: rec.groups };
 }
 
 // ── 서버 본문 → 로컬 레코드(F5-4 §3·§3.1). 렌더·IndexedDB 반영 전에 모양·한도·참조를 검사하고,
@@ -82,7 +85,7 @@ const REF_RE = /^sha256:[0-9a-f]{64}$/;
 const STATE_ID = /^[a-z0-9-]{1,64}$/;
 const LEAF_KINDS = new Set(['text', 'box', 'button', 'input', 'image', 'mask', 'group']);
 const ORIGINS = new Set(['imported', 'drawn', 'library']);
-const LEAF_KEYS = new Set(['id', 'kind', 'name', 'origin', 'source', 'bbox', 'style', 'text', 'groupId', 'original', 'inset']);
+const LEAF_KEYS = new Set(['id', 'kind', 'name', 'origin', 'source', 'bbox', 'style', 'text', 'groupId', 'original', 'inset', 'drawing']);
 const BOARD_KEYS = new Set(['source', 'artboard', 'warnings']);
 
 /** 참조 문자열(`sha256:<hex>`)을 검증한 dataURL로 읽는다(해당 프로젝트 R12만). */
@@ -100,7 +103,7 @@ const bad = (path: string, reason: string): never => {
   throw new ContentError(path, reason);
 };
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 function str(v: unknown, path: string, max = Infinity) {
   if (typeof v !== 'string') bad(path, '문자열이어야 해요');
   if ([...(v as string)].length > max) bad(path, `${max}자를 넘어요`);
@@ -124,7 +127,34 @@ async function leafFrom(v: unknown, path: string, read: (ref: string) => Promise
   if (!LEAF_KINDS.has(v.kind as string)) bad(path + '.kind', '알 수 없는 종류예요');
   str(v.name, path + '.name');
   if (!ORIGINS.has(v.origin as string)) bad(path + '.origin', '알 수 없는 출처예요');
-  bounds(v.bbox, path + '.bbox', true);
+  const b = bounds(v.bbox, path + '.bbox', true);
+  if ('drawing' in v) {
+    const d = v.drawing;
+    const at = path + '.drawing';
+    if (!isObj(d) || v.kind !== 'box' || v.source !== null || v.origin === 'imported' ||
+        'imageAsset' in v || 'icons' in v || Number(b.w) <= 0 || Number(b.h) <= 0 ||
+        (d.type !== 'textBox' && v.text !== null)) return bad(at, '그리기 요소가 올바르지 않아요');
+    const s = v.style;
+    if (!isObj(s) || !finite(s.strokeWidth) || s.strokeWidth < 0 || !finite(s.opacity) ||
+        s.opacity < 0 || s.opacity > 1 || !finite(s.radius) || s.radius < 0) bad(at, '그리기 스타일이 올바르지 않아요');
+    const size = Object.keys(d).length;
+    if (d.type === 'textBox') {
+      if (size !== 3 || !finite(d.padding) || d.padding < 0 || !finite(d.minHeight) || d.minHeight <= 0 ||
+          !isObj(v.text) || typeof v.text.content !== 'string' || typeof v.text.fontFamily !== 'string' ||
+          typeof v.text.color !== 'string' || !finite(v.text.fontSize) || v.text.fontSize <= 0 ||
+          !finite(v.text.lineHeight) || v.text.lineHeight <= 0 || !finite(v.text.letterSpacing) ||
+          !finite(v.text.fontWeight) || v.text.fontWeight < 1 || v.text.fontWeight > 1000) bad(at, '글자 박스가 올바르지 않아요');
+    } else if (d.type === 'ellipse') {
+      if (size !== 1) bad(at, '타원에 추가 키가 있어요');
+    } else {
+      const p = d.points;
+      if (size !== 2 || typeof d.type !== 'string' || !['line','arrow','pen','highlighter'].includes(d.type) ||
+          !Array.isArray(p) || !p.length || p.some(pair => !Array.isArray(pair) || pair.length !== 2 ||
+            pair.some(x => !finite(x) || x < 0 || x > 1)) ||
+          (['line','arrow'].includes(d.type) && (p.length !== 2 || p[0].every((x:number,i:number) => x === p[1][i]))))
+        bad(at, '점 좌표가 올바르지 않아요');
+    }
+  }
   if (!isObj(v.style)) bad(path + '.style', '객체여야 해요');
   if (v.text !== null && !isObj(v.text)) bad(path + '.text', '객체 또는 null이어야 해요');
   if (v.source !== null && v.source !== undefined && !isObj(v.source)) bad(path + '.source', '객체 또는 null이어야 해요');
@@ -183,8 +213,9 @@ export async function fromServerContent(
 ): Promise<Pick<FrameRecord, 'board' | 'nodes' | 'groups'>> {
   const read = memo(assetOf, signal);
   if (!isObj(content)) return bad('content', '객체여야 해요');
-  if (Object.keys(content).some((k) => k !== 'board' && k !== 'nodes' && k !== 'groups'))
+  if (Object.keys(content).some((k) => k !== 'board' && k !== 'nodes' && k !== 'groups' && k !== 'drawingVersion'))
     bad('content', 'board·nodes·groups 밖의 키예요');
+  if ('drawingVersion' in content && content.drawingVersion !== 1) bad('content.drawingVersion', '지원하지 않는 버전이에요');
   const groupsIn = content.groups;
   if (!Array.isArray(groupsIn)) return bad('content.groups', '배열이어야 해요');
   if (groupsIn.length > MAX_GROUPS) bad('content.groups', `${MAX_GROUPS}개를 넘어요`);
@@ -217,6 +248,8 @@ export async function fromServerContent(
   if (!('backgroundDataUrl' in board)) bad('content.board.backgroundAsset', '배경 참조가 없어요');
   if (!('original' in board)) bad('content.board.original', '배열이어야 해요');
   const nodes = await leavesFrom(content.nodes, 'content.nodes', read);
+  if ((board.original as SerializedLeaf[]).some(n => n.drawing)) bad('content.board.original', '원본에 그리기가 있어요');
+  if (nodes.some(n => n.drawing) && content.drawingVersion !== 1) bad('content.drawingVersion', '버전이 없어요');
   signal.throwIfAborted();
   return { board: board as unknown as SerializedBoard, nodes, groups };
 }

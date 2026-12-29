@@ -685,6 +685,11 @@ class WorkspaceService(
                 }
                 throw revisionConflict(f)
             }
+            if (!forceSnapshot && "drawingVersion" !in req.content) {
+                val previous = FramesTable.select(FramesTable.content)
+                    .where { frameWhere(projectId, documentId, key) }.single()[FramesTable.content]
+                FrameContent.requireCompatible(previous)
+            }
             requireAssets(projectId, refs)
 
             val nowInstant = clock.nowMicros()

@@ -1,6 +1,8 @@
 // F6-2 명세 §7 H1~H6 — 버전 이력 목록(R17)·본문(R18)·복원(R19)
 package dyh.workspace
 
+import dyh.collaboration.CollaborationConfig
+import dyh.collaboration.InvitationKeys
 import dyh.support.MutableClock
 import dyh.support.TestDb
 import dyh.support.TestMember
@@ -48,6 +50,41 @@ class HistoryApiTest {
         val res = saveFrame(user, setup.pid, setup.did, base, UUID.randomUUID(), Ws.content(setup.bg, listOf(Ws.leaf("n1", text))))
         assertEquals(HttpStatusCode.OK, res.status, res.bodyAsText())
         return base + 1
+    }
+
+    @Test
+    fun `EDIT2 drawing 누락 쓰기 거부 및 구문서와 그리기 이력 복원`() = testApplication {
+        val keys = InvitationKeys("test", mapOf("test" to ByteArray(32) { it.toByte() }))
+        configureApiTestApp(collaborationConfig = CollaborationConfig(keys) { _, _ -> error("Unexpected verification") })
+        val owner = TestUser.create("owner")
+        val viewer = TestUser.create("reader")
+        val setup = client.projectWithDoc(owner)
+        val path = Ws.framePath(setup.pid, setup.did)
+        val sample = Json.parseToJsonElement(checkNotNull(HistoryApiTest::class.java.getResource("/edit-drawing.json")).readText()).jsonObject
+        val drawing = JsonObject(sample + ("board" to setup.content.getValue("board")))
+        suspend fun save(user: TestUser, data: JsonObject, base: Long) =
+            client.saveFrame(user, setup.pid, setup.did, base, UUID.randomUUID(), data)
+        assertEquals(HttpStatusCode.OK, save(owner, drawing, 1).status)
+        assertEquals(HttpStatusCode.NotFound, client.call(HttpMethod.Get, path, viewer).status)
+        TestMember.insert(setup.pid, viewer.id, "viewer")
+        assertEquals(drawing, Ws.body(client.call(HttpMethod.Get, path, viewer).bodyAsText())["content"])
+        assertEquals(HttpStatusCode.Forbidden, save(viewer, drawing, 2).status)
+        val project = "/api/v1/projects/${setup.pid}"
+        val members = Ws.body(client.call(HttpMethod.Get, "$project/sharing", owner).bodyAsText()).getValue("members").jsonArray
+        val member = members.single { it.jsonObject["userId"] == JsonPrimitive(viewer.id.toString()) }.jsonObject
+        val version = member.getValue("version").jsonPrimitive.content
+        val removed = client.call(HttpMethod.Delete, "$project/members/${viewer.id}?expectedVersion=$version", owner)
+        assertTrue(removed.status.isSuccess(), removed.bodyAsText())
+        assertEquals(HttpStatusCode.NotFound, client.call(HttpMethod.Get, path, viewer).status)
+        assertEquals(HttpStatusCode.Conflict, save(owner, setup.content, 1).status)
+        val old = save(owner, setup.content, 2)
+        assertEquals(HttpStatusCode.BadRequest, old.status)
+        error(old.bodyAsText(), "INVALID_INPUT")
+        assertEquals(HttpStatusCode.OK, client.restore(owner, setup.pid, setup.did, 1, 2).status)
+        assertEquals(setup.content, Ws.body(client.call(HttpMethod.Get, path, owner).bodyAsText())["content"])
+        assertEquals(HttpStatusCode.OK, client.restore(owner, setup.pid, setup.did, 2, 3).status)
+        assertEquals(drawing, Ws.body(client.call(HttpMethod.Get, path, owner).bodyAsText())["content"])
+        assertEquals(HttpStatusCode.OK, save(owner, JsonObject(setup.content + ("drawingVersion" to JsonPrimitive(1))), 4).status)
     }
 
     private fun historyGz(pid: UUID, rev: Long): ByteArray = Ws.history(pid).first { it.first == rev }.second

@@ -230,6 +230,9 @@ internal class PublishWriter(
         // 교체한 직전 본문은 이력으로 이동한다. 같은 쓰기에서 밀려나는 이력 바이트는 새 사용량에서 뺀다.
         val delta =
             out.selected.sumOf { f ->
+                first("SELECT content FROM frames WHERE project_id=? AND document_id=? AND variant_id=? AND state_id=?",
+                    pid, did, f.key.variantId, f.key.stateId) { it.getBytes(1) }
+                    ?.let { FrameContent.requireCompatible(it) }
                 val evicted =
                     first(
                         """SELECT COALESCE(sum(content_bytes),0) FROM (

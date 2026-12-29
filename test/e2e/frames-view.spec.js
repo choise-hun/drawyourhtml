@@ -559,3 +559,21 @@ test('P2-3 비교 열기: 진행 중이던 파츠 놓기가 모달 뒤에서 편
   await expect.poll(() => hook(page, 'dropsSettled')).toBeGreaterThan(drops);
   expect(await count()).toBe(before);
 });
+
+test('EDIT-2 V5 기본 획은 오버레이 배경에만 합성되고 다른 후보에는 섞이지 않는다', async ({page})=>{
+  await openSpec(page);
+  const {zoom,offset} = await hook(page,'viewState');
+  const stage = await page.locator('.upper-canvas').boundingBox();
+  await page.getByRole('button',{name:'그리기',exact:true}).click();
+  await page.getByRole('button',{name:'펜',exact:true}).click();
+  await page.mouse.click(stage.x+offset[0]+200*zoom,stage.y+offset[1]+200*zoom);
+  const dot=(await hook(page,'getScene')).nodes.at(-1);
+  expect(dot.drawing.type).toBe('pen');
+  await goState(page,'delete-modal');
+  const [r,,b] = await hook(page,'boardPixel',Math.floor(dot.bbox.x+dot.bbox.w/2),Math.floor(dot.bbox.y+dot.bbox.h/2));
+  expect(b).toBeGreaterThan(r+35);
+  expect((await exportPair(page)).scene.nodes.some(n=>n.id===dot.id)).toBe(false);
+  await tab(page,'B').click();
+  await idle(page);
+  expect((await hook(page,'getScene')).nodes.some(n=>n.id===dot.id)).toBe(false);
+});

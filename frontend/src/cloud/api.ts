@@ -195,7 +195,7 @@ export async function fetchMe(base: string, token: string, fetchImpl: typeof fet
   const res = await send(fetchImpl, base, token, { method: 'GET', path: '/me' });
   if (!res.ok) throw await failure(res);
   const me = (await res.json()) as CloudUser;
-  return { id: me.id, email: me.email, displayName: me.displayName };
+  return { id: me.id, email: me.email, displayName: me.displayName, ...(me.drawingVersion === 1 ? { drawingVersion: 1 } : {}) };
 }
 
 export class CloudApi {
@@ -298,7 +298,7 @@ export class CloudApi {
 
   async me(): Promise<CloudUser> {
     const me = (await (await this.call({ method: 'GET', path: '/me' })).json()) as CloudUser;
-    return { id: me.id, email: me.email, displayName: me.displayName };
+    return { id: me.id, email: me.email, displayName: me.displayName, ...(me.drawingVersion === 1 ? { drawingVersion: 1 } : {}) };
   }
   /** R2: 201 새로 만듦 / 200 재생 */
   async createProject(id: string, name: string, signal?: AbortSignal) {

@@ -2265,3 +2265,30 @@ test('F6-1 T12(DEF-028): D1 spec/base·overlay 기기별 활성 상태 및 D3 �
     await devB.ctx.close();
   }
 });
+
+for (const supported of [false, true]) {
+  test('EDIT-2 V5 서버 지원과 마지막 획 삭제 ' + supported, async ({ page }) => {
+    const cloud = await installFakeCloud(page);
+    if (supported) cloud.users.u1.drawingVersion = 1;
+    const pid = await loginAndUpload(page);
+    const draw = page.getByRole('button', { name: '그리기', exact:true });
+    if (!supported) {
+      await expect(draw).toBeDisabled();
+      return;
+    }
+    await draw.click();
+    await page.getByRole('button',{name:'펜',exact:true}).click();
+    const {offset,zoom} = await hook(page,'viewState');
+    const stage = await page.locator('.upper-canvas').boundingBox();
+    await page.mouse.click(stage.x+offset[0]+100*zoom,stage.y+offset[1]+100*zoom);
+    expect((await hook(page,'getScene')).nodes.at(-1).drawing.type).toBe('pen');
+    const frame = [...cloud.projects.get(pid).frames.values()][0];
+    await expect.poll(()=>frame.revision).toBe(2);
+    expect(frame.content.drawingVersion).toBe(1);
+    expect(frame.content.nodes.at(-1).drawing.type).toBe('pen');
+    await page.keyboard.press('Delete');
+    await expect.poll(()=>frame.revision).toBe(3);
+    expect(frame.content.drawingVersion).toBe(1);
+    expect(frame.content.nodes.some(n=>n.drawing)).toBe(false);
+  });
+}
