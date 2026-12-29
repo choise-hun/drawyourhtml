@@ -29,11 +29,15 @@ export type EditorState = {
 };
 /** 맞춤선이 붙는 거리. `AligningGuidelines`가 `margin / zoom`으로 바꿔 쓰므로 화면 px다(FR-SNP-01). */
 export const SNAP_MARGIN = 4;
+const zoomSteps = [10, 15, 25, 33, 50, 67, 75, 100, 125, 150, 200, 300, 400].map(n => n / 100);
+
 export class Editor {
   canvas: Canvas;
   board?: Board;
   nodes: Leaf[] = [];
-  tool: 'select' | 'mask' | 'pan' = 'select';
+  tool: 'select' | 'mask' | 'pan' | 'zoom' = 'select';
+  viewLoading = false;
+  readonlyPreview = false;
   /** 전환·문서 교체 중 편집 잠금(F4-2 §2.3). 잠긴 동안 리프 변경·실행 취소·단축키를 받지 않는다. */
   locked = false;
   /**
@@ -83,6 +87,7 @@ export class Editor {
       preserveObjectStacking: true,
       uniformScaling: false,
       selectionKey: 'shiftKey',
+      stopContextMenu: false,
     }));
     this.observer = new ResizeObserver(() => {
       c.setDimensions({ width: host.clientWidth, height: host.clientHeight });
@@ -119,6 +124,45 @@ export class Editor {
       capture: true,
       signal: this.events.signal,
     });
+    // Fabric이 빈 곳 클릭으로 기존 선택을 해제하기 전에 돋보기 조작을 처리한다.
+    const capture = { capture: true, signal: this.events.signal };
+    const lens = () => this.tool === 'zoom' && !this.readonlyPreview;
+    const ready = () => this.board && !this.locked && !this.viewLoading;
+    c.wrapperEl.addEventListener('pointerdown', (event) => {
+      if (!lens() || !event.isPrimary) return;
+      // 호환 mousedown을 막아 Space 이동도 Fabric의 선택·변형을 시작하지 않는다.
+      event.preventDefault();
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      if (!ready() || (event.button !== 0 && event.button !== 2)) return;
+      const point = c.getViewportPoint(event);
+      if (this.space) {
+        if (event.button === 0) {
+          c.wrapperEl.setPointerCapture(event.pointerId);
+          this.pan = point;
+        }
+        return;
+      }
+      const z = c.getZoom();
+      const next = event.button === 0
+        ? zoomSteps.find(step => step > z)
+        : zoomSteps.filter(step => step < z).pop();
+      if (next !== undefined) this.zoomAt(next, point);
+    }, capture);
+    c.wrapperEl.addEventListener('pointermove', (event) => {
+      if (!lens() || !this.space || !this.pan || !c.wrapperEl.hasPointerCapture(event.pointerId)) return;
+      const point = c.getViewportPoint(event);
+      if (ready()) c.relativePan(point.subtract(this.pan));
+      this.pan = point;
+    }, capture);
+    c.wrapperEl.addEventListener('lostpointercapture', () => {
+      if (lens()) this.pan = undefined;
+    }, capture);
+    c.wrapperEl.addEventListener('contextmenu', (event) => {
+      if (lens() && !this.space && ready()) event.preventDefault();
+    }, capture);
+    c.wrapperEl.addEventListener('dblclick', (event) => {
+      if (lens()) event.stopPropagation();
+    }, capture);
     // Fabric finalizes the current transform after firing object:modified.
     // Rebuilding the selection inside that event would recursively finalize it.
     c.on('object:modified', () => queueMicrotask(() => this.capture()));
@@ -141,13 +185,12 @@ export class Editor {
     });
     c.on('mouse:wheel', ({ e, viewportPoint }) => {
       e.preventDefault();
-      if (e.ctrlKey)
-        c.zoomToPoint(
-          viewportPoint,
-          Math.max(0.1, Math.min(4, c.getZoom() * Math.exp(-e.deltaY * 0.002)))
-        );
-      else c.relativePan(new Point(-e.deltaX, -e.deltaY));
-      notify();
+      if (!this.board || this.locked || this.viewLoading) return;
+      if (e.ctrlKey) this.zoomAt(c.getZoom() * Math.exp(-e.deltaY * 0.002), viewportPoint);
+      else {
+        c.relativePan(new Point(-e.deltaX, -e.deltaY));
+        this.notify();
+      }
     });
     c.on('mouse:down', ({ scenePoint, viewportPoint }) => {
       if (this.space || this.tool === 'pan') this.pan = viewportPoint;
@@ -348,6 +391,11 @@ export class Editor {
     this.draw([]);
     this.fit();
     this.onChange?.();
+  }
+  zoomAt(scale: number, point = this.canvas.getCenterPoint()) {
+    if (!this.board || this.locked || this.viewLoading || Number.isNaN(scale)) return;
+    this.canvas.zoomToPoint(point, Math.max(0.1, Math.min(4, scale)));
+    this.notify();
   }
   fit() {
     if (this.readonly && this.board) {
@@ -682,9 +730,10 @@ export class Editor {
       this.onChange?.();
     }
   }
-  setTool(tool: 'mask' | 'select' | 'pan') {
+  setTool(tool: Editor['tool']) {
     this.start = undefined;
     this.end = undefined;
+    if (this.tool !== tool) this.pan = undefined;
     this.tool = tool;
     this.canvas.skipTargetFind =
       tool !== 'select' || this.space || this.locked || this.readonly;
@@ -694,7 +743,7 @@ export class Editor {
         ? 'crosshair'
         : tool === 'pan' || this.space
           ? 'grab'
-          : 'default';
+          : tool === 'zoom' ? 'zoom-in' : 'default';
     this.notify();
   }
   reorder(front: boolean, extreme: boolean) {
@@ -726,7 +775,7 @@ export class Editor {
     }
   }
   private key = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || window.innerWidth < 1150 || this.locked || this.readonly) return;
+    if (e.defaultPrevented || window.innerWidth < 1150 || this.locked || this.readonlyPreview || e.isComposing) return;
     // 입력 칸·시안 전환 줄(`data-canvas-keys="off"`)의 키는 캔버스 단축키로 보내지 않는다(F4-2 §3).
     if (
       (e.target as HTMLElement)?.closest?.(
@@ -737,12 +786,18 @@ export class Editor {
       return;
     const key = e.key.toLowerCase(),
       mod = e.ctrlKey || e.metaKey;
+    if (key === 'escape' && this.tool === 'zoom') {
+      this.setTool('select');
+      return;
+    }
     if (e.code === 'Space') {
+      if ((e.target as HTMLElement)?.closest?.('[role=toolbar] button:focus-visible')) return;
       e.preventDefault();
       this.space = true;
       this.setTool(this.tool);
       return;
     }
+    if (this.readonly) return;
     if (mod && key === 'z') {
       e.preventDefault();
       this.undo(e.shiftKey);

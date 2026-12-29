@@ -141,16 +141,16 @@ test('파일 드롭·2,000개 리프 상한', async ({ page }) => {
     .toBe(2000);
   expect((await read(page)).warnings.join(' ')).toContain('2,000');
 });
-test('빈 화면 줌·폭 맞춤', async ({ page }) => {
+test('빈 화면 줌·폭 맞춤 비활성', async ({ page }) => {
   await page.goto('/');
   const stage = await page.locator('.upper-canvas').boundingBox();
+  const initial = await page.evaluate(() => window.__DYH_TEST__.viewState());
   await page.mouse.move(stage.x + 30, stage.y + 32);
   await page.keyboard.down('Control');
   await page.mouse.wheel(0, -200);
   await page.keyboard.up('Control');
-  await expect(page.locator('output')).not.toHaveText('100%');
-  await page.getByRole('button', { name: '폭 맞춤' }).click();
-  await expect(page.locator('output')).toHaveText(
-    Math.round(((stage.width - 32) / 1440) * 100) + '%'
-  );
+  await expect(page.locator('output')).toHaveText('—');
+  await expect(page.locator('button.tb-zoom')).toBeDisabled();
+  await expect(page.getByRole('button', { name: '폭 맞춤' })).toBeDisabled();
+  expect(await page.evaluate(() => window.__DYH_TEST__.viewState())).toEqual(initial);
 });

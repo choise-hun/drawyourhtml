@@ -865,11 +865,25 @@ header.tabbar {
   font-size: 12px;
   border-radius: var(--radius-pill);
 }
+.zoom-error {
+  position: absolute;
+  top: 44px;
+  /* 파일 선택 버튼(최대 280px + 우측 16px)과 속성 패널을 비운다. */
+  right: 304px;
+  z-index: 6;
+  padding: 8px;
+  background: var(--strong);
+  color: var(--cream);
+  border-radius: var(--radius-card);
+}
 .tb-zoom {
-  min-width: 40px;
+  width: 72px;
+  height: 28px;
+  padding: 0 6px;
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   letter-spacing: 0.08em;
-  text-align: right;
+  text-align: center;
   color: var(--muted);
 }
 /* 좌측 사이드바 프로젝트 헤더(§3.3): 1행 이름 · ▾ · ◧, 2행 저장 위치 · 파일명 */
