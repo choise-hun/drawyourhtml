@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="명세" content="EDIT_확대와_그리기_AI표시.md">
+<title>drawyourhtml · 화면에 요청 그리기</title>
+<style>
+:root {
+  --bg: #cdcdcb;
+  --relief: color-mix(in srgb, var(--strong) 15%, var(--surface));
+  /* DESIGN.md 파생 색(F6-1): panelLit = mix(paper, cream, .84), panelFrosted = mix(paper, bg, .58) */
+  --lit: color-mix(in srgb, var(--paper) 84%, var(--cream));
+  --frost: color-mix(in srgb, var(--paper) 58%, var(--bg));
+  --surface: #bdbdba;
+  --paper: #e6e6e4;
+  --cream: #e9e9e6;
+  --ink: #1d1d1f;
+  --strong: #1c1e2a;
+  --muted: #60605e;
+  --accent: #fb5102;
+  --seam: #b4b4b3;
+  --panel: #dbdbd9;
+  --radius-block: 3px;
+  --radius-card: 6px;
+  --radius-info: 9px;
+  --radius-arch: 18px;
+  --radius-pill: 9999px;
+}
+:root{--red:#df2639;--blue:#2452a5;--sheet:#fafaf8;--white:#fff;--video:#161619;--line:#d6d6d3}
+*{box-sizing:border-box}
+body{margin:0;background:var(--cream);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif;word-break:keep-all}
+main{max-width:1376px;margin:auto;padding:0 3% 60px}
+header,.row,nav,.tools,.tabs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header{padding:18px 0;justify-content:space-between}header strong{font-size:18px;letter-spacing:-.7px}
+i{display:inline-block;background:var(--accent);width:12px;height:12px;border-radius:var(--radius-block);margin-right:6px}
+a{color:inherit;text-underline-offset:4px}nav{gap:20px}
+h1,h2,h3,p{margin:0}h1{font-size:26px;letter-spacing:-1px}h2{font-size:21px;margin:34px 0 14px}h3{font-size:16px}
+small,.dim{color:var(--muted);font-size:12px}
+button,select,input,textarea{font:inherit;color:inherit;border:0;border-radius:var(--radius-card);padding:7px 10px;background:var(--paper)}
+button,select{cursor:pointer}button:hover,select:hover{background:var(--panel)}button:disabled{opacity:.45;cursor:default}
+button.on,.primary,.primary:hover{background:var(--strong);color:var(--white)}
+.work{display:grid;grid-template-columns:minmax(0,1fr) 280px;overflow:hidden;border-radius:var(--radius-info);border:1px solid var(--seam);margin-top:14px;background:var(--sheet)}
+.editor{min-width:0;background:var(--bg);display:flex;flex-direction:column}
+.head{padding:7px 12px;background:var(--paper);border-bottom:1px solid var(--seam)}
+.head button{background:var(--sheet)}.push{margin-left:auto}
+#zoom{width:72px;text-align:center;background:var(--sheet);font-variant-numeric:tabular-nums}
+.stage{position:relative;overflow:hidden;display:grid;place-items:center;min-height:370px;height:clamp(390px,53vh,610px);touch-action:none;background:radial-gradient(var(--seam) 1px,transparent 1px) 0 0/16px 16px}
+#board{height:calc(100% - 32px);width:calc(100% - 32px);position:absolute;overflow:visible;user-select:none;cursor:crosshair}
+#write{position:absolute;z-index:2;padding:6px;background:var(--white);border:2px solid var(--red);border-radius:var(--radius-card);width:246px}
+textarea{background:var(--white);width:100%;resize:none;display:block;color:var(--red)}
+.tools{justify-content:center;padding:6px;background:var(--paper);gap:3px;font-size:13px}
+.tools button{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:6px 8px}
+.tools svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#palette{background:var(--panel);border-top:1px solid var(--seam)}.tools b{padding:0 6px}
+#hint{background:var(--strong);color:var(--white);padding:7px 12px;text-align:center;font-size:13px;min-height:34px}
+aside{border-left:1px solid var(--seam);padding:16px;display:flex;flex-direction:column;gap:12px}
+label{display:block;font-weight:600}select{display:block;width:100%;font-weight:400;margin-top:4px}
+hr{width:100%;margin:2px 0;border:0;border-top:1px solid var(--line)}
+#list{max-height:222px;overflow:auto}#list label{font-size:13px;display:flex;align-items:flex-start;gap:6px;padding:8px 0;border-bottom:1px solid var(--line);font-weight:400;overflow-wrap:anywhere;white-space:pre-wrap}
+input[type=checkbox]{accent-color:var(--strong)}
+#preview{margin-top:auto}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+article,#except,#spec{background:var(--sheet);padding:16px;border-radius:var(--radius-info);border:1px solid var(--line)}
+article{display:flex;flex-direction:column;gap:10px}
+article.recommended{border-color:var(--accent)}
+em{font-size:12px;color:var(--white);background:var(--strong);padding:3px 7px;border-radius:var(--radius-block);font-style:normal}
+.mini{background:var(--panel);border-radius:var(--radius-card);padding:12px;text-align:center}
+.mini div{background:var(--sheet);padding:16px 0;font-size:25px}
+.mini span{border:2px solid var(--red);padding:2px;color:var(--red);font-size:14px}
+.mini b{font-size:12px;display:block;margin-top:6px;line-height:2}
+article button{margin-top:auto}
+#except,#spec{margin-top:22px;overflow:auto}#except p{padding:14px;background:var(--paper);margin-top:12px}
+table{border-collapse:collapse;width:100%;text-align:left;min-width:720px}td,th{padding:10px 6px;border-bottom:1px solid var(--line)}
+[hidden]{display:none!important}
+@media(max-width:950px){.work,.cards{grid-template-columns:1fr}aside{border:0}.stage{height:48vw;min-height:260px}nav{gap:10px}}
+</style>
+<main>
+<header><strong><i></i>drawyourhtml　<small>EDIT / 조작 시안</small></strong><nav><a href="#el-bar">도구 비교</a><a href="#el-note">요청 방식 비교</a><a href="#except">예외</a><a href="#spec">명세</a></nav></header>
+<h1>화면에 직접 표시하고 요청하기</h1>
+<p class="dim">첨부 예시를 재구성했습니다. ‘직접 그리기’를 누르고 두 시간에 각각 네모를 그린 뒤 옆을 클릭해 보세요.</p>
+<section class="work" id="fullflow">
+<div class="editor">
+<div class="head row"><strong>연습 화면</strong><button id="sample">예시 보기</button><button id="clear">직접 그리기</button><button class="push" id="hide">표시 숨기기</button><input id="zoom" value="100%" aria-label="배율 입력"></div>
+<div class="stage" id="stage">
+<svg id="board" viewBox="0 0 820 450" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="context-stroke"/></marker><clipPath id="crop"><rect width="820" height="450"/></clipPath></defs>
+<g clip-path="url(#crop)">
+<rect width="820" height="450" fill="var(--sheet)"/>
+<g fill="var(--ink)" font-size="13">
+<text x="25" y="25" font-weight="700">YOUTUBE　　 SCORES</text><text x="744" y="26">☰　　 ⋯</text>
+<text x="25" y="69" font-size="34" font-weight="750">The Beatles - Let it be solos</text>
+<text x="25" y="94" fill="var(--muted)">채널 · Nikola Gugoski</text>
+<path stroke="var(--ink)" d="M25 108H795M480 108V430M505 204H795M505 286H795M505 370H795"/>
+<rect x="25" y="123" width="430" height="213" rx="3" fill="var(--video)"/>
+<path d="M228 210L256 227L228 244Z" fill="var(--white)"/>
+<text x="40" y="148" fill="var(--white)" font-weight="600">The Beatles - Let it be solos</text>
+<text x="40" y="311" fill="var(--white)">0:19 / 2:22</text>
+<path d="M40 321H440" stroke="var(--muted)" stroke-width="3"/><path d="M40 321H102" stroke="var(--red)" stroke-width="3"/>
+<text x="25" y="359">A 0:05.2　　　　　　　　　　　　 2:22　　　　　　　　 B 0:19.7</text>
+<path d="M25 374H455" stroke="var(--seam)" stroke-width="3"/><path d="M44 374H103" stroke="var(--accent)" stroke-width="5"/>
+<text x="25" y="415" font-size="17" font-weight="650">0:19.0　　 Ⅰ◀　　 −5　　 ▶　　 +5　　 ▶Ⅰ</text><circle cx="433" cy="408" r="14" fill="var(--accent)"/>
+<text x="505" y="131">구간</text><text x="505" y="228">속도</text><text x="505" y="309">반복</text>
+<g fill="var(--muted)" font-size="46" font-weight="500"><text x="552" y="184">0:14</text><text x="654" y="184">~</text><text x="695" y="184">0:22</text><text x="700" y="266">1.0</text><text x="712" y="353">×0</text></g>
+<text x="777" y="267">×</text><path d="M508 267h50" stroke="var(--seam)" stroke-width="4" stroke-dasharray="9 4"/><path d="M508 267h10" stroke="var(--ink)" stroke-width="4"/>
+<text x="505" y="398" font-weight="700">테이크 0 ›</text><text x="505" y="424" fill="var(--muted)">아직 연습 세션 기록이 없어요.</text>
+</g><g id="art"></g><g id="marks"></g><g id="draft"></g></g>
+</svg>
+<div id="write" hidden><textarea rows="2" placeholder="이곳에 요청 입력" aria-label="설명"></textarea><div class="row"><button id="more">영역 추가</button><button id="cancel">취소</button><button class="primary push" id="done">완료</button></div></div>
+</div>
+<div id="hint" role="status"></div><div class="tools" id="palette"></div><div class="tools" id="bar"></div>
+</div>
+<aside>
+<h3>시안 조합 · A+A 확정</h3>
+<label>01　하단 도구<select data-for="el-bar" id="layout"><option value="A">A　그리기와 AI 표시 분리</option><option value="B">B　도구 먼저, 용도 전환</option><option value="C">C　추가 메뉴 펼치기</option></select></label>
+<label>02　설명 붙이기<select data-for="el-note" id="method"><option value="A">A　옆을 클릭해 쓰기</option><option value="B">B　표시 직후 입력</option><option value="C">C　글자 도구로 쓰기</option></select></label>
+<hr><div class="row"><strong id="count"></strong><small class="push">전달할 항목 선택</small></div>
+<div id="list"></div><button id="preview" class="primary"></button>
+<small>선택한 표시만 화면에서 확인합니다. 저장·외부 전송 없이 이 탭에서만 동작합니다.</small>
+</aside></section>
+<section class="element" data-chosen="A" id="el-bar"><h2>01　하단에서 도구 찾기</h2><div class="cards"></div></section>
+<section class="element" data-chosen="A" id="el-note"><h2>02　여러 영역에 설명 하나 붙이기</h2><div class="cards"></div></section>
+<section id="except"><h3>예외 상태</h3><br><div class="tabs"></div><p role="status"></p></section>
+<section id="spec"><h3>명세 · A+A 확정</h3><table><thead><tr><th>항목</th><th>채택 / 차선 / 탈락</th><th>이유와 흐름</th><th>값과 상태</th></tr></thead><tbody>
+<tr data-el="el-bar"><td>도구</td><td>A / 차선 없음 / B·C</td><td>사용자 결정 · 용도 → 도구 → 그리기</td><td>2개 용도 · 9개 도구 · 확인</td></tr>
+<tr data-el="el-note"><td>설명</td><td>A / 차선 없음 / B·C</td><td>사용자 결정 · 두 번 드래그 → 옆 클릭 → 완료</td><td>여러 표시와 글 하나 · 확인</td></tr>
+<tr><td>기본값</td><td>기본값(AI)</td><td>참조 패턴은 아래 후보별 표기와 동일 · 사용자 첨부와 그림판, iOS 메모 마크업, 사진 마크업, 카카오톡 추가 메뉴</td><td>빨강 #df2639 · 선 3px · 글 16px · 버튼 곡률 6px</td></tr>
+</tbody></table><p>시안의 100%는 예시 전체가 보이는 초기 크기입니다. 배율은 10~400%입니다. 시안 요소는 파랑, 요청은 빨강으로 구분합니다. 실제 편집기의 선택·마스킹·속성·저장 및 AI 연결은 생략했습니다.</p></section>
+</main>
+<script>
+const $=id=>document.getElementById(id), board=$('board'), stage=$('stage'), field=document.querySelector('textarea')
+const candidates=[
+[['용도를 먼저 고르기','⌕　 그리기　 |　 AI 표시','그리기 또는 AI 표시 → 위쪽 9개 도구 → 드래그','결과물에 들어갈지 미리 알 수 있습니다. 도구 줄이 한 줄 더 생깁니다.','iOS 메모 마크업 · 사용자 첨부'],
+['도구를 한 줄에 두기','⌕　 □　 ○　 ↗　 T　 ✎　 |　 AI 표시 ⇄','아래 9개 도구 → 용도 전환 → 드래그','도구를 바로 바꿉니다. 용도를 확인하지 않으면 시안에 그릴 수 있습니다.','그림판 리본 도구'],
+['필요할 때 펼치기','⌕　 ＋ 추가　 |　 ↶　 폭 맞춤','추가 → 용도 2개와 도구 9개 → 선택하면 접힘','그릴 공간이 넓습니다. 도구를 바꿀 때마다 다시 엽니다.','카카오톡 채팅 추가 메뉴']],
+[['옆을 클릭해 쓰기','두 번 드래그　 →　 옆을 클릭','여러 곳 표시 → 원하는 위치 클릭 → 입력창 1개','두 시간을 연이어 묶기 쉽습니다. 단순 클릭도 글 입력으로 이어집니다.','사용자 첨부 · 그림판 직접 입력'],
+['표시 직후 입력','설명 입력　 |　 영역 더 그리기','한 곳 표시 → 옆에 입력창 1개 → 영역 추가 또는 완료','한 곳씩 설명하기 빠릅니다. 여러 곳이면 영역 추가가 필요합니다.','사진 마크업 인라인 편집'],
+['글자 도구로 쓰기','□　 →　 T 글자　 →　 옆을 클릭','여러 곳 표시 → 글자 도구 → 위치 클릭 → 입력창 1개','글을 시작할 때가 분명합니다. 매번 도구를 바꿉니다.','그림판 텍스트 도구']]]
+candidates.forEach((group,i)=>group.forEach(([title,bar,flow,trade,ref],j)=>{
+ const id='ABC'[j],card=document.createElement('article')
+ card.className='cand'+(j?'':' recommended');card.dataset.id=id
+ card.innerHTML='<h3>'+id+'　'+title+(j?'':'　<em>채택</em>')+'</h3><div class="mini"><div>0:14 ~ 0:22 '+(i?'<span>각각 클릭 가능</span>':'')+'</div><b>'+bar+'</b></div><strong>'+flow+'</strong><p>'+trade+'</p><small>참조 · '+ref+'</small><button>'+id+'안 직접 써보기 ↑</button>'
+ card.querySelector('button').onclick=()=>{const pick=$(i?'method':'layout');pick.value=id;pick.onchange();$('fullflow').scrollIntoView({block:'center'})}
+ document.querySelectorAll('.cards')[i].append(card)
+}))
+for(const [name,desc] of Object.entries({'빈 화면':'프레임을 열면 도구가 활성화됩니다.　배율 —','글 없는 표시':'설명을 적거나 이 표시를 제외하세요.　[설명 쓰기]','서버 오류':'저장하지 못했습니다. 작업을 유지합니다.　[다시 시도]','연타':'요청 자료를 만드는 중입니다.　[준비 중…]　추가 클릭 차단','비로그인':'로컬 편집과 파일 전달 가능 · MCP는 로그인 후 사용','보기 전용':'돋보기와 이동만 사용 가능합니다.　[표시 숨기기]'})){
+ const b=document.createElement('button');b.textContent=name;document.querySelector('.tabs').append(b)
+ b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));document.querySelector('#except p').textContent=desc}
+}
+document.querySelector('.tabs button').click()
+const icons={
+ '돋보기':'M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0M15 15l6 6M7 10h6M10 7v6',
+ '이동':'M2 12h20M12 2v20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3',
+ '사각형':'M3 4h18v16H3Z','타원':'M22 12a10 8 0 1 1-20 0a10 8 0 1 1 20 0',
+ '직선':'M3 21L21 3','화살표':'M3 21L21 3H9M21 3v12','글자':'M4 7V4h16v3M12 4v16M8 20h8',
+ '글자 박스':'M2 3h20v18H2ZM7 8h10M12 8v9','펜':'M3 21l2-6L17 3l4 4L9 19ZM14 6l4 4',
+ '형광펜':'M4 16L16 4l5 5L9 21ZM3 21l3-3M13 21h8','지우개':'M3 14L14 3l7 7-11 11H9ZM8 9l7 7M9 21h12'}
+const names=Object.keys(icons).slice(2)
+let ai=true,tool='사각형',expanded=true,items=[],pending=[],art=[],drag=null,preview=false,hidden=false,pos,historyStack=[]
+let z=100,vx=0,vy=0
+const layout=()=>$('layout').value,method=()=>$('method').value
+function svg(tag,attrs,parent){
+ const o=document.createElementNS(board.namespaceURI,tag)
+ for(const [k,v] of Object.entries(attrs))o.setAttribute(k,v)
+ parent.append(o);return o
+}
+function paint(s,parent,color){
+ const {t,x,y,u,v}=s, X=Math.min(x,u),Y=Math.min(y,v),w=Math.abs(u-x),h=Math.abs(v-y)
+ const style={stroke:color,'stroke-width':3,fill:'none'}
+ if(s.text){
+ const lines=[],ctx=document.createElement('canvas').getContext('2d')
+ ctx.font='600 16px sans-serif'
+ for(const row of s.text.split('\n')){
+ let line=''
+ for(const c of row){
+ if(line&&ctx.measureText(line+c).width>Math.max(24,806-x)){lines.push(line);line=''}
+ line+=c
+ }
+ lines.push(line)
+ }
+ if(t==='글자 박스')svg('rect',{...style,x:x-6,y:y-5,width:Math.max(...lines.map(l=>ctx.measureText(l).width))+14,height:lines.length*20+10},parent)
+ lines.forEach((l,i)=>svg('text',{x,y:y+15+i*20,fill:color,'font-size':16,'font-weight':600},parent).textContent=l)
+ }else if(t==='사각형')svg('rect',{...style,x:X,y:Y,width:w,height:h},parent)
+ else if(t==='타원')svg('ellipse',{...style,cx:X+w/2,cy:Y+h/2,rx:w/2,ry:h/2},parent)
+ else if(['직선','화살표'].includes(t))svg('line',{...style,x1:x,y1:y,x2:u,y2:v,'marker-end':t==='화살표'?'url(#tip)':'none'},parent)
+ else svg('polyline',{...style,points:s.points.join(' '),'stroke-linecap':'round','stroke-linejoin':'round','stroke-width':t==='펜'?3:16,opacity:t==='펜'?1:.36},parent)
+}
+function render(){
+ for(const name of ['marks','art','draft','list'])$(name).replaceChildren()
+ art.forEach(s=>paint(s,$('art'),'var(--blue)'))
+ items.forEach((item,i)=>{
+ if(!hidden&&(!preview||item.checked))item.parts.forEach(s=>paint(s,$('marks'),'var(--red)'))
+ const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=item.checked;c.disabled=preview
+ c.onchange=()=>{item.checked=c.checked;render()}
+ l.append(c,document.createTextNode((i+1)+'. '+item.parts.at(-1).text));$('list').append(l)
+ })
+ if(!preview&&!hidden)pending.forEach(s=>paint(s,$('marks'),'var(--red)'))
+ $('count').textContent='요청 '+items.length+'개 · 영역 '+items.reduce((n,r)=>n+r.parts.length-1,0)+'곳'
+ if(!items.length)$('list').textContent='표시와 설명을 붙이면 여기에 모입니다.'
+ $('preview').textContent=preview?'편집으로 돌아가기':'선택한 요청 미리보기 ('+items.filter(r=>r.checked).length+')'
+ $('preview').disabled=!preview&&(!items.some(r=>r.checked)||!$('write').hidden)
+ $('hide').textContent=hidden?'표시 보이기':'표시 숨기기'
+ $('hide').disabled=preview
+ $('hint').textContent=preview?'전달 미리보기 · 체크한 요청만 보입니다':tool==='돋보기'?'좌클릭 확대 · 우클릭 축소':tool==='이동'?'드래그해서 화면을 이동하세요':(ai?'AI 표시 · 빨강　':'시안 요소 · 파랑　')+tool+'　'+(tool==='지우개'?'지울 펜 획 가까이를 클릭하세요':tool.startsWith('글자')?'글을 놓을 곳을 클릭하세요':!ai?'드래그해서 그려 보세요':(pending.length?pending.length+'곳 표시 중 · ':'')+({A:'영역을 그리고 옆을 클릭해 설명을 적으세요',B:'그리면 바로 입력창이 열립니다',C:'표시를 마친 뒤 글자 도구를 선택하세요'})[method()])
+ toolbar()
+}
+function toolbar(){
+ const bar=$('bar'),pal=$('palette');bar.replaceChildren();pal.replaceChildren()
+ function btn(parent,key,fn,on=false,label=true){
+ const b=document.createElement('button');b.title=key;b.setAttribute('aria-label',key)
+ if(icons[key])b.innerHTML='<svg viewBox="0 0 24 24"><path d="'+icons[key]+'"/></svg>'
+ if(label)b.append(key);b.classList.toggle('on',on);b.onclick=fn;parent.append(b)
+ }
+ const pick=t=>{dismissInput();tool=t;hidden=false;expanded=layout()!=='C';render()}
+ for(const k of ['이동','돋보기'])btn(bar,k,()=>pick(k),tool===k,layout()!=='B')
+ const mode=a=>{ai=a;expanded=true;pick('사각형');expanded=true;render()}
+ const modes=p=>{btn(p,'그리기',()=>mode(false),!ai);btn(p,'AI 표시',()=>mode(true),ai)}
+ const set=p=>names.forEach((t,i)=>btn(p,t,()=>pick(t),tool===t,layout()!=='B'&&[0,4,6].includes(i)))
+ if(!preview){
+ if(layout()==='A'){modes(bar);set(pal)}
+ if(layout()==='B'){set(bar);btn(bar,ai?'AI 표시 ⇄':'그리기 ⇄',()=>mode(!ai),true)}
+ if(layout()==='C'){btn(bar,expanded?'접기':'＋ 추가',()=>{expanded=!expanded;render()});modes(pal);set(pal)}
+ btn(bar,'↶ 취소',undo);bar.lastChild.disabled=!historyStack.length
+ }
+ pal.hidden=preview||layout()==='B'||!expanded
+ btn(bar,'폭 맞춤',fit)
+ board.style.cursor=tool==='돋보기'?'zoom-in':tool==='이동'?'grab':'crosshair'
+}
+function checkpoint(){historyStack.push(structuredClone({items,pending,art}))}
+function undo(){dismissInput();if(historyStack.length)({items,pending,art}=historyStack.pop());render()}
+function dismissInput(){$('write').hidden=true;field.value='';drag=null;$('draft').replaceChildren()}
+function write(x,y){
+ pos={x:Math.min(780,Math.max(5,x)),y:Math.min(426,Math.max(2,y))}
+ const p=new DOMPoint(pos.x,pos.y).matrixTransform(board.getScreenCTM()),r=stage.getBoundingClientRect(),box=$('write')
+ box.hidden=false;box.style.left=Math.max(0,Math.min(r.width-250,p.x-r.left))+'px';box.style.top=Math.max(0,Math.min(r.height-120,p.y-r.top))+'px'
+ $('more').hidden=!ai||!pending.length;field.placeholder=ai?'요청 입력':'시안 글자 입력';field.style.color=box.style.borderColor=ai?'var(--red)':'var(--blue)';field.focus();render()
+}
+$('done').onclick=()=>{
+ if(!field.value.trim()){field.focus();return}
+ checkpoint();const note={...pos,text:field.value,t:tool}
+ if(ai){items.push({parts:[...pending,note],checked:true});pending=[]}else art.push(note)
+ if(tool.startsWith('글자'))tool='사각형'
+ dismissInput();render()
+}
+$('cancel').onclick=()=>{dismissInput();render()}
+$('more').onclick=()=>{const value=field.value;dismissInput();field.value=value;tool='사각형';render()}
+field.onkeydown=e=>{if(e.isComposing)return;if(e.key==='Escape')$('cancel').click();if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))$('done').click()}
+function point(e){return new DOMPoint(e.clientX,e.clientY).matrixTransform(board.getScreenCTM().inverse())}
+function scale(n,p={x:vx+41000/z,y:vy+22500/z}){
+ const next=Math.min(400,Math.max(10,n))
+ vx=p.x-(p.x-vx)*z/next;vy=p.y-(p.y-vy)*z/next;z=next
+ board.setAttribute('viewBox',[vx,vy,82000/z,45000/z].join(' '));$('zoom').value=Math.round(z)+'%'
+}
+function fit(){vx=vy=0;z=100;scale(100)}
+$('zoom').onfocus=e=>e.target.select()
+$('zoom').onkeydown=e=>{if(e.key==='Escape')e.target.value=Math.round(z)+'%';if(['Escape','Enter'].includes(e.key))e.target.blur()}
+$('zoom').onblur=e=>{const s=e.target.value.trim().replace(/%$/,'');if(/^\d+$/.test(s)&&+s>=10&&+s<=400)scale(+s);else{e.target.value=Math.round(z)+'%';$('hint').textContent='10~400 사이의 정수를 입력하세요'}}
+board.oncontextmenu=e=>{if(tool==='돋보기')e.preventDefault()}
+board.onpointerdown=e=>{
+ if(!$('write').hidden)return
+ const p=point(e),{x,y}=p
+ if(tool==='돋보기'){
+ const steps=[10,15,25,33,50,67,75,100,125,150,200,300,400]
+ if(e.button===2)scale(steps.reverse().find(n=>n<z)||10,p)
+ if(e.button===0)scale(steps.find(n=>n>z)||400,p)
+ return
+ }
+ if(e.button!==0||preview&&tool!=='이동')return
+ if(tool!=='이동'&&(x<0||y<0||x>820||y>450))return
+ if(hidden&&ai){hidden=false;render()}
+ if(tool.startsWith('글자'))return write(x,y)
+ if(tool==='지우개'){
+ const group=ai?[pending,...items.map(i=>i.parts)]:[art]
+ for(const a of group){const i=a.findLastIndex(s=>['펜','형광펜'].includes(s.t)&&s.points.some(([u,v])=>Math.hypot(u-x,v-y)<14))
+ if(i>=0){checkpoint();a.splice(i,1);render();break}}
+ return
+ }
+ board.setPointerCapture(e.pointerId);drag={x,y,t:tool,u:x,v:y,points:[[x,y]],cx:e.clientX,cy:e.clientY}
+}
+board.onpointermove=e=>{
+ if(!drag)return
+ const {x,y}=point(e)
+ if(tool==='이동'){vx+=drag.x-x;vy+=drag.y-y;scale(z);return}
+ drag.u=x;drag.v=y;drag.points.push([x,y]);$('draft').replaceChildren();paint(drag,$('draft'),ai?'var(--red)':'var(--blue)')
+}
+board.onpointercancel=()=>{drag=null;render()}
+board.onpointerup=e=>{
+ if(!drag)return
+ board.onpointermove(e);const s=drag;drag=null;$('draft').replaceChildren()
+ if(tool==='이동')return
+ if(Math.hypot(e.clientX-s.cx,e.clientY-s.cy)<4){if(ai&&method()==='A')write(s.x,s.y);return}
+ checkpoint();(ai?pending:art).push(s);render()
+ if(ai&&method()==='B')write(Math.min(s.x,s.u,570),Math.max(4,Math.min(s.y,s.v)-28))
+}
+function reset(example){
+ dismissInput();if(items.length||pending.length||art.length)checkpoint();items=[];pending=[];art=[];hidden=preview=false;ai=true;tool='사각형';expanded=layout()!=='C';fit()
+ const rect=(x,y,w,h)=>({t:'사각형',x,y,u:x+w,v:y+h})
+ if(example)items=[
+ {parts:[rect(546,139,103,56),rect(690,139,103,56),{x:552,y:114,text:'각각 클릭 가능. 클릭하면 구간 적용'}]},
+ {parts:[rect(501,251,66,28),{x:562,y:209,text:'크기 키우고 클릭\n해서 속도 설정'}]},
+ {parts:[rect(702,299,89,63),{x:550,y:290,text:'클릭 가능. 반복\n켜졌으면 진한 검정,\n꺼졌으면 더 연한 회색'}]}].map(a=>({...a,checked:true}))
+ render()
+}
+$('sample').onclick=()=>reset(true);$('clear').onclick=()=>reset(false)
+$('preview').onclick=()=>{preview=!preview;hidden=false;tool=preview?'이동':'사각형';render()}
+$('hide').onclick=()=>{hidden=!hidden;render()}
+$('layout').onchange=$('method').onchange=()=>{dismissInput();preview=hidden=false;tool='사각형';expanded=layout()!=='C';render()}
+reset(true)
+</script></html>
