@@ -25,3 +25,5 @@ git status -sb, git rev-parse --short HEAD, rg 및 sed로 요구사항·App·edi
 ## A+A 확정 및 게시
 
 사용자 ‘추천 조합 커밋 push PR 게시까지 진행’에 따라 두 A안을 기본 선택으로 확정하고 차선 없이 B·C 비교 기능 유지. 시안·명세·요구사항·계획·인수인계·이 진행 기록을 docs/edit-aa에서 main 대상 PR로 게시한다. 열린 호스팅 PR #79와 분리했다. 제품 구현·배포·머지는 이번 범위에 포함하지 않는다.
+
+[PR #81](https://github.com/choise-hun/drawyourhtml/pull/81) 첫 CI 필수 검사 통과, 자동 리뷰 2건 재현 후 시안 수정. Playwright에서 펜·형광펜 설명 후 지우기와 B 용도 전환(타원·화살표·펜)이 수정 전 실패하고 수정 후 통과했다. 기존 세 조합과 배율·미리보기·4폭 검사도 재통과했다.
