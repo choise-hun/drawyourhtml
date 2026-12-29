@@ -27,4 +27,10 @@ PLAYWRIGHT_BROWSERS_PATH="$d/browsers" PW_WORKERS=2 PW_PORT=3386 npx playwright 
 
 ## PR 검증
 
-PR 생성 및 `bash ~/config/bin/pr-wait.sh` 확인 후 갱신한다.
+[PR #84](https://github.com/choise-hun/drawyourhtml/pull/84) · `feat/edit-2-drawing` → `main`. 결과 문서 커밋 후 같은 명령을 한 번 더 실행하고 최신 판정은 최종 보고에 남긴다.
+
+- `9c9ee49` (`26d19f0` 백엔드 + `2ea72c9` 프론트·테스트 + `9c9ee49` 문서) · `bash ~/config/bin/pr-wait.sh 84` 종료 3. CI 20개 체크 전부 통과(대기 0·실패 0). Codex 자동 리뷰 P2 1건 도착.
+- [글자 박스 재편집 시 최소 높이 보존](https://github.com/choise-hun/drawyourhtml/pull/84#discussion_r5086019741) 반영. `frontend/src/canvas/editor.ts`의 `write()`가 기존 요소 재편집 시 `fitText()` 결과 전체(`bbox` 포함)를 `update()`로 넘겨, 자동 확장된 `bbox.h`가 `drawing.minHeight`를 덮어쓰는 문제를 재현했다(`test/e2e/edit-drawing.spec.js` 새 회귀 테스트 `minheight-red.log`에서 기대 `78.63`, 실제 `116`으로 실패).
+- `635ea95`에서 `write()`의 기존 요소 수정 경로가 `{ text }` 패치만 `update()`로 전달하도록 수정하고, `test/e2e/edit-drawing.spec.js`에 여러 줄 확장 후 다시 축소할 때 원래 최소 높이 복원 회귀 테스트를 추가했다.
+- `PW_CHANNEL=chrome PW_PORT=3387 npx playwright test test/e2e/edit-drawing.spec.js test/e2e/layout/edit-drawing.spec.js` 8/8 통과(`review-green.log`) 및 `npm run build` 성공(`index-DTxi_Zzg.js` 936.66 kB, `index-dXaZEcyu.css` 52.83 kB, `review-build.log`). 리뷰 스레드에 반영 답글 작성 후 GraphQL `resolveReviewThread`로 `isResolved=true` 처리.
+- `635ea95` · `bash ~/config/bin/pr-wait.sh 84` 종료 0. CI 20개 체크 전부 통과(대기 0·실패 0), 미해결 리뷰 스레드 0건. 일반 코멘트의 `has_unresolved_findings`는 `9c9ee49` 당시 기록이며 현재 미해결 스레드는 없다.

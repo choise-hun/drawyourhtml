@@ -13,10 +13,10 @@ git status -sb, git rev-parse --short HEAD, rg 및 sed로 요구사항·App·edi
 | 범위 | 상태 | 입력과 완료 조건 |
 | --- | --- | --- |
 | EDIT-1 배율 | [PR #83](https://github.com/choise-hun/drawyourhtml/pull/83) 머지 완료(`9745736`) · [결과](결과/EDIT-1_배율.md) | P1~P2, V1·V7 |
-| EDIT-2 그리기 | 주니어 §4 전체 회귀 통과 · PR 검증 진행 중 · [결과](결과/EDIT-2_그리기.md) | P3~P4, V2·V5·V7 |
+| EDIT-2 그리기 | [PR #84](https://github.com/choise-hun/drawyourhtml/pull/84) 사용자 머지 대기 · [결과](결과/EDIT-2_그리기.md) | P3~P4, V2·V5·V7 |
 | EDIT-3 AI 표시 | 구현 전 | P4~P5, V3~V7 |
 
-EDIT-2는 feat/edit-2-drawing의 아래 §0 재개 기록에서 주니어 §4로 이어간다. EDIT-3은 별도다.
+EDIT-2는 [PR #84](https://github.com/choise-hun/drawyourhtml/pull/84) 사용자 머지 대기 중이다. EDIT-3은 #84 머지 및 `main` 동기화 후 별도 착수한다.
 
 ## 후속 요청 — HTML 시안 비교
 
@@ -139,4 +139,5 @@ gh pr view 83에서 main MERGED(9745736) 확인. git fetch origin main, git swit
 
 - 시니어 증거(Node 25/25, Kotlin XML 57/57, Playwright 22/22, `frontend/dist` 산출물, Chrome 직접 조작, 4폭 스크린샷)와 현재 코드를 대조했다.
 - 전체 회귀 1회: 원격 `verify` 종료 0(빌드 성공·Node 142/142), 원격 `backend` 종료 0(Kotlin 95/95, 실패 0), 로컬 Chrome 전체 E2E 363/370(EDIT-2 전건 통과, 기존 7건 실패) → Playwright 지정 Chromium v1255(`PW_WORKERS=2`) 재검증 7/7 종료 0. [결과](결과/EDIT-2_그리기.md) 작성 및 인수인계 메모 §1·§2·§7 갱신.
-- 백엔드·프론트엔드·문서를 논리적으로 커밋하고 `feat/edit-2-drawing` push 및 `main` 대상 PR을 생성해 `bash ~/config/bin/pr-wait.sh`로 CI와 에이전트 리뷰를 확인한다. 사용자 머지·EDIT-3·배포 제외.
+- `26d19f0`(백엔드)·`2ea72c9`(프론트·테스트)·`9c9ee49`(문서) 게시 후 `main` 대상 [PR #84](https://github.com/choise-hun/drawyourhtml/pull/84) 생성. `bash ~/config/bin/pr-wait.sh 84` 종료 3(CI 20/20 통과, Codex P2 1건: 글자 박스 재편집 시 `minHeight` 덮어쓰기).
+- `635ea95`에서 `frontend/src/canvas/editor.ts` `write()`의 기존 요소 재편집이 `{ text }` 패치만 `update()`로 넘기도록 수정하고 `test/e2e/edit-drawing.spec.js`에 회귀 테스트 추가(Red→Green 8/8, `npm run build` 성공). 답글 및 resolve 후 `pr-wait.sh 84` 종료 0(CI 20/20 통과, 미해결 0건). [결과](결과/EDIT-2_그리기.md)와 인수인계 메모 갱신 후 문서 커밋 push, 최종 확인은 세션 보고에 남긴다. 사용자 머지·EDIT-3·배포 제외.
