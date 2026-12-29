@@ -6,7 +6,7 @@ import { cloudConfig } from './cloud/config';
 import './OAuthConsent.css';
 
 const pending = 'dyh-consent';
-const callback = 'localone://auth-callback';
+const callbacks = new Set(['localone://auth-callback', 'https://localone.choisehun-service.cloud/login']);
 const align = 'consent:left,right';
 const messages = {
   login: ['Google 로그인으로 이동 중…', '로그인하면 이 화면으로 돌아와 사용할 계정을 확인할 수 있어요.'],
@@ -28,9 +28,11 @@ type Screen = keyof typeof messages | 'account' | 'decision';
 type Action = 'approve' | 'deny';
 type Account = { subject: string; email: string };
 
-// 등록된 앱 URI의 원문까지 비교한다. 웹 콜백은 미확정이다.
-function allowed(value: unknown, action?: Action): value is string {
-  if (typeof value !== 'string' || !value.startsWith(callback + '?') || /[#\s\\]/.test(value)) return false;
+// URL 정규화 전에 쿼리 앞의 원문을 비교한다. 첫 동의 응답은 조회한 주소로만 돌아간다.
+function allowed(value: unknown, action: Action | undefined, requested: string | undefined): value is string {
+  if (typeof value !== 'string' || /[#\s\\]/.test(value)) return false;
+  const base = value.split('?', 1)[0];
+  if (!callbacks.has(base) || (action && base !== requested)) return false;
   const query = new URL(value).searchParams;
   const field = action === 'deny' ? 'error' : 'code';
   return (
@@ -50,6 +52,7 @@ export function mountConsent(root: Root, params: URLSearchParams) {
   let sequence = 0;
   let request: AbortController | undefined;
   let ended = false;
+  let requestedCallback: string | undefined;
 
   function invalidate() {
     sequence++;
@@ -248,7 +251,7 @@ export function mountConsent(root: Root, params: URLSearchParams) {
     if (!(await current(turn)) || turn !== sequence) return;
     if (action || result?.redirect_url !== undefined) {
       const target = result?.redirect_url;
-      if (!allowed(target, action)) return finish('blocked');
+      if (!allowed(target, action, requestedCallback)) return finish('blocked');
       finish(action === 'deny' ? 'cancel' : action ? 'done' : 'back');
       if (import.meta.env.MODE === 'test') {
         Object.assign(window, { __fakeReturn: target });
@@ -256,7 +259,7 @@ export function mountConsent(root: Root, params: URLSearchParams) {
       return;
     }
     if (!result || typeof result !== 'object') return finish('invalid');
-    if (result.redirect_uri !== callback) return finish('blocked');
+    if (!callbacks.has(result.redirect_uri)) return finish('blocked');
     if (
       result.authorization_id !== id ||
       result.user?.id !== session.user.id ||
@@ -265,6 +268,7 @@ export function mountConsent(root: Root, params: URLSearchParams) {
       !result.client.name.trim()
     )
       return finish('invalid');
+    requestedCallback = result.redirect_uri;
     show('decision', result.client.name);
   }
 
