@@ -1,3 +1,4 @@
+import { importedGroups } from '../model';
 // 프로젝트 생성·전환·삭제, 자동 저장(W-01), 문서 교체와 프레임 전환(F4-2)을 맡는다.
 // - 프로젝트 작업은 줄을 세워 하나씩 돌리고, 세대 번호로 밀려난 작업의 늦은 결과를 버린다.
 // - 자동 저장은 편집 뒤 500ms 디바운스, 전환·페이지 숨김·떠나기 직전에는 즉시 flush.
@@ -2244,7 +2245,7 @@ export class ProjectSession {
           ...meta,
           board: serializeBoard(f.board),
           nodes: f.board.original.map(serializeLeaf),
-          groups: [],
+          groups: importedGroups(f.board),
           revision: 0,
           updatedAt: now,
         };
