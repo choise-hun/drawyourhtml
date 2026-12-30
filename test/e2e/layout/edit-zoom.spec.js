@@ -26,7 +26,7 @@ for (const width of [390, 768, 1150, 1280]) {
       await expect(zoom).toHaveText('—');
       await expect(zoom).toBeDisabled();
       await openBoard(page);
-      await expect(page.locator('[data-align-group="editTools:center-y@1150"]')).toHaveCount(9);
+      await expect(page.locator('[data-align-group="editTools:center-y@1150"]')).toHaveCount(10);
       await expect(page.locator('button[aria-label="이동"] + button')).toHaveAccessibleName('돋보기');
       await lens.click();
       await expect(lens).toHaveAttribute('aria-pressed', 'true');

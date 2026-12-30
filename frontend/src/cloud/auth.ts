@@ -2,7 +2,7 @@
 // 하나가 있을 때만 로드한다(비로그인 사용자의 외부 요청 0, FR-CLD-01). 테스트 모드는 같은 모양의 대역을 읽는다(E21).
 import type { CloudConfig } from './config';
 
-export type CloudUser = { drawingVersion?: 1; id: string; email: string; displayName: string };
+export type CloudUser = { drawingVersion?: 1; annotationVersion?: 1; id: string; email: string; displayName: string };
 export type AuthState =
   | { status: 'off' }
   | { status: 'signed-out' }

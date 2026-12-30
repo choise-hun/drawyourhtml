@@ -350,7 +350,7 @@ test('S1 실제 v1 DB를 v5로 한 번만 이관하고, 이관 중단 시 v1 원
   });
   await expect(page.locator('.frames')).toHaveCount(0); // 일반 HTML은 전환 줄 없음
   d = await dump(page);
-  expect(d.version).toBe(5); // F8-2: v1 프레임 이관과 파일 목록 등록을 같은 업그레이드에서 수행한다.
+  expect(d.version).toBe(6); // F8-2: v1 프레임 이관과 파일 목록 등록을 같은 업그레이드에서 수행한다.
   expect(d.projects.map((x) => [x.id, x.updatedAt])).toEqual([['p1', 2000], ['p2', 1500], ['p3', 1200]]);
   expect(d.parts.map((x) => x.id)).toEqual(['part1']);
   expect(d.workspaces).toEqual([
@@ -755,7 +755,7 @@ test('F8-2 v3 파일과 대기 작업을 보존하고 파일 추가·저장 실�
     db.close();
     return { version: db.version, ...result };
   }, { name: DB, stores: ['projects', 'documents', ...Object.keys(v3)] });
-  expect(migrated.version).toBe(5);
+  expect(migrated.version).toBe(6);
   for (const [store, rows] of Object.entries(v3)) {
     expect(migrated[store]).toHaveLength(rows.length);
     expect(migrated[store]).toEqual(expect.arrayContaining(rows));

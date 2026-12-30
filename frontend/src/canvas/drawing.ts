@@ -15,7 +15,13 @@ export const drawNames = {
 export type DrawTool = keyof typeof drawNames;
 type XY = { x: number; y: number };
 
-export function makeLeaf(tool: DrawTool, path: XY[], shift: boolean, weight?: number): Leaf | undefined {
+export function makeLeaf(
+  tool: DrawTool,
+  path: XY[],
+  shift: boolean,
+  weight?: number,
+  color = '#2452A5'
+): Leaf | undefined {
   if (tool === 'erase') return;
   const a = path[0],
     b = path[path.length - 1];
@@ -72,7 +78,7 @@ export function makeLeaf(tool: DrawTool, path: XY[], shift: boolean, weight?: nu
     ...(drawing ? { drawing } : {}),
     style: {
       fill: null,
-      stroke: sw ? '#2452A5' : null,
+      stroke: sw ? color : null,
       strokeWidth: sw,
       opacity: tool === 'highlighter' ? 0.36 : 1,
       radius: 0,
@@ -87,7 +93,7 @@ export function makeLeaf(tool: DrawTool, path: XY[], shift: boolean, weight?: nu
           align: 'left',
           lineHeight: 1.25,
           letterSpacing: 0,
-          color: '#2452A5',
+          color,
         }
       : null,
   };
@@ -151,18 +157,29 @@ export function trace(ctx: CanvasRenderingContext2D, n: Leaf) {
 }
 
 // 두 선분의 교차 또는 끝점과 반대 선분 사이 거리로 빠른 지우개 이동도 잡는다.
-function near(p: XY, a: XY, b: XY, r: number) {
+export function near(p: XY, a: XY, b: XY, r: number) {
   const dx = b.x - a.x,
     dy = b.y - a.y;
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= r;
 }
+/** 요소의 선을 이루는 문서 좌표(가장자리·타원 둘레·획) */
+export function outline({ drawing: d, bbox: { x, y, w, h } }: Leaf): XY[] {
+  const at = ([u, v]: number[]) => ({ x: x + u * w, y: y + v * h });
+  if (d && 'points' in d) return d.points.map(at);
+  if (d?.type === 'ellipse')
+    return Array.from({ length: 49 }, (_, i) => {
+      const t = (i * Math.PI) / 24;
+      return at([0.5 + Math.cos(t) / 2, 0.5 + Math.sin(t) / 2]);
+    });
+  return [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]].map(at);
+}
 const cross = (a: XY, b: XY, p: XY) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 export function erased(n: Leaf, path: XY[]) {
-  const { drawing: d, bbox: b } = n;
+  const { drawing: d } = n;
   if (d?.type !== 'pen' && d?.type !== 'highlighter') return false;
   const r = n.style.strokeWidth / 2 + 2;
-  const points = d.points.map(([x, y]) => ({ x: b.x + x * b.w, y: b.y + y * b.h }));
+  const points = outline(n);
   return points.some((p, i) => {
     const q = points[i - 1] ?? p;
     return path.some((a, j) => {
