@@ -1953,6 +1953,8 @@ export function App() {
     (s.cloud?.user.drawingVersion === 1 && !['offline','conflict','expired','error'].includes(cloudState)));
   const markEnabled = drawEnabled && (!active || !s?.linkOf(active.id) || s.cloud?.user.annotationVersion === 1);
   useLayoutEffect(() => {
+    // 연결이 끊겨 도구만 막히면 적던 글을 먼저 확정한다. 쓰기 권한을 잃은 때는 남기지 않는다.
+    if (!(drawEnabled && markEnabled) && zoomEnabled && !s?.readOnlyProject) e?.finishWriting();
     e?.allowDrawing(drawEnabled);
     e?.allowAnnotating(markEnabled);
     e?.concealMarks(previewing || !!compare);

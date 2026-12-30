@@ -125,7 +125,7 @@ class McpTools(
                 frameKeyProps()
                 prop("baseRevision", "integer", "read_frame이 준 revision") { put("minimum", 1) }
                 prop("saveId", "string", "이번 쓰기마다 새 UUID(재전송이면 같은 값)") { put("format", "uuid") }
-                prop("content", "object", "고친 프레임 본문 {board, nodes, groups}(리소스 dyh://schema/frame-content 규칙)")
+                prop("content", "object", "고친 프레임 본문 {board, nodes, groups}와 읽은 drawingVersion(리소스 dyh://schema/frame-content 규칙)")
             }
         ),
         ToolDef("publish_design", "HTML 시안 게시",

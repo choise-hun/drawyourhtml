@@ -7,6 +7,7 @@
   "additionalProperties": false,
   "required": ["board", "nodes", "groups"],
   "properties": {
+    "drawingVersion": { "enum": [1], "description": "읽은 본문에 있으면 그대로 돌려준다. drawing이 있는 리프가 있으면 필수(빠지면 400 path=content.drawingVersion)" },
     "board": { "description": "읽은 값과 같아야 한다(바꾸면 400 path=content.board)", "type": ["object", "null"] },
     "nodes": { "type": "array", "maxItems": 5000, "items": { "$ref": "#/$defs/leaf" } },
     "groups": {
@@ -95,6 +96,7 @@
         "style": { "$ref": "#/$defs/style" },
         "text": { "$ref": "#/$defs/text" },
         "groupId": { "type": "string", "description": "groups[].id 중 하나" },
+        "drawing": { "type": "object", "description": "사용자가 그린 도형·획. 이 키가 있는 리프는 고치거나 지우거나 새로 만들지 말고 받은 그대로, 같은 순서로 돌려준다(어기면 400 path=content.nodes)" },
         "original": {
           "type": "object",
           "additionalProperties": false,

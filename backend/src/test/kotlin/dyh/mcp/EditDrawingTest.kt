@@ -26,4 +26,14 @@ class EditDrawingTest {
             }
         }
     }
+
+    @Test fun `DEF-074 AI에게 주는 본문 규칙이 그리기 본문의 키를 금지하지 않는다`() {
+        val schema = Json.parseToJsonElement(checkNotNull(javaClass.getResource("/mcp/frame-content.schema.json")).readText()).jsonObject
+        fun keys(o: JsonObject) = o.getValue("properties").jsonObject.keys
+        assertEquals(emptySet(), data.keys - keys(schema))
+        val leaf = schema.getValue("\$defs").jsonObject.getValue("leaf").jsonObject
+        assertEquals(emptySet(), data.getValue("nodes").jsonArray.flatMap { it.jsonObject.keys }.toSet() - keys(leaf))
+        // AI 표시는 MCP 입력으로 받지 않는다(EDIT 명세 §3)
+        assertFalse("annotations" in keys(schema))
+    }
 }
