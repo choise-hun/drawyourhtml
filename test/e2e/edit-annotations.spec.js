@@ -549,3 +549,105 @@ test('EDIT-3 V5·V6 클라우드 저장·전체 삭제·MCP 전문은 고른 요
   }
   await expect.poll(() => frame.content.annotations).toEqual([]);
 });
+
+const SYNCED = '저장됨 · 동기화됨';
+test('EDIT 관문 DEF-071 연결이 끊겨 도구가 막혀도 적던 글을 확정해 남긴다', async ({ page, context }) => {
+  await cloudStart(page);
+  await login(page);
+  const state = page.locator('.save-state');
+  const cut = async (tool) => {
+    await context.setOffline(true);
+    await expect(button(page, tool)).toBeDisabled();
+  };
+  const back = async (tool) => {
+    await context.setOffline(false);
+    await expect(button(page, tool)).toBeEnabled();
+    await expect(state).toHaveText(SYNCED);
+  };
+  await button(page, 'AI 표시').click();
+  await drag(page, ...V3[0].rects[0]);
+  await click(page, ...V3[0].at);
+  await note(page).fill('캔버스에 적던 요청');
+  await cut('AI 표시');
+  expect((await marks(page)).map((a) => a.note?.text.content)).toEqual(['캔버스에 적던 요청']);
+  await back('AI 표시');
+
+  await rows(page).first().click();
+  await panel(page).getByRole('textbox', { name: '요청 글' }).fill('속성 칸에 적던 요청');
+  await cut('AI 표시');
+  expect((await marks(page)).map((a) => a.note.text.content)).toEqual(['속성 칸에 적던 요청']);
+  await back('AI 표시');
+
+  await button(page, '그리기').click();
+  await page.getByRole('toolbar', { name: '시안에 추가' }).getByRole('button', { name: '글자', exact: true }).click();
+  await click(page, 100, 60);
+  await note(page).fill('시안에 적던 글');
+  await cut('그리기');
+  expect((await hook(page, 'getScene')).nodes.at(-1).text.content).toBe('시안에 적던 글');
+});
+
+test('EDIT 관문 DEF-071 글을 적는 중 원격 변경이 와도 글을 남기고 충돌로 알린다', async ({ page }) => {
+  const cloud = await cloudStart(page);
+  const frame = frameOf(cloud, await login(page));
+  await button(page, 'AI 표시').click();
+  await drag(page, ...V3[0].rects[0]);
+  await expect.poll(() => frame.content.annotations?.length).toBe(1);
+  await expect(page.locator('.save-state')).toHaveText(SYNCED);
+  await click(page, ...V3[0].at);
+  await note(page).fill('적는 중');
+  frame.revision++;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('.save-state')).toContainText('충돌');
+  expect((await marks(page)).map((a) => a.note?.text.content)).toEqual(['적는 중']);
+});
+
+test('EDIT 관문 DEF-072 관계없는 실행 취소가 예전에 글 없이 둔 요청을 다시 열지 않는다', async ({ page }) => {
+  await start(page, []);
+  await drag(page, ...V3[1].rects[0]);
+  await button(page, '선택').click();
+  await button(page, 'AI 표시').click();
+  await request(page, V3[0]);
+  await choose(page, 1);
+  await click(page, 598, 139);
+  await page.keyboard.press('ArrowRight');
+  await undo(page);
+  await click(page, 60, 400);
+  await expect(note(page)).toHaveCount(0);
+  await drag(page, ...V3[2].rects[0]);
+  expect((await marks(page)).map((a) => a.marks.length)).toEqual([1, 2, 1]);
+  // 표시를 취소했다가 다시 실행하면 그 요청에 이어 붙는다
+  await undo(page);
+  await button(page, '다시 실행').click();
+  await drag(page, 300, 300, 60, 30);
+  expect((await marks(page)).map((a) => a.marks.length)).toEqual([1, 2, 2]);
+});
+
+test('EDIT 관문 DEF-073 아트보드 밖에서 시작한 그리기·표시는 만들지 않는다', async ({ page }) => {
+  await start(page, []);
+  // 아트보드(높이 450) 아래 무대에서 안쪽으로 끈다
+  await drag(page, 300, 470, 200, -200);
+  expect(await marks(page)).toEqual([]);
+  await button(page, '그리기').click();
+  await drag(page, 300, 470, 200, -200);
+  expect((await hook(page, 'getScene')).nodes).toHaveLength(4);
+});
+
+test('EDIT 관문 DEF-073 미리보기에서는 표시를 그리지 않는다', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.__DYH_TEST__);
+  await page.locator('input[type=file]').setInputFiles('test/fixtures/dyh-spec-v1.html');
+  const mode = (name) => page.getByRole('button', { name, exact: true }).click();
+  const shot = () => page.evaluate(() => document.querySelector('.lower-canvas').toDataURL());
+  const preview = async () => {
+    await mode('미리보기');
+    await expect.poll(async () => (await hook(page, 'viewState')).centered).toBe(true);
+  };
+  await preview();
+  const clean = await shot();
+  await mode('편집');
+  await button(page, 'AI 표시').click();
+  await request(page, { rects: [[20, 20, 80, 40]], at: [20, 90], note: '미리보기에 없는 글' });
+  expect(await marks(page)).toHaveLength(1);
+  await preview();
+  await expect.poll(shot).toBe(clean);
+});

@@ -577,6 +577,7 @@ export class Editor {
    */
   setLocked(locked: boolean) {
     if (this.locked === locked) return;
+    if (locked) this.finishWriting();
     this.locked = locked;
     this.setTool(this.tool);
   }
@@ -586,12 +587,18 @@ export class Editor {
     if (n?.text && target instanceof Textbox && n.text.content !== target.text)
       this.update(n.id, { text: { ...n.text, content: target.text } });
   }
+  /** 그리기·AI 표시에 적던 글을 확정한다. 잠금·연결 끊김이 입력 칸을 없애기 전에 불러야 글이 사라지지 않는다. */
+  finishWriting() {
+    this.writing?.blur();
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && field.matches('.annotations :is(textarea,input)')) field.blur();
+  }
   /**
    * 코드에서 캔버스 글자 편집을 확정한다. `exitEditing()`은 종료 이벤트 안에서 다시 그려 떼어 낸 글자 객체를
    * Fabric이 이어서 쓰다 예외를 내므로, 이벤트 없이 끝낸 뒤 한 번만 기록한다.
    */
   finishText() {
-    this.writing?.blur();
+    this.finishWriting();
     const active = this.canvas.getActiveObject();
     if (!(active instanceof Textbox) || !active.isEditing) return;
     active.exitEditingImpl();
@@ -770,13 +777,18 @@ export class Editor {
       const ids = this.ids;
       to.push(this.step);
       const { nodes, annotations } = from.pop()!;
-      if (annotations !== this.annotations) {
+      const before = this.annotations;
+      if (annotations !== before) {
         this.annotations = annotations;
         this.hidden = false;
         this.settlePick();
         if (this.annotations.find((a) => a.id === this.current)?.note) this.current = undefined;
-        // 글을 취소했으면 같은 요청에 이어서 다시 적는다.
-        if (this.tool === 'mark') this.current ??= [...annotations].reverse().find((a) => !a.note)?.id;
+        // 글을 취소했거나 표시를 다시 실행했으면 그 요청에 이어서 적는다. 전부터 글 없이 둔 요청은 다시 열지 않는다.
+        if (this.tool === 'mark')
+          this.current ??= [...annotations].reverse().find((a) => {
+            const prior = before.find((b) => b.id === a.id);
+            return !a.note && (prior ? prior.note : redo);
+          })?.id;
       }
       this.nodes = nodes;
       this.draw(ids);
