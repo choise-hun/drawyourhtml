@@ -81,7 +81,7 @@ test('I1 일반 .htm 한 장·폭 선택 호환, 표준 fixture 프레임별 CSS
   expect(golden.kind).toBe('single');
   const counts = {};
   for (const n of golden.nodes) counts[n.kind] = (counts[n.kind] || 0) + 1;
-  expect(counts).toEqual({ button: 33, text: 87, group: 7, input: 8 });
+  expect(counts).toEqual({ button: 33, text: 87, group: 7, input: 8, box: 13 });
   console.log('골든 importDocument', goldenMs, 'ms');
   expect(goldenMs).toBeLessThan(3000);
 

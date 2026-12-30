@@ -109,3 +109,9 @@ export const plain: Paint = {
   opacity: 1,
   shadow: null,
 };
+
+/** Imported groups must have names even in frames never opened by the editor. */
+export function importedGroups(board: Board): GroupInfo[] {
+  const ids = new Set(board.original.flatMap(n => n.groupId ? [n.groupId] : []));
+  return [...ids].map((id, i) => ({ id, name: '그룹 ' + (i + 1) }));
+}

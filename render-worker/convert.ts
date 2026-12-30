@@ -1,3 +1,4 @@
+import { importedGroups } from '../frontend/src/model';
 import { importDocument } from '../frontend/src/import/read';
 import { serializeBoard } from '../frontend/src/store/serialize';
 import { collectDataUrls, toServerContent } from '../frontend/src/cloud/content';
@@ -17,7 +18,7 @@ export async function convert({html, viewportWidth = 1440}: {html: string; viewp
   const frames = [];
   for (const {board, ...meta} of items) {
     const serialized = serializeBoard(board);
-    const rec = {board: serialized, nodes: serialized.original, groups: []};
+    const rec = {board: serialized, nodes: serialized.original, groups: importedGroups(board)};
     const refs = new Map<string, string>();
     for (const url of collectDataUrls(rec)) {
       const {hex, mime, blob} = await prepareAsset(url);

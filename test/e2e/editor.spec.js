@@ -27,7 +27,7 @@ test('골든 파일 종류·수·대표 좌표와 배경 래스터', async ({ pa
   const s = await scene(page),
     counts = {};
   for (const n of s.nodes) counts[n.kind] = (counts[n.kind] || 0) + 1;
-  expect(counts).toEqual({ button: 33, text: 87, group: 7, input: 8 });
+  expect(counts).toEqual({ button: 33, text: 87, group: 7, input: 8, box: 13 });
   expect(s.nodes.filter((n) => n.text?.content === 'VIDEO 16:9')).toHaveLength(
     2
   );

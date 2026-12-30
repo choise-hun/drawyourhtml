@@ -2618,7 +2618,7 @@ export function App() {
           >
             <canvas ref={canvas} />
             {e && drawEnabled && !nonEditor && (
-              <ElementMenu key={e.epoch + '/' + e.tool} editor={e} />
+              <ElementMenu key={account + '/' + e.epoch + '/' + e.tool} editor={e} />
             )}
             {s?.collaborationUpdate && !historyView && (
               <div className="history-band collaboration-band" data-align-group="stageCol:left,right">

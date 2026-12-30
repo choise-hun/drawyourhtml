@@ -130,7 +130,7 @@ export async function importFile(
   width: number,
   signal: AbortSignal
 ): Promise<Board> {
-  return renderBoard(await readSource(file, signal), null, width, signal);
+  return renderBoard(await readSource(file, signal), null, width, signal, undefined, false);
 }
 
 /**
@@ -214,7 +214,8 @@ async function renderBoard(
   frameDoc: string | null,
   width: number,
   signal: AbortSignal,
-  frame?: FrameOptions
+  frame?: FrameOptions,
+  extractBoxes = true
 ): Promise<Board> {
   const { safe } = src;
   const warnings: string[] = [];
@@ -223,6 +224,9 @@ async function renderBoard(
     let height = doc.documentElement.scrollHeight;
     const original: Leaf[] = [];
     const hidden: Element[] = [];
+    const shells: HTMLElement[] = [];
+    // A static descendant must not disappear behind a newly extracted opaque ancestor.
+    let staticPaint = 0;
     const hiddenText: Range[] = [];
     let partial = 0,
       overflow = false;
@@ -299,6 +303,22 @@ async function renderBoard(
       }
       return ratio;
     }
+    // Keep each sibling subtree together. CSS ignores z-index on static
+    // elements except flex/grid items. Equal layers retain their source order.
+    function paintOrder(el: Element, css: CSSStyleDeclaration) {
+      if (!extractBoxes || el.childElementCount < 2) return el.childNodes;
+      const layout = /flex|grid/.test(css.display);
+      const layers = Array.from(el.childNodes, child => {
+        const style = child.nodeType === 1 ? win.getComputedStyle(child as Element) : null;
+        const positioned = style && style.position !== 'static';
+        const z = style && (positioned || layout) ? Number(style.zIndex) || 0 : 0;
+        const order = layout && style ? Number(style.order) || 0 : 0;
+        return { child, z, order, positioned: Number(!!positioned) };
+      });
+      if (!layers.some(layer => layer.z || layer.order)) return el.childNodes;
+      return layers.sort((a,b) => a.z-b.z || (a.z === 0 ? a.positioned-b.positioned : 0) ||
+        a.order-b.order).map(layer => layer.child);
+    }
     async function visit(el: Element, run?: Range) {
       const tag = el.localName,
         css = win.getComputedStyle(el),
@@ -315,8 +335,10 @@ async function renderBoard(
         !new DOMMatrix(css.transform).isIdentity &&
         (new DOMMatrix(css.transform).b !== 0 ||
           new DOMMatrix(css.transform).c !== 0)
-      )
+      ) {
+        staticPaint++;
         return;
+      }
       const field = el as HTMLInputElement;
       const media = ['img', 'svg', 'canvas', 'video'].includes(tag);
       const strokeWidth = run ? 0 : parseFloat(css.borderTopWidth) || 0;
@@ -354,7 +376,8 @@ async function renderBoard(
         !input &&
         (!direct || complex || el === root)
       ) {
-        for (const child of el.childNodes) {
+        const start = original.length, paint = staticPaint;
+        for (const child of paintOrder(el, css)) {
           if (child.nodeType === 1) await visit(child as Element);
           else if (child.nodeType === 3 && child.textContent?.trim()) {
             const range = doc.createRange();
@@ -362,6 +385,51 @@ async function renderBoard(
             await visit(el, range);
           }
         }
+        if (!extractBoxes || el === root || !(el instanceof win.HTMLElement) || !r.width || !r.height ||
+            r.bottom <= oy || r.right <= ox || r.left >= ox + width || r.top >= oy + height) return;
+        const shadow = css.boxShadow === 'none' ? null : css.boxShadow;
+        const edges = ['top','right','bottom','left'];
+        const borders = edges.map(side => ['width','style','color'].map(prop =>
+          css.getPropertyValue('border-' + side + '-' + prop)));
+        const border = borders.some(([w]) => parseFloat(w));
+        const pseudo = ['::before','::after'].some(part =>
+          !['none','normal'].includes(win.getComputedStyle(el, part).content));
+        // Paint.radius is one circular pixel value. Do not silently flatten
+        // asymmetric corners, ellipses or percentage radii.
+        const radii = [css.borderTopLeftRadius, css.borderTopRightRadius,
+          css.borderBottomLeftRadius, css.borderBottomRightRadius];
+        const uniform = /^([0-9]+(?:\.[0-9]+)?)px$/.test(radii[0]) && radii.every(r => r === radii[0]);
+        if (css.backgroundImage !== 'none' || pseudo || ((!uniform || css.clipPath !== 'none') &&
+            (fill || border || shadow)) || (border &&
+            (css.borderTopStyle !== 'solid' || borders.some(b => b.join() !== borders[0].join()))) ||
+            (shadow && (shadow.includes('inset') || /px,/.test(shadow)))) {
+          staticPaint++;
+          return;
+        }
+        if (!fill && !shadow && (!border || !color(css.borderTopColor))) return;
+        // Keep page-sized backdrops and full-bleed separators on the static layer.
+        if (paint !== staticPaint || overflow || original.length >= 2000 ||
+            (r.width >= width && (r.height >= height || r.height <= 10)) ||
+            css.opacity !== '1' || css.filter !== 'none' || css.backdropFilter !== 'none') {
+          if (original.length >= 2000) overflow = true;
+          staticPaint++;
+          return;
+        }
+        const bounds = { x: r.x - ox, y: r.y - oy, w: r.width, h: r.height };
+        const bbox = { ...bounds, rotation: 0 };
+        const style = { fill, stroke: strokeWidth ? color(css.borderTopColor) : null,
+          strokeWidth, radius: parseFloat(css.borderTopLeftRadius) || 0, opacity: 1, shadow };
+        const box: Leaf = { id: 'box' + (shells.length + 1), kind: 'box', name: tag + ' · box',
+          origin: 'imported', source: { tag, selector: pathFor(el), text: null, bbox: bounds },
+          bbox, style, text: null, original: { bbox, style, text: null } };
+        // Existing single-level group contract: keep inner cards independent in layouts.
+        const children = original.slice(start);
+        if (children.length && !children.some(n => n.groupId)) {
+          box.groupId = 'card-' + box.id;
+          for (const child of children) child.groupId = box.groupId;
+        }
+        original.splice(start, 0, box);
+        shells.push(el);
         return;
       }
       if (
@@ -499,6 +567,12 @@ async function renderBoard(
       warnings.push('부분 서식 ' + partial + '곳을 문단 서식으로 합쳤어요');
     if (overflow) warnings.push('2,000개를 넘는 객체는 배경에 남겼어요');
     if (!frame && safe.blocked.size) warnings.push(blockedWarning(safe.blocked.size));
+    // Preserve layout and descendants until all geometry has been measured.
+    for (const shell of shells) {
+      shell.style.setProperty('background-color', 'transparent', 'important');
+      shell.style.setProperty('border-color', 'transparent', 'important');
+      shell.style.setProperty('box-shadow', 'none', 'important');
+    }
     for (const range of hiddenText) {
       const span = doc.createElement('span');
       range.surroundContents(span);
