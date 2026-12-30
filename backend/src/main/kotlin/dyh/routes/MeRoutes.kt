@@ -15,6 +15,7 @@ data class MeResponse(
     val email: String,
     val displayName: String,
     val drawingVersion: Int,
+    val annotationVersion: Int,
     val authKind: String
 )
 
@@ -31,6 +32,7 @@ fun Route.registerMeRoutes(jwtVerifier: SupabaseJwtVerifier?, userService: UserS
             call.respond(
                 MeResponse(
                     drawingVersion = 1,
+                    annotationVersion = 1,
                     id = auth.userId.toString(),
                     email = auth.email,
                     displayName = auth.displayName,

@@ -685,10 +685,10 @@ class WorkspaceService(
                 }
                 throw revisionConflict(f)
             }
-            if (!forceSnapshot && "drawingVersion" !in req.content) {
+            if (!forceSnapshot && ("drawingVersion" !in req.content || "annotations" !in req.content)) {
                 val previous = FramesTable.select(FramesTable.content)
                     .where { frameWhere(projectId, documentId, key) }.single()[FramesTable.content]
-                FrameContent.requireCompatible(previous)
+                FrameContent.requireCompatible(previous, req.content)
             }
             requireAssets(projectId, refs)
 
