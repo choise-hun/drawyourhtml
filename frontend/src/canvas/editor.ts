@@ -774,6 +774,7 @@ export class Editor {
         this.annotations = annotations;
         this.hidden = false;
         this.settlePick();
+        if (this.annotations.find((a) => a.id === this.current)?.note) this.current = undefined;
         // 글을 취소했으면 같은 요청에 이어서 다시 적는다.
         if (this.tool === 'mark') this.current ??= [...annotations].reverse().find((a) => !a.note)?.id;
       }
@@ -962,7 +963,11 @@ export class Editor {
   private endMark(g: { path: Point[]; shift: boolean; move?: boolean }) {
     const a = g.path[0],
       b = g.path[g.path.length - 1];
-    const still = Math.hypot(b.x - a.x, b.y - a.y) * this.canvas.getZoom() < 4;
+    const zoom = this.canvas.getZoom();
+    const free = !g.move && (this.drawTool === 'pen' || this.drawTool === 'highlighter');
+    const still = free
+      ? g.path.every((p) => Math.hypot(p.x - a.x, p.y - a.y) * zoom < 4)
+      : Math.hypot(b.x - a.x, b.y - a.y) * zoom < 4;
     if (g.move && !still && this.picked)
       return this.commitMarks(mapLeaves(this.annotations, this.picked, (n) => shifted(n, b.x - a.x, b.y - a.y)));
     if (this.drawTool === 'erase' && !g.move) {

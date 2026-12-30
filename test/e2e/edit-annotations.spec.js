@@ -125,6 +125,11 @@ test('EDIT-3 V3 한 동작이 실행 취소 한 번이고, 취소한 글은 같�
   await note(page).fill('다시 적음');
   await note(page).press('Control+Enter');
   expect((await marks(page)).map((a) => [a.marks.length, a.note.text.content])).toEqual([[2, '다시 적음']]);
+  // 글을 취소했다가 다시 실행해 복원하면 다음 드래그는 이전 요청에 붙지 않고 새 요청이 된다
+  await undo(page);
+  expect((await marks(page))[0].note).toBe(null);
+  await button(page, '다시 실행').click();
+  expect((await marks(page))[0].note.text.content).toBe('다시 적음');
   // 글을 확정한 뒤의 다음 드래그는 새 요청이다
   await drag(page, ...V3[1].rects[0]);
   expect((await marks(page)).map((a) => a.marks.length)).toEqual([2, 1]);
@@ -150,6 +155,19 @@ test('EDIT-3 다른 도구도 같은 요청에 묶고 글부터 적을 수 있�
   expect(list).toHaveLength(1);
   expect(list[0].marks.map((m) => m.drawing.type)).toEqual(['ellipse', 'arrow', 'pen', 'highlighter']);
   expect(list[0].note.drawing.type).toBe('textBox');
+  // 펜으로 시작점 근처로 돌아오는 닫힌 원을 그려도 클릭으로 처리하지 않고 획을 만든다
+  await button(palette(page), '펜').click();
+  const loop = await Promise.all([[320, 240], [420, 240], [420, 320], [320, 320], [321, 241]].map(([x, y]) => screen(page, x, y)));
+  await page.mouse.move(...loop[0]);
+  await page.mouse.down();
+  for (const pt of loop.slice(1)) await page.mouse.move(...pt, { steps: 3 });
+  await page.mouse.up();
+  await expect(note(page)).toHaveCount(0);
+  expect((await marks(page)).map((a) => a.marks.map((m) => m.drawing.type))).toEqual([
+    ['ellipse', 'arrow', 'pen', 'highlighter'],
+    ['pen'],
+  ]);
+  await undo(page);
   await button(palette(page), '글자').click();
   await click(page, 900, 400);
   await note(page).fill('화면 오른쪽 끝에 붙여 적은 긴 요청도 잘리지 않아야 합니다. 끝까지 보여야 합니다.');
