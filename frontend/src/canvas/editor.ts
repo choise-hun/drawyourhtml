@@ -229,6 +229,7 @@ export class Editor {
       }
     });
     c.on('mouse:up', ({ scenePoint }) => {
+      if (this.tool === 'mark') c.skipTargetFind = true;
       this.pan = undefined;
       if (this.start && this.board) {
         const a = this.start,
@@ -361,6 +362,7 @@ export class Editor {
   private open(board: Board, { nodes, annotations, names, past, future }: EditorState) {
     this.cancelDrawing();
     this.epoch++;
+    this.clip = undefined;
     this.board = board;
     this.past = past;
     this.future = future;
@@ -390,6 +392,7 @@ export class Editor {
   clear() {
     this.cancelDrawing();
     this.epoch++;
+    this.clip = undefined;
     this.board = undefined;
     this.past = [];
     this.future = [];
@@ -442,8 +445,7 @@ export class Editor {
   }
   select(ids: string[]) {
     const c = this.canvas;
-    // 표시 중에는 시안이 잠긴다. 레이어 행으로 시안 요소를 고르면 선택 도구로 돌아간다.
-    if (ids.length && this.tool === 'mark') this.setTool('select');
+    if (ids.length && this.tool === 'mark') this.picked = this.current = undefined;
     c.discardActiveObject();
     const objs = c.getObjects().filter((o) => ids.includes(o.dyh!.id));
     if (objs.length === 1) c.setActiveObject(objs[0]);
@@ -476,9 +478,118 @@ export class Editor {
     );
     return target && this.nodes.find((n) => n.id === target.dyh?.id);
   }
+  // 보드 밖으로 내보내지 않는다. 리프는 불변 스냅샷이며 이미지 객체는 그대로 공유한다.
+  private clip?: { mark: boolean; leaves: Leaf[] };
+  get editingElementsAllowed() {
+    return !!this.board && !this.locked && !this.readonly && !this.readonlyPreview && !this.viewLoading &&
+      !this.space && !this.writing && !this.gesture && this.drawingEnabled &&
+      (this.tool === 'select' || (this.tool === 'mark' && this.markEnabled)) &&
+      !(this.canvas.getActiveObject() as Textbox)?.isEditing;
+  }
+  get canPaste() {
+    return this.editingElementsAllowed && !!this.clip && (!this.clip.mark || this.tool === 'mark');
+  }
+  get selectedElements() {
+    const at = this.tool === 'mark' && this.picked;
+    if (at) {
+      const a = this.annotations.find(a => a.id === at.id);
+      return a ? pickedLeaves(a, at.part) : [];
+    }
+    const ids = new Set(this.ids);
+    return this.nodes.filter(n => ids.has(n.id));
+  }
+  private insideBoard(point: Point) {
+    const board = this.board?.artboard;
+    return !!board && point.x >= 0 && point.y >= 0 && point.x < board.width && point.y < board.height;
+  }
+  elementContext(event: MouseEvent) {
+    if (!this.editingElementsAllowed || event.target !== this.canvas.upperCanvasEl) return false;
+    const point = this.scenePoint(event.clientX, event.clientY);
+    if (!this.insideBoard(point)) return false;
+    const mark = this.tool === 'mark' && !this.hidden && hitAnnotation(this.annotations, point, this.slack());
+    if (mark) {
+      this.current = undefined;
+      this.pickMark(mark.id, mark.part);
+    } else {
+      const hit = this.leafAt(event);
+      if (!hit && !this.canPaste) return false;
+      if (!hit) {
+        this.picked = this.current = undefined;
+        this.select([]);
+      } else if (!this.ids.includes(hit.id)) this.select(expandSelection(this.nodes, [hit.id]));
+    }
+    return true;
+  }
+  elementAction(action: 'copy' | 'cut' | 'delete' | 'paste', point?: Point) {
+    if (!this.editingElementsAllowed) return false;
+    if (action === 'paste') {
+      if (!this.canPaste || !this.clip || (point && !this.insideBoard(point))) return false;
+      const { mark, leaves } = this.clip;
+      const box = boundsOf(leaves);
+      const groups = new Map<string, string>();
+      const copies = leaves.map(n => {
+        const copy = shifted(n, point ? point.x - box.x : 10, point ? point.y - box.y : 10);
+        copy.id = crypto.randomUUID();
+        if (n.groupId) {
+          if (!groups.has(n.groupId)) groups.set(n.groupId, crypto.randomUUID());
+          copy.groupId = groups.get(n.groupId);
+        }
+        return copy;
+      });
+      if (mark) {
+        const id = crypto.randomUUID();
+        this.canvas.discardActiveObject();
+        this.hidden = false;
+        this.current = undefined;
+        this.picked = { id };
+        this.commitMarks([...this.annotations, {
+          id, marks: copies.filter(n => !n.text), note: copies.find(n => n.text) ?? null,
+        }]);
+      } else {
+        this.nameGroups(copies);
+        this.commit([...this.nodes, ...copies], copies.map(n => n.id));
+      }
+      return true;
+    }
+    const leaves = this.selectedElements;
+    if (!leaves.length) return false;
+    const at = this.tool === 'mark' && this.picked;
+    if (action !== 'delete') this.clip = { mark: !!at, leaves };
+    if (action !== 'copy') {
+      if (at) this.removeMarks(at);
+      else {
+        const selected = new Set(leaves);
+        this.commit(this.nodes.filter(n => !selected.has(n)), []);
+      }
+    }
+    return true;
+  }
+  resizeElements(w: number, h: number) {
+    const leaves = this.selectedElements;
+    if (!this.editingElementsAllowed || !leaves.length || ![w,h].every(v => Number.isFinite(v) && v >= 1)) return;
+    const b = boundsOf(leaves);
+    const sx = w / b.w, sy = h / b.h;
+    if (!Number.isFinite(sx) || !Number.isFinite(sy)) return;
+    const resize = (n: Leaf): Leaf => {
+      const box = n.bbox;
+      const bbox = { ...box, x: b.x + (box.x - b.x) * sx, y: b.y + (box.y - b.y) * sy,
+        w: leaves.length === 1 ? w : Math.max(1, box.w * sx),
+        h: leaves.length === 1 ? h : Math.max(1, box.h * sy) };
+      if (n.drawing?.type === 'textBox')
+        return fitText({ ...n, bbox, drawing: { ...n.drawing, minHeight: bbox.h } });
+      if (this.picked && n.text)
+        return fitText({ ...n, bbox, text: { ...n.text, fontSize: w } });
+      return { ...n, bbox };
+    };
+    if (this.picked) this.commitMarks(mapLeaves(this.annotations, this.picked, resize));
+    else {
+      const selected = new Set(leaves);
+      this.commit(this.nodes.map(n => selected.has(n) ? resize(n) : n));
+    }
+  }
   private pressGroup(e: PointerEvent) {
     const c = this.canvas;
-    if (e.button || e.shiftKey || c.skipTargetFind || !this.board) return;
+    if (this.tool !== 'select' || e.button || e.shiftKey || c.skipTargetFind || !this.board) return;
     // 지금 선택의 크기 조절 손잡이를 잡는 중이면 건드리지 않는다.
     if (c.getActiveObject()?.findControl(c.getViewportPoint(e))) return;
     const hit = this.leafAt(e);
@@ -868,6 +979,7 @@ export class Editor {
   /** 요청(또는 그 안의 하나)을 고른다. 고칠 수 있으면 표시 도구로 바꿔 캔버스에서도 이어서 조작한다. */
   pickMark(id?: string, part?: string) {
     if (id && !this.markLocked && this.tool !== 'mark') this.chooseDrawing('rect', 'mark');
+    if (id) this.canvas.discardActiveObject();
     if (this.current !== id) this.current = undefined;
     this.picked = id ? { id, part } : undefined;
     if (id) this.hidden = false;
@@ -960,19 +1072,31 @@ export class Editor {
     return 5 / this.canvas.getZoom();
   }
   /** 표시 도구에서 끌지 않고 누른 자리: 글 쓰기 → 표시 고르기 → 고르기 끝내기 순으로 정한다. */
-  private pressMark(p: Point) {
+  private pressMark(p: Point, event: PointerEvent) {
     const open = this.annotations.find((a) => a.id === this.current);
-    const hit = hitAnnotation(this.annotations, p, this.slack());
+    const hit = this.hidden ? null : hitAnnotation(this.annotations, p, this.slack());
+    if (!open && !hit && this.drawTool !== 'text') {
+      const leaf = this.leafAt(event);
+      if (leaf) {
+        const ids = expandSelection(this.nodes, [leaf.id]);
+        return this.select(event.shiftKey ? [...new Set([...this.ids, ...ids])] : ids);
+      }
+      if (this.ids.length) return this.select([]);
+    }
+    this.canvas.discardActiveObject();
     if (open?.note) this.current = undefined;
     else if (!open && hit) {
       const same = this.picked?.id === hit.id && this.picked.part === hit.part;
       if (!same) this.picked = { id: hit.id };
     } else if (!open && this.picked) this.picked = undefined;
-    else return this.startNote(this.newMark('text', [p])!);
+    else {
+      this.hidden = false;
+      return this.startNote(this.newMark('text', [p])!);
+    }
     this.canvas.requestRenderAll();
     this.notify();
   }
-  private endMark(g: { path: Point[]; shift: boolean; move?: boolean }) {
+  private endMark(g: { path: Point[]; shift: boolean; move?: boolean }, event: PointerEvent) {
     const a = g.path[0],
       b = g.path[g.path.length - 1];
     const zoom = this.canvas.getZoom();
@@ -980,6 +1104,7 @@ export class Editor {
     const still = free
       ? g.path.every((p) => Math.hypot(p.x - a.x, p.y - a.y) * zoom < 4)
       : Math.hypot(b.x - a.x, b.y - a.y) * zoom < 4;
+    if (!still || this.current || this.drawTool === 'text') this.hidden = false;
     if (g.move && !still && this.picked)
       return this.commitMarks(mapLeaves(this.annotations, this.picked, (n) => shifted(n, b.x - a.x, b.y - a.y)));
     if (this.drawTool === 'erase' && !g.move) {
@@ -990,9 +1115,10 @@ export class Editor {
       if (next.some((r, i) => r !== this.annotations[i])) this.commitMarks(next);
       return;
     }
-    if (still || this.drawTool === 'text') return this.pressMark(a);
+    if (still || this.drawTool === 'text') return this.pressMark(a, event);
     const leaf = this.newMark(this.drawTool, g.path, g.shift);
     if (!leaf) return;
+    this.canvas.discardActiveObject();
     this.picked = undefined;
     if (leaf.text) {
       if (this.adding) this.current = undefined;
@@ -1111,6 +1237,16 @@ export class Editor {
     const sample = (ev: MouseEvent) => this.scenePoint(ev.clientX,ev.clientY);
     el.addEventListener('pointerdown', ev => {
       if (!this.inking || this.space || ev.target === this.writing) return;
+      // 선택한 요소와 손잡이는 기본 모드와 같은 Fabric 변형을 사용한다.
+      // 표시 선·글이 겹치거나 새 위치에서 그리기를 시작하면 표시 도구가 우선한다.
+      if (this.tool === 'mark' && ev.isPrimary && !ev.button && this.editingElementsAllowed) {
+        const active = c.getActiveObject();
+        if (active && (this.hidden || !hitAnnotation(this.annotations, sample(ev), this.slack())) &&
+            (active.findControl(c.getViewportPoint(ev)) || this.ids.includes(this.leafAt(ev)?.id ?? ''))) {
+          c.skipTargetFind = false;
+          return;
+        }
+      }
       ev.preventDefault();
       ev.stopImmediatePropagation();
       if (this.writing) { this.writing.blur(); return; }
@@ -1118,21 +1254,19 @@ export class Editor {
       if (this.tool === 'mark' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
       if (!this.inkEnabled || this.locked || !this.board || !ev.isPrimary || ev.button !== 0) return;
       const p = sample(ev);
-      const {width,height} = this.board.artboard;
-      if (p.x < 0 || p.y < 0 || p.x >= width || p.y >= height) return;
+      if (!this.insideBoard(p)) return;
       el.setPointerCapture(ev.pointerId);
       this.gesture = { pointer:ev.pointerId, path:[p], shift:ev.shiftKey };
       if (this.tool !== 'mark') return;
-      this.hidden = false;
       // 고른 표시의 선이나 글을 끌면 옮긴다.
       const a = this.annotations.find(a => a.id === this.picked?.id);
-      this.gesture.move = !!a && this.drawTool !== 'erase' && !!hitAnnotation(
+      this.gesture.move = !this.hidden && !!a && this.drawTool !== 'erase' && !!hitAnnotation(
         [{...a, marks:pickedLeaves(a,this.picked!.part), note:null}], p, this.slack());
     },options);
     el.addEventListener('dblclick', ev => {
       if (this.tool !== 'mark' || this.space || ev.target === this.writing) return;
       ev.stopImmediatePropagation();
-      if (this.markLocked || this.writing) return;
+      if (this.markLocked || this.writing || this.hidden) return;
       const hit = hitAnnotation(this.annotations, sample(ev), this.slack());
       const a = hit && this.annotations.find(a => a.id === hit.id);
       if (!a) return;
@@ -1161,7 +1295,7 @@ export class Editor {
       if (!g) return;
       this.cancelDrawing();
       if (!this.inkEnabled || this.locked || this.readonly || !this.inking) return;
-      if (this.tool === 'mark') return this.endMark(g);
+      if (this.tool === 'mark') return this.endMark(g, ev);
       const tool = this.drawTool;
       if (tool === 'erase') {
         const next = this.nodes.filter(n => !erased(n,g.path));
@@ -1279,7 +1413,11 @@ export class Editor {
       arrowdown: [0, 1],
     };
     const step = e.shiftKey ? 10 : 1;
-    if (this.tool === 'mark') {
+    if (mod && !e.altKey && !e.shiftKey && ['c','x','v'].includes(key)) {
+      if (this.elementAction(key === 'c' ? 'copy' : key === 'x' ? 'cut' : 'paste')) e.preventDefault();
+      return;
+    }
+    if (this.tool === 'mark' && !this.ids.length) {
       const at = this.picked;
       if (!at || mod) return;
       if (key === 'delete' || key === 'backspace') {
@@ -1295,6 +1433,7 @@ export class Editor {
     const ids = this.ids;
     if (!ids.length) return;
     const selected = (n: Leaf) => ids.includes(n.id);
+    if (this.tool === 'mark' && mod) return;
     if (mod && key === 'd' && this.drawingEnabled) {
       const chosen = this.nodes.filter(selected);
       if (!chosen.every(n => n.drawing || n.origin === 'drawn' && ['box','text'].includes(n.kind))) return;

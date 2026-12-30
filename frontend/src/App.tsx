@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useReducer, useCallback, useLayoutE
 import { drawNames, type DrawTool } from './canvas/drawing';
 import { Editor } from './canvas/editor';
 import { download, sceneFor, type ExportFrame } from './export/download';
+import { ElementMenu } from './ElementMenu';
 import { Inspector } from './Inspector';
 import { Annotations } from './Annotations';
 import { leavesOf } from './canvas/annotations';
@@ -2616,6 +2617,9 @@ export function App() {
             data-align-group={historyView || s?.collaborationUpdate ? 'stageCol:left,right' : undefined}
           >
             <canvas ref={canvas} />
+            {e && drawEnabled && !nonEditor && (
+              <ElementMenu key={e.epoch + '/' + e.tool} editor={e} />
+            )}
             {s?.collaborationUpdate && !historyView && (
               <div className="history-band collaboration-band" data-align-group="stageCol:left,right">
                 <span role={s.collaborationError ? 'alert' : 'status'}>{s.collaborationError || '새 저장'}</span>
@@ -2879,9 +2883,9 @@ export function App() {
                   </button>
                 </div>
               </div>
-              {e?.tool !== 'mark' && <div className="section-title">속성</div>}
+              {(e?.tool !== 'mark' || e.ids.length > 0) && <div className="section-title">속성</div>}
               <div data-align-group="xCol:left,right">
-                {e?.tool !== 'mark' && <Inspector editor={e} />}
+                {(e?.tool !== 'mark' || e.ids.length > 0) && <Inspector editor={e} />}
                 {e && board && (e.tool === 'mark' || e.annotations.length > 0) && (
                   <Annotations editor={e} shared={!!active && !!s?.linkOf(active.id)}
                     canRequest={!exportOff && !viewLocked && !s?.readOnlyProject}

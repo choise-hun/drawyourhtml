@@ -2046,3 +2046,10 @@ p + .annotations {
   border-radius: var(--radius-info);
   resize: vertical;
 }
+
+dialog.element-size {
+  margin: auto;
+}
+dialog.element-size::backdrop {
+  background: color-mix(in srgb, var(--strong) 50%, transparent);
+}
