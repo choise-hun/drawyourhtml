@@ -182,7 +182,7 @@ test('EDIT-3 다른 도구도 같은 요청에 묶고 글부터 적을 수 있�
   expect((await marks(page))[0].marks).toHaveLength(4);
 });
 
-test('EDIT-3 V4 표시 모드는 시안을 잠그고, 선택 모드에서는 표시가 클릭을 막지 않는다', async ({ page }) => {
+test('EDIT-3 V4 선택 모드에서는 표시가 클릭을 막지 않고 숨기기는 시안과 요청을 보존한다', async ({ page }) => {
   await start(page);
   const before = (await hook(page, 'getScene')).nodes;
   await button(page, '선택').click();
