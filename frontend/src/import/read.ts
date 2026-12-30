@@ -303,6 +303,22 @@ async function renderBoard(
       }
       return ratio;
     }
+    // Keep each sibling subtree together. CSS ignores z-index on static
+    // elements except flex/grid items. Equal layers retain their source order.
+    function paintOrder(el: Element, css: CSSStyleDeclaration) {
+      if (!extractBoxes || el.childElementCount < 2) return el.childNodes;
+      const layout = /flex|grid/.test(css.display);
+      const layers = Array.from(el.childNodes, child => {
+        const style = child.nodeType === 1 ? win.getComputedStyle(child as Element) : null;
+        const positioned = style && style.position !== 'static';
+        const z = style && (positioned || layout) ? Number(style.zIndex) || 0 : 0;
+        const order = layout && style ? Number(style.order) || 0 : 0;
+        return { child, z, order, positioned: Number(!!positioned) };
+      });
+      if (!layers.some(layer => layer.z || layer.order)) return el.childNodes;
+      return layers.sort((a,b) => a.z-b.z || (a.z === 0 ? a.positioned-b.positioned : 0) ||
+        a.order-b.order).map(layer => layer.child);
+    }
     async function visit(el: Element, run?: Range) {
       const tag = el.localName,
         css = win.getComputedStyle(el),
@@ -361,7 +377,7 @@ async function renderBoard(
         (!direct || complex || el === root)
       ) {
         const start = original.length, paint = staticPaint;
-        for (const child of el.childNodes) {
+        for (const child of paintOrder(el, css)) {
           if (child.nodeType === 1) await visit(child as Element);
           else if (child.nodeType === 3 && child.textContent?.trim()) {
             const range = doc.createRange();
@@ -378,7 +394,13 @@ async function renderBoard(
         const border = borders.some(([w]) => parseFloat(w));
         const pseudo = ['::before','::after'].some(part =>
           !['none','normal'].includes(win.getComputedStyle(el, part).content));
-        if (css.backgroundImage !== 'none' || pseudo || (border &&
+        // Paint.radius is one circular pixel value. Do not silently flatten
+        // asymmetric corners, ellipses or percentage radii.
+        const radii = [css.borderTopLeftRadius, css.borderTopRightRadius,
+          css.borderBottomLeftRadius, css.borderBottomRightRadius];
+        const uniform = /^([0-9]+(?:\.[0-9]+)?)px$/.test(radii[0]) && radii.every(r => r === radii[0]);
+        if (css.backgroundImage !== 'none' || pseudo || ((!uniform || css.clipPath !== 'none') &&
+            (fill || border || shadow)) || (border &&
             (css.borderTopStyle !== 'solid' || borders.some(b => b.join() !== borders[0].join()))) ||
             (shadow && (shadow.includes('inset') || /px,/.test(shadow)))) {
           staticPaint++;

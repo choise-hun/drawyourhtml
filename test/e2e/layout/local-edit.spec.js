@@ -136,3 +136,26 @@ test('AI 표시 두 영역의 간격과 그룹을 바꾸고 표시를 보존한�
     expect(await marks(page)).toEqual(original);
   }
 });
+
+async function importPanels(page,body) {
+  await page.goto('/');
+  const html='<style>body{margin:0;height:500px}div{width:140px;height:60px;background:red}</style>'+body;
+  await page.locator('input[type=file]').setInputFiles({name:'panels.html',mimeType:'text/html',buffer:Buffer.from(html)});
+  await expect.poll(async()=> (await hook(page,'getScene'))?.source.fileName).toBe('panels.html');
+}
+test('비대칭·타원·백분율 모서리는 원본 배경에 보존한다', async({page})=>{
+  await importPanels(page,'<div style="border-radius:16px 16px 0 0"></div>'+
+    '<div style="border-radius:20px / 8px"></div><div style="border-radius:50%"></div><div style="border-radius:6px"></div>');
+  expect((await nodes(page)).map(n=>n.style.radius)).toEqual([6]);
+  expect(await hook(page,'boardPixel',1,1)).toEqual([255,255,255,255]);
+  for (const y of [58,90,150]) expect(await hook(page,'boardPixel',1,y)).toEqual([255,0,0,255]);
+});
+test('겹친 패널의 z-index가 DOM 순서보다 우선한다',async({page})=>{
+  await importPanels(page,'<div style="position:absolute;z-index:2"></div>'+
+    '<div style="position:absolute;z-index:1;left:30px;background:blue"></div>');
+  expect((await nodes(page)).map(n=>n.style.fill)).toEqual(['#0000FF','#FF0000']);
+  await drag(page,80,30,100,0);
+  const after=await nodes(page);
+  expect(after[0].bbox.x).toBe(30);
+  expect(after[1].bbox.x).toBeCloseTo(100,-1);
+});

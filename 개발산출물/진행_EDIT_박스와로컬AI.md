@@ -12,3 +12,4 @@
 - test/e2e/layout/local-edit.spec.js Red 5개 중 2개만 추출, 메뉴 없음. Green 10/10. 박스 배경 픽셀·이동·개별 선택·저장 후 복구·명령 거부·취소·되돌리기·영역 요청·4폭. 저장은 saved까지 기다리고, 고정 표시에서 이동 뒤 같은 대상을 반복 편집하는 검사는 표시 안에 남는 간격 50px로 확인.
 - npm run build, node render-worker/build.mjs 성공. node render-worker/render.cjs로 box와 text의 동일 그룹 ID·이름 확인. 임시 llama-server(기존 Swift-Qwen4 GGUF, offline, 127.0.0.1)와 Chromium에서 합성 화면의 한국어 20px 이동 → dx 20 / dy 0 및 실제 좌표 일치. 종료 후 서버 중지. 실사용 파일·운영망 미사용.
 - 적대적 리뷰 DEF-076~078 수정. 배경색 제거·명령 범위·보드 경계·취소 가드를 각각 실제 제거해 실패 확인 후 복구. 음수 폭은 후단 검사로 차단되어 범위 변이를 못 잡았고 0.5px로 보강해 재실패 확인. 원격 verify 빌드·Node 144/144. PR CI·리뷰는 결과 문서에 기록한다.
+- [PR #89](https://github.com/choise-hun/drawyourhtml/pull/89) 첫 리뷰 2건. 두 반례 모두 Red 확인 → 수정 → npx playwright test local-edit.spec frames-import.spec editor.spec 48/48, 프런트·워커 빌드 성공.
