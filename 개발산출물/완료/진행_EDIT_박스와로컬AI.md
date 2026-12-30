@@ -13,3 +13,4 @@
 - npm run build, node render-worker/build.mjs 성공. node render-worker/render.cjs로 box와 text의 동일 그룹 ID·이름 확인. 임시 llama-server(기존 Swift-Qwen4 GGUF, offline, 127.0.0.1)와 Chromium에서 합성 화면의 한국어 20px 이동 → dx 20 / dy 0 및 실제 좌표 일치. 종료 후 서버 중지. 실사용 파일·운영망 미사용.
 - 적대적 리뷰 DEF-076~078 수정. 배경색 제거·명령 범위·보드 경계·취소 가드를 각각 실제 제거해 실패 확인 후 복구. 음수 폭은 후단 검사로 차단되어 범위 변이를 못 잡았고 0.5px로 보강해 재실패 확인. 원격 verify 빌드·Node 144/144. PR CI·리뷰는 결과 문서에 기록한다.
 - [PR #89](https://github.com/choise-hun/drawyourhtml/pull/89) 첫 리뷰 2건. 두 반례 모두 Red 확인 → 수정 → npx playwright test local-edit.spec frames-import.spec editor.spec 48/48, 프런트·워커 빌드 성공.
+- 3f2ddce 수정 후 Chromium 416/416, 원격 verify 144/144, 빌드·워커·실모델 재통과. CI 성공, 리뷰 두 건 해결, pr-wait 0. [결과](../결과/EDIT-5/결과.md) 참고. 사용자 머지 대기, 배포 제외.
