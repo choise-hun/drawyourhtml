@@ -59,6 +59,7 @@
 | 최종 | `git diff --check` | 출력 없음 |
 | 4단계 전체 회귀 | RemoteBuild `verify` / `backend` | 빌드 성공, Node 144/144 / Kotlin 101/101 |
 | 4단계 전체 회귀 | `PW_WORKERS=4 PW_PORT=3398 npm run test:e2e` (Playwright 지정 Chromium v1255, `DEF-001` 포함) | 391/392 통과 (`templates-gallery.spec.js:202` 카드 렌더링 대기 누락 1건 실패 → 1줄 보강 후 단독 재실행 9/9 통과) |
+| 4단계 PR·CI·리뷰 | [PR #86](https://github.com/choise-hun/drawyourhtml/pull/86) (`f9b3802`), `bash ~/config/bin/pr-wait.sh 86` | CI 20/20 통과(실패 0), Codex 자동 리뷰 완료(지적 0건, 미해결 스레드 0건) |
 
 `canvas.spec.js`의 `DEF-001` 검사는 Chrome에서 실패한다(위 최종 E2E 범위에는 없음). EDIT 이전 `707380e`에서도 같은 값(46.6)으로 실패해 EDIT 회귀가 아니며, 4단계 전체 회귀에서 Playwright 지정 Chromium v1255로 통과를 확인했다.
 

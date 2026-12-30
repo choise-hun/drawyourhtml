@@ -255,4 +255,4 @@ backend/bin/은 이 작업과 무관한 미추적 폴더다. 커밋하지 않는
 ## EDIT 관문 적대적 리뷰 · 2026-12-30
 
 - PR #85 머지(`83235ba`) 확인 후 `main`에서 Claude Opus 5.6이 수행했다. 판정 **조건부 통과**: S1 0건, S2 `DEF-071`~`074` 로컬 수정, S3 `DEF-075` 기록.
-- 수정은 **미커밋**이다. 근거·변이·미검증 범위와 주니어 4단계 인계는 [EDIT 관문 결과](../결과/EDIT_관문.md)에 있다.
+- 주니어 4단계(`fix/edit-gate`, [PR #86](https://github.com/choise-hun/drawyourhtml/pull/86))에서 전체 회귀(`RemoteBuild verify` 144/144, `backend` 101/101, Playwright 지정 Chromium v1255 전체 E2E 391/392 + `templates-gallery.spec.js` 대기 보강 후 9/9, `DEF-001` 통과), `~/config` 하네스 단일 파일 커밋(`bdae4ad`), CI 20/20 통과 및 Codex 자동 리뷰 지적 0건(`f9b3802`)을 확인했다. 근거·변이·미검증 범위는 [EDIT 관문 결과](../결과/EDIT_관문.md)에 있다. 사용자 머지 후 백엔드 선배포와 UX 판정으로 이어진다.
