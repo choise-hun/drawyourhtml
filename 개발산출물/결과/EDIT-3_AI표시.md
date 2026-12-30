@@ -31,4 +31,10 @@
 
 ## PR 검증
 
-PR 생성 및 `bash ~/config/bin/pr-wait.sh <PR 번호>` 완료 후 최신 커밋·CI·리뷰 판정을 이 절에 기록한다.
+[PR #85](https://github.com/choise-hun/drawyourhtml/pull/85) · `feat/edit-3-ai-annotations` → `main`. 결과 문서 커밋 후 같은 명령을 한 번 더 실행하고 최신 판정은 최종 보고에 남긴다.
+
+- `623cb0d` (`e3574ee` 백엔드 + `3ed4959` 프론트·테스트 + `623cb0d` 문서) · `bash ~/config/bin/pr-wait.sh 85` 종료 3. CI 20개 체크 전부 통과(대기 0·실패 0). Codex 자동 리뷰 P2 2건 도착.
+  - [글 undo→redo 복원 시 `current` 초기화](https://github.com/choise-hun/drawyourhtml/pull/85#discussion_r5092934987) 반영. 글 확정 → undo → redo 후 다음 드래그가 이전 요청에 붙어 `[3]`이 되는 문제를 재현(`review-red.log`)하고 `frontend/src/canvas/editor.ts` `undo()`에서 복원된 `current` 요청에 이미 `note`가 있으면 `this.current = undefined`로 초기화하도록 수정했다.
+  - [자유곡선 닫힌 루프 클릭 오인 방지](https://github.com/choise-hun/drawyourhtml/pull/85#discussion_r5092934993) 반영. 펜으로 시작점 근처로 돌아오는 닫힌 루프를 그릴 때 글 입력창이 열리는 문제를 재현(`review-red.log`)하고 `frontend/src/canvas/editor.ts` `endMark()`에서 `pen`·`highlighter`일 때 `g.path` 전체 점의 최대 이동 거리가 4px 미만인지 확인하도록 수정했다.
+- `1c16989`에서 두 수정과 `test/e2e/edit-annotations.spec.js` 회귀 테스트를 커밋·push했다. `PW_CHANNEL=chrome PW_PORT=3398 npx playwright test test/e2e/edit-annotations.spec.js test/e2e/layout/edit-annotations.spec.js` 16/16 통과(`review-green.log`), `npm run build` 성공(`index-B2rdPPGm.js` 957.39 kB, `index-BgaedoAC.css` 54.29 kB, `review-build.log`), `node --test test/guardrail_checklist.test.js` 3/3 통과. 두 리뷰 스레드에 반영 답글 작성 후 GraphQL `resolveReviewThread`로 `isResolved=true` 처리.
+- `1c16989` · `bash ~/config/bin/pr-wait.sh 85` 종료 0. CI 20개 체크 전부 통과(대기 0·실패 0), 미해결 리뷰 스레드 0건. 일반 코멘트의 `has_unresolved_findings`는 `623cb0d` 당시 기록이며 현재 미해결 스레드는 없다.
