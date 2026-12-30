@@ -9,6 +9,7 @@ import {
   util,
   type FabricObject,
 } from 'fabric';
+import { editSelection, requestEdit } from './localEdit';
 import { AligningGuidelines } from './aligning.mjs';
 import { drawNames, makeLeaf, erased, fitText, type DrawTool } from './drawing';
 import { objectFor, setBackdrop } from './objects';
@@ -563,6 +564,56 @@ export class Editor {
       }
     }
     return true;
+  }
+  get localSelection() {
+    const note = this.tool === 'mark' && this.picked
+      ? this.annotations.find(a => a.id === this.picked!.id) : undefined;
+    if (!note) return { targets: this.selectedElements, prompt: '' };
+    // One request may contain several marks. Prefer enclosed centers over a panel
+    // behind the mark. A small mark inside an element targets the topmost hit.
+    const ids = note.marks.flatMap(({bbox:m}) => {
+      const inside = this.nodes.filter(({bbox:b}) =>
+        b.x+b.w/2 >= m.x && b.x+b.w/2 <= m.x+m.w &&
+        b.y+b.h/2 >= m.y && b.y+b.h/2 <= m.y+m.h && b.w*b.h <= m.w*m.h);
+      if (inside.length) return inside.map(n => n.id);
+      const hit = this.nodes.slice().reverse().find(({bbox:b}) =>
+        m.x+m.w/2 >= b.x && m.x+m.w/2 <= b.x+b.w &&
+        m.y+m.h/2 >= b.y && m.y+m.h/2 <= b.y+b.h);
+      return hit ? [hit.id] : [];
+    });
+    const picked = new Set(expandSelection(this.nodes, ids));
+    return { targets:this.nodes.filter(n=>picked.has(n.id)), prompt:note.note?.text?.content ?? '' };
+  }
+  async localEdit(targets: Leaf[], prompt: string, port: number, model: string, signal: AbortSignal) {
+    const {epoch, nodes, annotations, tool} = this;
+    const check = () => {
+      signal.throwIfAborted();
+      const current = this.localSelection.targets;
+      if (!this.editingElementsAllowed || epoch !== this.epoch || nodes !== this.nodes ||
+          annotations !== this.annotations || tool !== this.tool || !targets.length ||
+          targets.length !== current.length || targets.some((n,i)=>n !== current[i]))
+        throw Error('편집 대상이 바뀌었어요. 다시 선택해 주세요.');
+    };
+    check();
+    const command = await requestEdit(targets,prompt,port,model,signal);
+    check();
+    if (command.group) {
+      const ids = targets.map(n => n.id);
+      if (expandSelection(nodes,ids).length !== ids.length)
+        throw Error('묶음 전체를 선택해 주세요.');
+      const next = command.group === 'join' ? groupNodes(nodes,ids,crypto.randomUUID()) : ungroupNodes(nodes,ids);
+      if (next === nodes) throw Error('변경할 묶음이 없어요.');
+      this.nameGroups(next);
+      this.commit(next,this.ids);
+      return;
+    }
+    const edits = editSelection(targets,command);
+    const {width,height} = this.board!.artboard;
+    for (const {bbox:b} of edits.values()) {
+      if (b.x+b.w <= 0 || b.y+b.h <= 0 || b.x >= width || b.y >= height)
+        throw Error('요소가 화면 밖으로 나가요. 이동 거리나 간격을 줄여 주세요.');
+    }
+    this.commit(nodes.map(n=>edits.get(n) ?? n), this.ids);
   }
   resizeElements(w: number, h: number) {
     const leaves = this.selectedElements;
