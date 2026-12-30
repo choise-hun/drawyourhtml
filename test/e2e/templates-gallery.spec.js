@@ -204,6 +204,7 @@ test('TPL V2 스크롤 복원 시 제목 포커스가 스크롤을 덮지 않고
   await catalogWith(page, Array.from({ length: 12 }, (_, i) =>
     item('item-' + i, { title: '화면 ' + String(i).padStart(2, '0'), rank: i })));
   await open(page);
+  await expect(cards(page)).toHaveCount(12);
   await page.locator('.templates').evaluate((el) => (el.scrollTop = 400));
   await expect.poll(() => scrollTop(page)).toBe(400);
   await nav(page).getByRole('button', { name: '최근 항목' }).click();
