@@ -58,7 +58,7 @@ class PublishQueueTest {
     private suspend fun existing(name: String = "기존"): UUID =
         UUID.randomUUID().also { ws.createProject(user, ProjectCreateRequest(it, name)) }
 
-    private fun prepared(lease: Lease): RenderOutput {
+    private fun prepared(lease: Lease, documentId: UUID = UUID.randomUUID()): RenderOutput {
         val bytes = Ws.png("shared")
         val hash = AssetService.sha256Hex(bytes)
         val raw = buildJsonObject {
@@ -85,7 +85,7 @@ class PublishQueueTest {
                 }
             }
         }
-        return RenderOutput(raw, UUID.randomUUID(), lease.payload)
+        return RenderOutput(raw, documentId, lease.payload)
     }
 
     private suspend fun commit(job: Lease) = PublishWriter(db, ws, queue).commit(job, prepared(job))
@@ -364,6 +364,45 @@ class PublishQueueTest {
         assertEquals("queued", Fields.str(call("publish_design", theirs, stranger), "status"))
         assertEquals(2L, count("agent_publish_jobs"))
         assertEquals("queued", Fields.str(call("get_publish_status", id(mine)), "status"))
+    }
+
+    @Test
+    fun `EDIT3 AI 표시가 있는 프레임은 재게시로 지울 수 없다`() = runBlocking {
+        val pid = existing()
+        val made = submit("marked", pid)
+        val did = UUID.randomUUID()
+        PublishWriter(db, ws, queue).commit(made, prepared(made, did))
+        fun content() = Json.parseToJsonElement(FrameContent.gunzip(Ws.frameContentGz(pid, did))).jsonObject
+        val sample = Json.parseToJsonElement(checkNotNull(javaClass.getResource("/edit-annotations.json")).readText()).jsonObject
+        suspend fun save(base: Long, annotations: JsonElement) {
+            val next = JsonObject(content() + ("annotations" to annotations))
+            ws.saveFrame(user, pid, did, FrameKey("single", "default"), FramePutRequest(base, UUID.randomUUID(), next),
+                FrameContent.gzip(next.toString()), FrameContent.validateFrame(next, "content"), documentAccess = true)
+        }
+        suspend fun revise(): Lease {
+            call("publish_design", buildJsonObject {
+                put("operationId", UUID.randomUUID().toString())
+                put("intent", "revise")
+                put("html", "<p>again</p>")
+                put("projectId", pid.toString())
+                put("documentId", did.toString())
+                put("baseDocumentRevision", ws.getDesignFile(user, pid, did).file.documentRevision)
+                putJsonArray("frames") { addJsonObject { put("variantId", "single"); put("stateId", "default") } }
+            })
+            return assertNotNull(queue.acquire())
+        }
+        save(1, sample.getValue("annotations"))
+        val before = content()
+        val job = revise()
+        val e = assertFailsWith<ApiException> { PublishWriter(db, ws, queue).commit(job, prepared(job, did)) }
+        assertEquals("content.annotations", e.detail?.get("path")?.jsonPrimitive?.content)
+        assertEquals(before, content())
+        queue.fail(job, e)
+        // 표시를 모두 지운 뒤에는 다시 게시할 수 있다
+        save(2, JsonArray(emptyList()))
+        val again = revise()
+        PublishWriter(db, ws, queue).commit(again, prepared(again, did))
+        assertEquals(4L, Ws.frameRevision(pid, did))
     }
 
     @Test

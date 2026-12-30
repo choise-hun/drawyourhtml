@@ -232,7 +232,7 @@ internal class PublishWriter(
             out.selected.sumOf { f ->
                 first("SELECT content FROM frames WHERE project_id=? AND document_id=? AND variant_id=? AND state_id=?",
                     pid, did, f.key.variantId, f.key.stateId) { it.getBytes(1) }
-                    ?.let { FrameContent.requireCompatible(it) }
+                    ?.let { FrameContent.requireCompatible(it, f.input.content) }
                 val evicted =
                     first(
                         """SELECT COALESCE(sum(content_bytes),0) FROM (

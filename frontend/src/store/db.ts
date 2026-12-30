@@ -1,12 +1,12 @@
 // IndexedDB 저장소 `drawyourhtml_v1` (진행_F2.md §2.3, v2는 F4-2 명세 §1, v3 `links`·`sync`는 F5-3 명세 E6).
 // 트랜잭션 안에서는 이미 직렬화된 값만 쓴다: 이미지 해석·iframe 렌더 같은 비동기 I/O를 넣지 않는다.
 import type { SerializedBoard, SerializedLeaf } from './serialize';
-import type { GroupInfo } from '../model';
+import type { Annotation, GroupInfo } from '../model';
 import type { FrameAction } from '../import/spec';
 import type { PartSummary } from '../cloud/api';
 
 export const DB_NAME = 'drawyourhtml_v1';
-export const DB_VERSION = 5;
+export const DB_VERSION = 6;
 /** 로그아웃 뒤 이 기기의 클라우드 사본 보관 기간(F5-3 B2·E2) */
 export const HIDDEN_KEEP_MS = 7 * 24 * 3600 * 1000;
 /** v1 작업 공간을 옮긴 문서의 고정 식별자(R9) */
@@ -89,6 +89,8 @@ export type FrameRecord = FrameKey & {
   board: SerializedBoard | null;
   nodes: SerializedLeaf[];
   groups: GroupInfo[];
+  /** AI 표시(EDIT-3, DB v6). 표시가 없으면 키가 없다 */
+  annotations?: Annotation[];
   revision: number;
   updatedAt: number;
 };

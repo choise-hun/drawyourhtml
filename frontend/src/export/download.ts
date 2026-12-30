@@ -1,7 +1,9 @@
 import { StaticCanvas, FabricImage } from 'fabric';
 import { objectFor } from '../canvas/objects';
 import { blurBackdrop, glassKey } from '../canvas/glass.mjs';
-import type { Board, GroupInfo, Leaf } from '../model';
+import type { Annotation, Board, GroupInfo, Leaf } from '../model';
+import { leavesOf } from '../canvas/annotations';
+import { attachmentNames, type HandoffFrame } from '../templates/handoff';
 import { toScene, pixelRatio } from './scene.mjs';
 /** 표준 문서 프레임 메타(F4-3 §3, R13). 일반 HTML·v1 이관 작업이면 넘기지 않는다. */
 export type ExportFrame = {
@@ -99,30 +101,65 @@ export async function composeOverlay(base: Board, nodes: Leaf[], layer: HTMLCanv
   });
   return out;
 }
-/** 한 스냅샷(보드·리프·그룹·프레임)으로 PNG와 JSON 한 쌍을 만든다. 호출자가 진입 시점 값을 캡처해 넘긴다. */
-export async function download(
-  board: Board,
-  nodes: Leaf[],
-  groups: GroupInfo[] = [],
-  frame?: ExportFrame,
-  current = () => true
-) {
-  const png = await renderStatic(
+const pngOf = (board: Board, nodes: Leaf[], ratio: number) =>
+  renderStatic(
     board,
     nodes,
-    pixelRatio(board.artboard.width, board.artboard.height),
+    ratio,
     (el) =>
       new Promise<Blob>((resolve, reject) =>
         el.toBlob((b) => (b ? resolve(b) : reject(Error('PNG 생성 실패'))))
       )
   );
+/** AI 구현 요청에서 고른 화면 표시(EDIT-3) */
+export type ExportRequests = { frame: HandoffFrame; requests: Annotation[] };
+/** 요청 파일 묶음 중 만들지 못한 파일. 이때는 한 파일도 저장하지 않는다. */
+export class FileError extends Error {
+  constructor(readonly fileName: string) {
+    super(fileName + ' 파일을 만들지 못했어요');
+  }
+}
+/**
+ * 한 스냅샷(보드·리프·그룹·프레임)으로 PNG와 JSON 한 쌍을 만든다. 호출자가 진입 시점 값을 캡처해 넘긴다.
+ * `marks`가 있으면 같은 이름 줄기의 요청 합성 PNG와 요청 JSON을 더한다(앞의 두 파일은 그대로다).
+ */
+export async function download(
+  board: Board,
+  nodes: Leaf[],
+  groups: GroupInfo[] = [],
+  frame?: ExportFrame,
+  current = () => true,
+  marks?: ExportRequests
+) {
+  const ratio = pixelRatio(board.artboard.width, board.artboard.height);
+  const fail = (index: number) => (err: unknown) => {
+    if (!marks) throw err;
+    throw new FileError(attachmentNames(sceneFor(board, nodes, groups, new Date(), frame).image, true)[index]);
+  };
+  const png = await pngOf(board, nodes, ratio).catch(fail(0));
+  const merged =
+    marks && (await pngOf(board, [...nodes, ...marks.requests.flatMap(leavesOf)], ratio).catch(fail(2)));
   if (!current()) return;
-  const scene = sceneFor(board, nodes, groups, new Date(), frame),
-    name = scene.image.fileName;
-  save(png, name);
-  save(
-    new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' }),
-    name.replace(/\.png$/, '.json')
-  );
+  const scene = sceneFor(board, nodes, groups, new Date(), frame);
+  const names = attachmentNames(scene.image, true);
+  const json = (value: unknown, name: string) => {
+    try {
+      return new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' });
+    } catch (err) {
+      if (!marks) throw err;
+      throw new FileError(name);
+    }
+  };
+  // 다운로드는 취소할 수 없으므로 마지막 JSON까지 준비한 뒤 시작한다.
+  const sceneJson = json(scene, names[1]);
+  const requestJson = marks && json({
+    version: 1, frame: marks.frame, pixelRatio: ratio, requests: marks.requests, imageName: names[0],
+  }, names[3]);
+  save(png, names[0]);
+  save(sceneJson, names[1]);
+  if (requestJson && merged) {
+    save(merged, names[2]);
+    save(requestJson, names[3]);
+  }
   return scene;
 }

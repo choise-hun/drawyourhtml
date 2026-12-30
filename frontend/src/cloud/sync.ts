@@ -594,7 +594,8 @@ export class CloudSync {
           variants: meta.variants,
           frames: frames.map((f) => ({
             variantId: f.variantId, stateId: f.stateId, label: f.label, kind: f.kind,
-            baseStateId: f.baseStateId, actions: f.actions, content: toServerContent(f, ref, this.user.drawingVersion === 1 && f.nodes.some(n => !!n.drawing)),
+            baseStateId: f.baseStateId, actions: f.actions, content: toServerContent(f, ref, this.user.drawingVersion === 1 && f.nodes.some(n => !!n.drawing),
+              this.user.annotationVersion === 1 && !!f.annotations?.length),
           })),
         }),
         localRevisions: Object.fromEntries(frames.map((f) => [frameKeyString(f), f.revision])),
@@ -663,7 +664,8 @@ export class CloudSync {
           kind: f.kind,
           baseStateId: f.baseStateId,
           actions: f.actions,
-          content: toServerContent(f, ref, this.user.drawingVersion === 1 && f.nodes.some(n => !!n.drawing)),
+          content: toServerContent(f, ref, this.user.drawingVersion === 1 && f.nodes.some(n => !!n.drawing),
+              this.user.annotationVersion === 1 && !!f.annotations?.length),
         })),
       };
       while (true) {
@@ -715,7 +717,7 @@ export class CloudSync {
             saveId,
             baseRevision: rec.serverRevision,
             localRevision: f.revision,
-            body: JSON.stringify({ baseRevision: rec.serverRevision, saveId, content: toServerContent(f, ref, this.user.drawingVersion === 1) }),
+            body: JSON.stringify({ baseRevision: rec.serverRevision, saveId, content: toServerContent(f, ref, this.user.drawingVersion === 1, this.user.annotationVersion === 1) }),
           };
           if (!(await this.store.setPending(skey, next, f.revision, signal))) continue; // 그 사이 로컬 저장됨
           pending = next;
@@ -1425,7 +1427,7 @@ export class CloudSync {
         saveId,
         baseRevision: frame.revision,
         localRevision: local.revision,
-        body: JSON.stringify({ baseRevision: frame.revision, saveId, content: toServerContent(local, ref, this.user.drawingVersion === 1) }),
+        body: JSON.stringify({ baseRevision: frame.revision, saveId, content: toServerContent(local, ref, this.user.drawingVersion === 1, this.user.annotationVersion === 1) }),
       };
       const ok = await this.store.atomic(
         pid,
@@ -1686,7 +1688,7 @@ function recordOf(
   pid: string,
   did: string,
   s: FrameSummary,
-  content: Pick<FrameRecord, 'board' | 'nodes' | 'groups'>
+  content: Pick<FrameRecord, 'board' | 'nodes' | 'groups' | 'annotations'>
 ): RemoteDoc['frames'][number] {
   return {
     projectId: pid,

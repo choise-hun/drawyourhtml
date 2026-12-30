@@ -3,6 +3,8 @@ import { drawNames, type DrawTool } from './canvas/drawing';
 import { Editor } from './canvas/editor';
 import { download, sceneFor, type ExportFrame } from './export/download';
 import { Inspector } from './Inspector';
+import { Annotations } from './Annotations';
+import { leavesOf } from './canvas/annotations';
 import { ProjectSession, type CloudLogin, type SaveStatus } from './store/session';
 import { AccountControl, CloudDialog } from './CloudControls';
 import { cloudConfig } from './cloud/config';
@@ -15,7 +17,7 @@ import { restoreLeaves } from './store/serialize';
 import { PartsPanel, PART_MIME } from './PartsPanel';
 import { layerRows } from './canvas/groups.mjs';
 import { glassGate } from './canvas/glass.mjs';
-import type { Board, Leaf } from './model';
+import type { Annotation, Board, Leaf } from './model';
 import type { FrameAction, ImportedDocument } from './import/spec';
 import {
   CompareDialog,
@@ -361,7 +363,7 @@ export function App() {
     // F6-3 §5.2: `MCP AI 설정` 창(계정 메뉴) / 이 PC 첫 실행 안내(예외 7)
     [mcp, setMcp] = useState<{ mode: 'settings' | 'intro'; userId: string } | null>(null);
   // TPL-1d `AI 구현 요청` 창: 연 때의 계정·파일·프레임에만 유효하다(렌더 때 정규화).
-  const [request, setRequest] = useState<{ key: string; trigger: HTMLElement } | null>(null);
+  const [request, setRequest] = useState<{ key: string; trigger: HTMLElement; marked?: boolean } | null>(null);
   const conflictJob = useRef<AbortController | null>(null);
   const [linkState, setLinkState] = useState<LinkState | null>(() => fileLink() ? 'loading' : null);
   const retryLink = useRef<() => void>(() => undefined);
@@ -659,6 +661,7 @@ export function App() {
           getScene: () =>
             e.board ? sceneFor(e.board, e.nodes, e.groupList()) : null,
           getCanvasJSON: () => e.canvas.toObject(),
+          annotations: () => e.annotations,
           // Finished imports, including cancelled ones: lets E2E wait for a late result.
           importsSettled: () => settled.current,
           // Finished autosaves (success or failure) and project operations.
@@ -1668,7 +1671,7 @@ export function App() {
     );
   }
   /** 지금 프레임의 PNG+JSON을 저장하고 그 장면을 돌려준다. 그 사이 화면이 바뀌었으면 저장하지 않고 null. */
-  async function exportSnapshot(alive: () => boolean) {
+  async function exportSnapshot(alive: () => boolean, requests: Annotation[] = []) {
     if (!board || !e || busy || compare || exportLock.current || s?.collaborationBlocked) return null;
     // 진입 시 한 스냅샷(보드·리프·그룹·프레임)을 캡처한다: 내보내는 동안 화면이 바뀌어도 ID와 PNG가 섞이지 않는다.
     const nodes = e.nodes,
@@ -1692,7 +1695,8 @@ export function App() {
       return await download(board, nodes, groups, frameMeta, () => alive() && !s?.collaborationBlocked &&
         (!context || s?.fileContext() === context && e.epoch === epoch && (!s.linkOf(s.active?.id) ||
           s.linkOf(s.active?.id)?.role === 'owner' || auth.current?.state.status === 'signed-in' &&
-          auth.current.state.user.id === s.cloud?.user.id))) ?? null;
+          auth.current.state.user.id === s.cloud?.user.id)),
+        requests.length ? { frame: requestFrame(), requests } : undefined) ?? null;
     } catch (err) {
       if (!context || (s?.fileContext() === context && e.epoch === epoch)) throw err;
       return null;
@@ -1708,9 +1712,11 @@ export function App() {
       setError('내보내기에 실패했어요: ' + String(err));
     }
   }
-  async function saveForRequest(alive: () => boolean): Promise<SavedImage | null> {
-    const epoch = e?.epoch;
-    const scene = await exportSnapshot(() => alive() && e?.epoch === epoch);
+  async function saveForRequest(alive: () => boolean, requests: Annotation[]): Promise<SavedImage | null> {
+    const epoch = e?.epoch,
+      annotations = e?.annotations;
+    const scene = await exportSnapshot(
+      () => alive() && e?.epoch === epoch && e?.annotations === annotations, requests);
     return scene && { ...scene.image, exportedAt: scene.exportedAt };
   }
   /** MCP로 읽게 할 대상(명세 §6.2): 게시·동기화가 끝난 지금 프레임만. */
@@ -1945,9 +1951,12 @@ export function App() {
   const cloudState = s?.cloud && active ? s.cloud.sync.status(active.id, s.doc?.documentId) : 'local';
   const drawEnabled = zoomEnabled && !s?.readOnlyProject && (!active || !s?.linkOf(active.id) ||
     (s.cloud?.user.drawingVersion === 1 && !['offline','conflict','expired','error'].includes(cloudState)));
+  const markEnabled = drawEnabled && (!active || !s?.linkOf(active.id) || s.cloud?.user.annotationVersion === 1);
   useLayoutEffect(() => {
-    if (e) e.allowDrawing(drawEnabled);
-  }, [e, drawEnabled]);
+    e?.allowDrawing(drawEnabled);
+    e?.allowAnnotating(markEnabled);
+    e?.concealMarks(previewing || !!compare);
+  }, [e, drawEnabled, markEnabled, previewing, compare]);
   const historyShown = history && !collaborationBlocked && !nonEditor && !previewing && !!active && !!s?.cloud && !!s.linkOf(active.id);
   const exportOff = collaborationBlocked || !board || busy || saving || !!switching || !!compare || !!historyView;
   const shownAsk = nameAsk && nameAsk.account === account ? nameAsk : null;
@@ -1955,6 +1964,8 @@ export function App() {
   const requestKey = [account, active?.id, s?.doc?.documentId, s?.frameKey?.variantId, s?.frameKey?.stateId].join('/');
   const requestAllowed = !!board && !nonEditor && !collaborationBlocked && !historyView && !compare && !previewing &&
     !s?.readOnlyProject;
+  const inkMode = e?.tool === 'mark' && markEnabled ? 'mark' : e?.tool === 'draw' && drawEnabled ? 'draw' : undefined;
+  const inkLabel = inkMode === 'mark' ? 'AI에게만 표시' : '시안에 추가';
   const requestShown = requestAllowed && request?.key === requestKey ? request : null;
   useLayoutEffect(() => {
     if (request && !requestShown) setRequest(null);
@@ -2731,17 +2742,17 @@ export function App() {
                 )}
               </div>
             )}
-            {!previewing && e?.tool === 'draw' && drawEnabled && (
-                <nav className="drawing-tools" role="toolbar" aria-label="시안에 추가" data-align-group="drawBars:center-x@1150">
-                  <span>시안에 추가</span>
+            {!previewing && inkMode && (
+                <nav className="drawing-tools" role="toolbar" aria-label={inkLabel} data-align-group="drawBars:center-x@1150">
+                  <span>{inkLabel}</span>
                   {(Object.keys(drawNames) as DrawTool[]).map(tool =>
                     <button key={tool} data-align-group="drawTools:center-y@1150"
-                      title={drawNames[tool]} aria-pressed={e.drawTool === tool}
-                      onClick={() => e.chooseDrawing(tool)}>{drawNames[tool]}</button>)}
+                      title={drawNames[tool]} aria-pressed={e?.drawTool === tool}
+                      onClick={() => e?.chooseDrawing(tool, inkMode)}>{drawNames[tool]}</button>)}
                 </nav>
             )}
             {!previewing && (
-              <nav role="toolbar" aria-label="편집 도구" data-align-group={e?.tool === 'draw' ? 'drawBars:center-x@1150' : undefined}>
+              <nav role="toolbar" aria-label="편집 도구" data-align-group={inkMode ? 'drawBars:center-x@1150' : undefined}>
                 <button
                   data-align-group="editTools:center-y@1150"
                   aria-label="선택"
@@ -2798,6 +2809,10 @@ export function App() {
                   title={drawEnabled ? '시안에 추가' : '편집 가능한 시안과 그리기를 지원하는 저장소가 필요해요'}
                   disabled={!drawEnabled} aria-pressed={e?.tool === 'draw'}
                   onClick={() => e?.chooseDrawing('rect')}>그리기</button>
+                <button data-align-group="editTools:center-y@1150" aria-label="AI 표시"
+                  title={markEnabled ? 'AI에게만 표시' : '편집 가능한 시안과 AI 표시를 지원하는 저장소가 필요해요'}
+                  disabled={!markEnabled} aria-pressed={e?.tool === 'mark'}
+                  onClick={() => e?.chooseDrawing('rect', 'mark')}>AI 표시</button>
                 <button
                   data-align-group="editTools:center-y@1150"
                   aria-label="맨 앞으로"
@@ -2862,9 +2877,14 @@ export function App() {
                   </button>
                 </div>
               </div>
-              <div className="section-title">속성</div>
+              {e?.tool !== 'mark' && <div className="section-title">속성</div>}
               <div data-align-group="xCol:left,right">
-                <Inspector editor={e} />
+                {e?.tool !== 'mark' && <Inspector editor={e} />}
+                {e && board && (e.tool === 'mark' || e.annotations.length > 0) && (
+                  <Annotations editor={e} shared={!!active && !!s?.linkOf(active.id)}
+                    canRequest={!exportOff && !viewLocked && !s?.readOnlyProject}
+                    onRequest={(trigger) => setRequest({ key: requestKey, trigger, marked: true })} />
+                )}
               </div>
             </aside>
           )}
@@ -2955,7 +2975,8 @@ export function App() {
         )}
         {requestShown && e && (
           <ImplementationRequest key={requestShown.key} frame={requestFrame()} version={e.epoch}
-            syncKey={cloudState + '/' + s?.status} preview={() => thumbnail(e.board!, e.nodes)}
+            syncKey={cloudState + '/' + s?.status} annotations={e.annotations} initial={!!requestShown.marked}
+            preview={(requests) => thumbnail(e.board!, [...e.nodes, ...requests.flatMap(leavesOf)])}
             onSaveFiles={saveForRequest} readMcp={readMcpTarget} returnTo={requestShown.trigger}
             onClose={() => setRequest(null)} />
         )}

@@ -151,7 +151,7 @@ test('EDIT-2 V5 v4 documents 보존과 구버전 재진입 거부', async ({ pag
         await wait(indexedDB.open('drawyourhtml_v1', 4)).catch((e) => e.name),
       ];
     })
-  ).toEqual([5, '보존', 'VersionError']);
+  ).toEqual([6, '보존', 'VersionError']);
 });
 
 test('EDIT-2 V2 취소·Shift·끝점·재입력', async ({ page }) => {

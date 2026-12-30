@@ -2,6 +2,7 @@
 // 그 밖의 키·순서·숫자는 그대로 둔다(`JSON.stringify` 결과가 로컬과 같은 모양).
 import type { FrameRecord } from '../store/db';
 import type { SerializedBoard, SerializedLeaf } from '../store/serialize';
+import type { Annotation } from '../model';
 
 type Rec = Pick<FrameRecord, 'board' | 'nodes'>;
 
@@ -59,19 +60,23 @@ export function leafDataUrls(nodes: SerializedLeaf[]) {
 }
 
 export function toServerContent(
-  rec: Pick<FrameRecord, 'board' | 'nodes' | 'groups'>,
+  rec: Pick<FrameRecord, 'board' | 'nodes' | 'groups' | 'annotations'>,
   refOf: (dataUrl: string) => string,
-  supported = rec.nodes.some(n => n.drawing)
+  supported = rec.nodes.some(n => n.drawing),
+  annotated = !!rec.annotations?.length
 ): object {
   if (!supported && rec.nodes.some(n => n.drawing)) bad('content.drawingVersion', '서버 업데이트 후 저장해 주세요');
+  if (!annotated && rec.annotations?.length) bad('content.annotations', '서버 업데이트 후 저장해 주세요');
   const version = supported ? { drawingVersion: 1 } : {};
-  if (!rec.board) return { ...version, board: null, nodes: [], groups: rec.groups };
+  // 빈 배열도 보낸다: 서버는 키가 없으면 표시를 모르는 구버전 화면으로 보고 덮어쓰기를 막는다.
+  const marks = annotated ? { annotations: rec.annotations ?? [] } : {};
+  if (!rec.board) return { ...version, board: null, nodes: [], groups: rec.groups, ...marks };
   const board = renameKeys(rec.board, (k, v) => {
     if (k === 'backgroundDataUrl') return ['backgroundAsset', refOf(v as string)];
     if (k === 'original') return [k, (v as SerializedLeaf[]).map((l) => leaf(l, refOf))];
     return [k, v];
   });
-  return { ...version, board, nodes: rec.nodes.map((l) => leaf(l, refOf)), groups: rec.groups };
+  return { ...version, board, nodes: rec.nodes.map((l) => leaf(l, refOf)), groups: rec.groups, ...marks };
 }
 
 // ── 서버 본문 → 로컬 레코드(F5-4 §3·§3.1). 렌더·IndexedDB 반영 전에 모양·한도·참조를 검사하고,
@@ -194,6 +199,81 @@ async function leavesFrom(v: unknown, path: string, read: (ref: string) => Promi
   return out;
 }
 
+const ID_MAX = 64;
+const PAINT = /^(#[0-9a-f]{6}|rgba\([0-9., ]{1,40}\))$/i;
+function exact(v: unknown, keys: string[], path: string) {
+  if (!isObj(v)) return bad(path, '객체여야 해요');
+  for (const k of Object.keys(v)) if (!keys.includes(k)) bad(path + '.' + k, '받지 않는 키예요');
+  for (const k of keys) if (!(k in v)) bad(path + '.' + k, '필수 키가 없어요');
+  return v;
+}
+/** AI 표시(EDIT-3): 서버 `validateAnnotations`와 같은 규칙. 글은 HTML로 해석하지 않고 평문 그대로 둔다. */
+async function annotationsFrom(v: unknown, used: string[], path: string): Promise<Annotation[]> {
+  if (!Array.isArray(v)) return bad(path, '배열이어야 해요');
+  const ids = new Set(used);
+  const takeId = (id: unknown, at: string) => {
+    if (typeof id !== 'string' || !id.trim() || id.length > ID_MAX) return bad(at, `1~${ID_MAX}자 문자열이어야 해요`);
+    if (ids.has(id)) bad(at, '중복 id예요');
+    ids.add(id);
+  };
+  const num = (n: unknown, at: string, min = -Infinity, max = Infinity) => {
+    if (!finite(n) || n < min || n > max) bad(at, '올바른 숫자가 아니에요');
+  };
+  const paint = (c: unknown, at: string) => {
+    if (typeof c !== 'string' || !PAINT.test(c)) bad(at, '올바른 색이 아니에요');
+  };
+  const leafOf = async (value: unknown, note: boolean, at: string) => {
+    if (!isObj(value)) return bad(at, '객체여야 해요');
+    const { drawing, ...rest } = value;
+    exact(rest, ['id', 'kind', 'name', 'origin', 'source', 'bbox', 'style', 'text'], at);
+    takeId(rest.id, at + '.id');
+    if (rest.origin !== 'drawn') bad(at + '.origin', 'drawn이어야 해요');
+    if (rest.source !== null) bad(at + '.source', 'null이어야 해요');
+    const b = exact(rest.bbox, ['x', 'y', 'w', 'h', 'rotation'], at + '.bbox');
+    for (const k of ['x', 'y', 'rotation']) num(b[k], `${at}.bbox.${k}`);
+    for (const k of ['w', 'h']) num(b[k], `${at}.bbox.${k}`, Number.MIN_VALUE);
+    const s = exact(rest.style, ['fill', 'stroke', 'strokeWidth', 'radius', 'opacity', 'shadow'], at + '.style');
+    for (const k of ['fill', 'stroke']) if (s[k] !== null) paint(s[k], `${at}.style.${k}`);
+    for (const k of ['strokeWidth', 'radius']) num(s[k], `${at}.style.${k}`, 0);
+    num(s.opacity, at + '.style.opacity', 0, 1);
+    if (s.shadow !== null) bad(at + '.style.shadow', 'null이어야 해요');
+    const type = isObj(drawing) ? drawing.type : undefined;
+    if (!note) {
+      if (rest.kind !== 'box') bad(at + '.kind', 'box여야 해요');
+      if (rest.text !== null) bad(at + '.text', 'null이어야 해요');
+      if (type === 'textBox') bad(at + '.drawing.type', '글은 note에 넣어야 해요');
+    } else {
+      const t = exact(rest.text, ['content', 'fontFamily', 'fontSize', 'fontWeight', 'color', 'align', 'lineHeight', 'letterSpacing'], at + '.text');
+      if (!str(t.content, at + '.text.content').trim()) bad(at + '.text.content', '빈 글이에요');
+      str(t.fontFamily, at + '.text.fontFamily');
+      paint(t.color, at + '.text.color');
+      if (!['left', 'center', 'right'].includes(t.align as string)) bad(at + '.text.align', '올바른 정렬이 아니에요');
+      for (const k of ['fontSize', 'lineHeight']) num(t[k], `${at}.text.${k}`, Number.MIN_VALUE);
+      num(t.fontWeight, at + '.text.fontWeight', 1, 1000);
+      num(t.letterSpacing, at + '.text.letterSpacing');
+      if (rest.kind !== ('drawing' in value ? 'box' : 'text')) bad(at + '.kind', '글 종류가 올바르지 않아요');
+      if ('drawing' in value && type !== 'textBox') bad(at + '.drawing.type', 'textBox여야 해요');
+    }
+    await leafFrom(value, at, async () => bad(at, '이미지를 담을 수 없어요'));
+    return structuredClone(value) as Annotation['marks'][number];
+  };
+  let total = 0;
+  const out: Annotation[] = [];
+  for (const [i, item] of v.entries()) {
+    const at = `${path}[${i}]`;
+    const a = exact(item, ['id', 'marks', 'note'], at);
+    takeId(a.id, at + '.id');
+    if (!Array.isArray(a.marks)) return bad(at + '.marks', '배열이어야 해요');
+    if (!a.marks.length && a.note === null) bad(at, '표시나 글이 하나 이상 있어야 해요');
+    total += a.marks.length + (a.note === null ? 0 : 1);
+    if (total > MAX_LEAVES) bad(path, `${MAX_LEAVES}개를 넘어요`);
+    const marks: Annotation['marks'] = [];
+    for (const [j, m] of a.marks.entries()) marks.push(await leafOf(m, false, `${at}.marks[${j}]`));
+    out.push({ id: a.id as string, marks, note: a.note === null ? null : await leafOf(a.note, true, at + '.note') });
+  }
+  return out;
+}
+
 /** 같은 묶음의 이미지는 한 번만 읽는다. 하나라도 실패하면 묶음 전체 실패(부분 설치 없음). */
 function memo(assetOf: AssetReader, signal: AbortSignal) {
   const seen = new Map<string, Promise<string>>();
@@ -205,15 +285,15 @@ function memo(assetOf: AssetReader, signal: AbortSignal) {
   };
 }
 
-/** R8 `content` → 프레임 레코드의 board·nodes·groups */
+/** R8 `content` → 프레임 레코드의 board·nodes·groups(표시가 있으면 annotations도) */
 export async function fromServerContent(
   content: unknown,
   assetOf: AssetReader,
   signal: AbortSignal
-): Promise<Pick<FrameRecord, 'board' | 'nodes' | 'groups'>> {
+): Promise<Pick<FrameRecord, 'board' | 'nodes' | 'groups' | 'annotations'>> {
   const read = memo(assetOf, signal);
   if (!isObj(content)) return bad('content', '객체여야 해요');
-  if (Object.keys(content).some((k) => k !== 'board' && k !== 'nodes' && k !== 'groups' && k !== 'drawingVersion'))
+  if (Object.keys(content).some((k) => k !== 'board' && k !== 'nodes' && k !== 'groups' && k !== 'drawingVersion' && k !== 'annotations'))
     bad('content', 'board·nodes·groups 밖의 키예요');
   if ('drawingVersion' in content && content.drawingVersion !== 1) bad('content.drawingVersion', '지원하지 않는 버전이에요');
   const groupsIn = content.groups;
@@ -226,6 +306,8 @@ export async function fromServerContent(
   const b = content.board;
   if (b === null) {
     if (!Array.isArray(content.nodes) || content.nodes.length) bad('content.nodes', '빈 보드에는 리프가 없어야 해요');
+    if ('annotations' in content && !(Array.isArray(content.annotations) && !content.annotations.length))
+      bad('content.annotations', '빈 보드에는 표시가 없어야 해요');
     signal.throwIfAborted();
     return { board: null, nodes: [], groups };
   }
@@ -250,8 +332,15 @@ export async function fromServerContent(
   const nodes = await leavesFrom(content.nodes, 'content.nodes', read);
   if ((board.original as SerializedLeaf[]).some(n => n.drawing)) bad('content.board.original', '원본에 그리기가 있어요');
   if (nodes.some(n => n.drawing) && content.drawingVersion !== 1) bad('content.drawingVersion', '버전이 없어요');
+  const annotations = 'annotations' in content && {
+    annotations: await annotationsFrom(
+      content.annotations,
+      [...(board.original as SerializedLeaf[]), ...nodes, ...groups].map((n) => n.id),
+      'content.annotations'
+    ),
+  };
   signal.throwIfAborted();
-  return { board: board as unknown as SerializedBoard, nodes, groups };
+  return { board: board as unknown as SerializedBoard, nodes, groups, ...annotations };
 }
 
 /** R14 `nodes`(파츠 리프) */

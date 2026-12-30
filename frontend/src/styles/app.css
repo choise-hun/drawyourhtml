@@ -1993,3 +1993,56 @@ nav.drawing-tools {
   color: var(--strong);
   white-space: nowrap;
 }
+
+/* EDIT-3 AI 표시 목록 */
+.annotations,
+.annotations ol { grid-template-columns: minmax(0, 1fr); }
+.annotations .section-title { margin: 0; }
+.fields + .annotations,
+p + .annotations {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--seam);
+}
+.annotations ol {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.annotations li button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+.annotations li b { font-weight: 500; }
+.annotations li span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.annotations [aria-pressed='true'] {
+  color: var(--paper);
+  background: var(--strong);
+}
+.annotations .note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.annotation-parts,
+.annotation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.annotations textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--seam);
+  border-radius: var(--radius-info);
+  resize: vertical;
+}

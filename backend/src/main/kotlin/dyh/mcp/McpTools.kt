@@ -266,7 +266,8 @@ class McpTools(
             put("updatedAt", row.updatedAt)
             put("source", row.source)
             put("scene", SceneV1.build(content, clock.instant().toString(), frame) ?: JsonNull)
-            put("content", content)
+            // AI 표시는 화면·이력에서만 읽는다(EDIT 명세 §3 EDIT-3 승인)
+            put("content", JsonObject(content - "annotations"))
         }
     }
 
@@ -300,17 +301,20 @@ class McpTools(
                 }
             )
         }
+        if ("annotations" in content) rule("content.annotations", "AI 표시는 MCP로 바꿀 수 없어요")
+        val stored = Json.parseToJsonElement(FrameContent.gunzip(row.contentGz)).jsonObject
         if (row.revision == base) {
-            val stored = Json.parseToJsonElement(FrameContent.gunzip(row.contentGz)).jsonObject
             val checked = AiContentValidator.validate(content, stored)
             val missing = assetSvc().missing(userId, pid, checked.refPaths.keys.toList())
             if (missing.isNotEmpty()) rule(checked.refPaths.getValue(missing.first()), "이 프로젝트에 없는 이미지예요")
         }
         // revision이 다르면 saveFrame이 같은 saveId 재생(200) 또는 409를 준다
-        val refs = FrameContent.validateFrame(content, "content")
-        val gz = FrameContent.gzip(FrameContent.encode(content))
+        // 읽을 때 뺀 AI 표시를 그대로 되붙인다. 그 사이 표시가 바뀌면 revision이 달라 409다
+        val merged = JsonObject(content + stored.filterKeys { it == "annotations" })
+        val refs = FrameContent.validateFrame(merged, "content")
+        val gz = FrameContent.gzip(FrameContent.encode(merged))
         val saved = ws().saveFrame(
-            userId, pid, did, key, FramePutRequest(base, saveId, content), gz, refs,
+            userId, pid, did, key, FramePutRequest(base, saveId, merged), gz, refs,
             source = SOURCE_AI, documentAccess = true, strictReplay = true
         )
         return json.encodeToJsonElement(FrameSaveDto.serializer(), saved)

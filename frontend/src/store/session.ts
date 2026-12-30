@@ -45,7 +45,7 @@ const DELAY = 500;
  */
 export type SaveStatus = 'off' | 'saved' | 'pending' | 'saving' | 'error' | 'conflict';
 /** 프레임 레코드에서 편집 상태를 뺀 값 */
-export type FrameMeta = Omit<FrameRecord, 'board' | 'nodes' | 'groups' | 'revision' | 'updatedAt'>;
+export type FrameMeta = Omit<FrameRecord, 'board' | 'nodes' | 'groups' | 'annotations' | 'revision' | 'updatedAt'>;
 /**
  * 세션 메모리의 프레임 한 장. 지금 프레임이 아니면 `state`는 떠날 때의 편집 상태(이력 포함)다.
  * `revision`은 이 상태가 대응하는 커밋 리비전, `base`는 오버레이 합성에 쓴 참조 화면(바뀌면 재합성).
@@ -109,7 +109,7 @@ function recall() {
   }
 }
 function fresh(board: Board): EditorState {
-  return { board, nodes: board.original, past: [], future: [], names: new Map() };
+  return { board, nodes: board.original, annotations: [], past: [], future: [], names: new Map() };
 }
 
 export class ProjectSession {
@@ -149,7 +149,7 @@ export class ProjectSession {
   private queue: Promise<unknown> = Promise.resolve();
   private chain: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
-  private saved: { board?: Board; nodes: Leaf[] } = { nodes: [] };
+  private saved: Pick<EditorState, 'board' | 'nodes' | 'annotations'> = { nodes: [], annotations: [] };
   private token = 0;
   private frame: Slot | null = null;
   private slots = new Map<string, Slot>();
@@ -1125,7 +1125,7 @@ export class ProjectSession {
       // 텍스트박스 편집 중이면 먼저 커밋(exitEditing)되게 readonly 전환 후 저장·보관한다.
       this.editor.setReadonly(true);
       // 보관하기 직전에 저장 기준선과 같아야 한다(받는 사이 편집이 이어졌으면 다시 저장한다).
-      if (this.editor.board !== this.saved.board || this.editor.nodes !== this.saved.nodes) {
+      if (!this.settled) {
         if (!(await this.flush())) {
           this.editor.setReadonly(false);
           return false;
@@ -1134,7 +1134,7 @@ export class ProjectSession {
           this.editor.setReadonly(false);
           signal.throwIfAborted();
         }
-        if (this.editor.board !== this.saved.board || this.editor.nodes !== this.saved.nodes) {
+        if (!this.settled) {
           this.editor.setReadonly(false);
           return false;
         }
@@ -1144,7 +1144,7 @@ export class ProjectSession {
       this.historyView = { ...this.historyView, revision };
       this.editor.setReadonly(true);
     }
-    if (restored) this.editor.load(restored.board, restored.nodes, content.groups);
+    if (restored) this.editor.load(restored.board, restored.nodes, content.groups, content.annotations);
     else this.editor.clear();
     this.notify();
     return true;
@@ -1163,7 +1163,7 @@ export class ProjectSession {
       if (view.state.board) this.editor.resume(view.state);
       else this.editor.clear();
       // 되돌린 상태는 저장 기준선과 같다(보기 전에 flush했다).
-      this.saved = { board: this.editor.board, nodes: this.editor.nodes };
+      this.mark();
     }
     this.notify();
     if (this.historyDeferred) {
@@ -1805,6 +1805,7 @@ export class ProjectSession {
       state: {
         board: restored?.board,
         nodes: restored?.nodes ?? [],
+        annotations: r.annotations ?? [],
         past: [],
         future: [],
         names: new Map(r.groups.map((g) => [g.id, g.name])),
@@ -1827,7 +1828,7 @@ export class ProjectSession {
     else this.editor.clear();
     clearTimeout(this.timer);
     this.timer = undefined;
-    this.saved = { board: this.editor.board, nodes: this.editor.nodes };
+    this.mark();
     this.status = this.store ? 'saved' : 'off';
   }
 
@@ -1940,6 +1941,15 @@ export class ProjectSession {
     if (refresh && linked && !readOnlyRemote && cloud === this.cloud) this.refreshActive(project.id);
   }
 
+  /** 편집기 내용이 저장 기준선과 같은지(불변 배열이라 참조로 비교한다) */
+  private get settled() {
+    const { board, nodes, annotations } = this.editor;
+    return board === this.saved.board && nodes === this.saved.nodes && annotations === this.saved.annotations;
+  }
+  private mark({ board, nodes, annotations } = this.editor) {
+    this.saved = { board, nodes, annotations };
+  }
+
   /** 편집기 내용이 바뀌었다는 신호. 디바운스 뒤 저장한다. */
   changed() {
     if (this.readOnlyProject) return;
@@ -1947,7 +1957,7 @@ export class ProjectSession {
     // 충돌은 새로고침 전까지 유지한다: 재시도로 상대 탭의 저장을 덮어쓰지 않는다(R7).
     if (this.status === 'conflict') return;
     clearTimeout(this.timer);
-    if (this.editor.board === this.saved.board && this.editor.nodes === this.saved.nodes) {
+    if (this.settled) {
       this.timer = undefined;
       if (this.status === 'pending') this.status = 'saved';
     } else {
@@ -1983,12 +1993,13 @@ export class ProjectSession {
   }
 
   private recordDraft(slot: Slot): FrameRecord {
-    const { board, nodes } = this.editor;
+    const { board, nodes, annotations } = this.editor;
     return {
       ...slot.meta,
       board: board ? serializeBoard(board) : null,
       nodes: board ? nodes.map(serializeLeaf) : [],
       groups: board ? this.editor.groupList() : [],
+      ...(board && annotations.length ? { annotations } : {}),
       revision: slot.revision,
       updatedAt: Date.now(),
     };
@@ -2001,8 +2012,8 @@ export class ProjectSession {
     if (!project || !store || !slot || (!holding && !this.canWriteProject(project.id))) return true;
     // 이력 미리보기의 캔버스는 저장 대상이 아니다. 보기 전에 flush했으므로 쓸 것이 없다.
     if (this.historyView) return true;
-    const { board, nodes } = this.editor;
-    if (board === this.saved.board && nodes === this.saved.nodes) return true;
+    if (this.settled) return true;
+    const { board, nodes, annotations } = this.editor;
     if (this.status === 'conflict') return false;
     let record: FrameRecord;
     try {
@@ -2023,7 +2034,7 @@ export class ProjectSession {
       if (!holding) this.cloud?.sync.saved(project.id, record.documentId);
       if (token !== this.token) return true;
       slot.revision = revision;
-      this.saved = { board, nodes };
+      this.saved = { board, nodes, annotations };
       const p = this.projects.find((x) => x.id === project.id);
       if (p) p.updatedAt = Math.max(p.updatedAt, record.updatedAt);
       if (this.deviceFiles)
@@ -2031,8 +2042,7 @@ export class ProjectSession {
           ? { ...row, updatedAt: Math.max(row.updatedAt, record.updatedAt) } : row)
           .sort((a, b) => b.updatedAt - a.updatedAt || (a.documentId < b.documentId ? -1 : 1));
       if (board && !holding) this.queueThumb(project.id, slot.meta.documentId, slot.meta, revision, board, nodes);
-      this.status =
-        this.editor.board === board && this.editor.nodes === nodes ? 'saved' : 'pending';
+      this.status = this.settled ? 'saved' : 'pending';
       return true;
     } catch (err) {
       if (token !== this.token) return false;

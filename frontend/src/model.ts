@@ -58,6 +58,11 @@ export type Leaf = {
   icons?: { image: HTMLImageElement; bbox: Bounds }[];
   inset?: { x: number; y: number; w: number };
 };
+/**
+ * AI에게만 보이는 화면 요청 하나(EDIT-3): 여러 표시와 글 하나가 한 id로 묶인다.
+ * 시안 리프(`nodes`)와 섞지 않아 일반 출력·원본 해시에 들어가지 않는다. `note`가 null이면 글을 적기 전이다.
+ */
+export type Annotation = { id: string; marks: Leaf[]; note: Leaf | null };
 /** 그룹 이름표. 리프에는 `groupId`만 두고 이름은 작업 공간에 함께 저장한다(F3-2). */
 export type GroupInfo = { id: string; name: string };
 export type Board = {

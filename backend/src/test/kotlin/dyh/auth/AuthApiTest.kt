@@ -234,8 +234,9 @@ class AuthApiTest {
         }
         assertEquals(HttpStatusCode.OK, first.status)
         val me = body(first.bodyAsText())
-        assertEquals(setOf("id", "email", "displayName", "authKind", "drawingVersion"), me.keys)
+        assertEquals(setOf("id", "email", "displayName", "authKind", "drawingVersion", "annotationVersion"), me.keys)
         assertEquals("1", me.getValue("drawingVersion").jsonPrimitive.content)
+        assertEquals("1", me.getValue("annotationVersion").jsonPrimitive.content)
         assertEquals(id.toString(), me.getValue("id").jsonPrimitive.content)
         assertEquals("jwt", me.getValue("authKind").jsonPrimitive.content)
         assertEquals("가".repeat(100), me.getValue("displayName").jsonPrimitive.content, "이름 힌트는 100자로 자른다")

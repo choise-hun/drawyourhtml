@@ -38,6 +38,12 @@ object FrameContent {
     val STATE_ID = Regex("^[a-z0-9-]{1,64}$")
     val VARIANT_IDS = setOf("A", "B", "C")
     private val CONTENT_KEYS = setOf("board", "nodes", "groups")
+    private val OPTIONAL_KEYS = setOf("drawingVersion", "annotations")
+    private val ANNOTATION_KEYS = setOf("id", "marks", "note")
+    private val MARK_KEYS = setOf("id", "kind", "name", "origin", "source", "bbox", "style", "text")
+    private val STYLE_KEYS = setOf("fill", "stroke", "strokeWidth", "radius", "opacity", "shadow")
+    private val TEXT_KEYS = setOf("content", "fontFamily", "fontSize", "fontWeight", "color", "align", "lineHeight", "letterSpacing")
+    private val COLOR = Regex("^(#[0-9A-Fa-f]{6}|rgba\\([0-9., ]{1,40}\\))$")
     private val json = Json { encodeDefaults = true; explicitNulls = true }
 
     /** `"sha256:<hex>"` 참조 → hex. 없거나 형식이 틀리면 규칙 위반 */
@@ -49,11 +55,88 @@ object FrameContent {
 
     private fun hasDrawing(items: JsonArray) = items.any { it is JsonObject && "drawing" in it }
 
-    fun requireCompatible(bytes: ByteArray) {
+    /** 구버전 화면이 [next]에 싣지 못한 그리기·AI 표시를 조용히 지우지 못하게 막는다(EDIT 명세 §3) */
+    fun requireCompatible(bytes: ByteArray, next: JsonObject) {
         val text = gunzip(bytes)
         val old = Json.parseToJsonElement(text).jsonObject
-        if (hasDrawing(old.getValue("nodes").jsonArray))
+        if ("drawingVersion" !in next && hasDrawing(old.getValue("nodes").jsonArray))
             rule("content.drawingVersion", "그리기가 포함된 시안입니다. 최신 편집기로 다시 열어 주세요")
+        if ("annotations" !in next && !(old["annotations"] as? JsonArray).isNullOrEmpty())
+            rule("content.annotations", "AI 표시가 포함된 시안은 표시 없이 덮어쓸 수 없습니다. 최신 편집기로 다시 열어 주세요")
+    }
+
+    /** AI 표시(EDIT 명세 §3). [taken]은 프레임 안에서 이미 쓰는 요소·그룹 id. 자산을 참조하지 않는다 */
+    private fun validateAnnotations(value: JsonElement, taken: Set<String>, path: String) {
+        val items = value as? JsonArray ?: rule(path, "배열이어야 합니다")
+        val ids = taken.toMutableSet()
+        var total = 0
+        fun newId(e: JsonElement?, at: String) {
+            val id = (e as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (id.isNullOrBlank() || id.length > 64) rule(at, "1~64자 문자열이어야 합니다")
+            if (!ids.add(id)) rule(at, "중복 id입니다")
+        }
+        fun exact(o: JsonObject, keys: Set<String>, at: String) {
+            o.keys.firstOrNull { it !in keys }?.let { rule("$at.$it", "받지 않는 키입니다") }
+            keys.firstOrNull { it !in o }?.let { rule("$at.$it", "필수 키가 없습니다") }
+        }
+        fun number(e: JsonElement?, at: String, ok: (Double) -> Boolean = { true }) {
+            val n = (e as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
+            if (n == null || !n.isFinite() || !ok(n)) rule(at, "올바른 숫자가 아닙니다")
+        }
+        fun color(e: JsonElement?, at: String) {
+            if (!isString(e) || !COLOR.matches((e as JsonPrimitive).content)) rule(at, "올바른 색이 아닙니다")
+        }
+        fun leaf(e: JsonElement, note: Boolean, at: String) {
+            val n = e as? JsonObject ?: rule(at, "객체여야 합니다")
+            exact(JsonObject(n - "drawing"), MARK_KEYS, at)
+            newId(n["id"], "$at.id")
+            if (!isString(n["name"])) rule("$at.name", "문자열이어야 합니다")
+            if (n["origin"] != JsonPrimitive("drawn")) rule("$at.origin", "drawn이어야 합니다")
+            if (n["source"] != JsonNull) rule("$at.source", "null이어야 합니다")
+            val b = n["bbox"] as? JsonObject ?: rule("$at.bbox", "객체여야 합니다")
+            exact(b, setOf("x", "y", "w", "h", "rotation"), "$at.bbox")
+            for (k in b.keys) number(b[k], "$at.bbox.$k") { k !in setOf("w", "h") || it > 0 }
+            val s = n["style"] as? JsonObject ?: rule("$at.style", "객체여야 합니다")
+            exact(s, STYLE_KEYS, "$at.style")
+            for (k in listOf("fill", "stroke")) if (s[k] != JsonNull) color(s[k], "$at.style.$k")
+            for (k in listOf("strokeWidth", "radius")) number(s[k], "$at.style.$k") { it >= 0 }
+            number(s["opacity"], "$at.style.opacity") { it in 0.0..1.0 }
+            if (s["shadow"] != JsonNull) rule("$at.style.shadow", "null이어야 합니다")
+            val drawing = n["drawing"]
+            val type = ((drawing as? JsonObject)?.get("type") as? JsonPrimitive)?.content
+            if (!note) {
+                if (n["kind"] != JsonPrimitive("box")) rule("$at.kind", "box여야 합니다")
+                if (n["text"] != JsonNull) rule("$at.text", "null이어야 합니다")
+                if (type == "textBox") rule("$at.drawing.type", "글은 note에 넣어야 합니다")
+            } else {
+                val t = n["text"] as? JsonObject ?: rule("$at.text", "글이 필요합니다")
+                exact(t, TEXT_KEYS, "$at.text")
+                if (!isString(t["content"]) || (t.getValue("content") as JsonPrimitive).content.isBlank())
+                    rule("$at.text.content", "빈 글은 저장할 수 없습니다")
+                if (!isString(t["fontFamily"])) rule("$at.text.fontFamily", "문자열이어야 합니다")
+                color(t["color"], "$at.text.color")
+                if (t["align"] !in listOf("left", "center", "right").map(::JsonPrimitive)) rule("$at.text.align", "올바른 정렬이 아닙니다")
+                for (k in listOf("fontSize", "lineHeight")) number(t[k], "$at.text.$k") { it > 0 }
+                number(t["fontWeight"], "$at.text.fontWeight") { it in 1.0..1000.0 }
+                number(t["letterSpacing"], "$at.text.letterSpacing")
+                if (n["kind"] != JsonPrimitive(if (drawing == null) "text" else "box")) rule("$at.kind", "글 종류가 올바르지 않습니다")
+                if (drawing != null && type != "textBox") rule("$at.drawing.type", "textBox여야 합니다")
+            }
+            if (drawing != null) validateDrawing(n, "$at.drawing")
+        }
+        items.forEachIndexed { i, e ->
+            val at = "$path[$i]"
+            val o = e as? JsonObject ?: rule(at, "객체여야 합니다")
+            exact(o, ANNOTATION_KEYS, at)
+            newId(o["id"], "$at.id")
+            val marks = o["marks"] as? JsonArray ?: rule("$at.marks", "배열이어야 합니다")
+            val note = o.getValue("note").takeIf { it != JsonNull }
+            if (marks.isEmpty() && note == null) rule(at, "표시나 글이 하나 이상 있어야 합니다")
+            total += marks.size + if (note == null) 0 else 1
+            if (total > MAX_LEAVES) rule(path, "${MAX_LEAVES}개를 넘을 수 없습니다")
+            marks.forEachIndexed { j, m -> leaf(m, false, "$at.marks[$j]") }
+            if (note != null) leaf(note, true, "$at.note")
+        }
     }
 
     private fun validateDrawing(leaf: JsonObject, path: String) {
@@ -103,7 +186,7 @@ object FrameContent {
     /** 프레임 본문 `{board, nodes, groups}`. 참조 해시(hex) 집합을 돌려준다 */
     fun validateFrame(content: JsonObject, path: String): Set<String> {
         val refs = linkedSetOf<String>()
-        content.keys.firstOrNull { it !in CONTENT_KEYS && it != "drawingVersion" }?.let { rule("$path.$it", "board·nodes·groups 밖의 키는 받지 않습니다") }
+        content.keys.firstOrNull { it !in CONTENT_KEYS && it !in OPTIONAL_KEYS }?.let { rule("$path.$it", "board·nodes·groups 밖의 키는 받지 않습니다") }
         CONTENT_KEYS.firstOrNull { it !in content }?.let { rule("$path.$it", "필수 키가 없습니다") }
 
         if ("drawingVersion" in content && content["drawingVersion"] != JsonPrimitive(1))
@@ -136,6 +219,11 @@ object FrameContent {
             if (!isString(o["name"])) rule("$at.name", "문자열이어야 합니다")
             val name = (o.getValue("name") as JsonPrimitive).content
             if (name.codePointCount(0, name.length) > MAX_GROUP_NAME) rule("$at.name", "${MAX_GROUP_NAME}자를 넘을 수 없습니다")
+        }
+        content["annotations"]?.let { value ->
+            val used = nodes + ((board as? JsonObject)?.get("original") as? JsonArray).orEmpty() + groups
+            validateAnnotations(value, used.map { it.jsonObject.getValue("id").jsonPrimitive.content }.toSet(), "$path.annotations")
+            if (board is JsonNull && value.jsonArray.isNotEmpty()) rule("$path.annotations", "board가 null이면 비어 있어야 합니다")
         }
         return refs
     }

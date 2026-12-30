@@ -18,7 +18,7 @@ class EditDrawingTest {
         FrameContent.validateFrame(cleared, "content")
         assertFailsWith<InvalidInputException> { AiContentValidator.validate(cleared, data) }
         assertFailsWith<InvalidInputException> { AiContentValidator.validate(data, cleared) }
-        assertFailsWith<InvalidInputException> { FrameContent.requireCompatible(FrameContent.gzip(raw)) }
+        assertFailsWith<InvalidInputException> { FrameContent.requireCompatible(FrameContent.gzip(raw), JsonObject(emptyMap())) }
         assertFailsWith<InvalidInputException> { FrameContent.validateFrame(JsonObject(data - "drawingVersion"), "content") }
         for (bad in listOf("2", "-1", "null", "\"1\"", "1e999")) {
             assertFailsWith<InvalidInputException> {

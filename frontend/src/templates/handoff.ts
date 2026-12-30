@@ -1,5 +1,6 @@
 // TPL-1d AI 구현 요청 본문(명세 §6.2). 화면·저장과 무관한 순수 함수: 실제 사용자 입력과 프레임 정보만 채운다.
 import type { HistoryTarget } from '../store/session';
+import type { Annotation, Leaf } from '../model';
 
 export const COMMAND_MAX = 2000;
 /** 공백 제외 글자 수(코드 포인트) */
@@ -29,10 +30,24 @@ export type Delivery =
   | { method: 'mcp'; target: HistoryTarget };
 export type Command = { goal: string; scope: string };
 
-export const attachmentNames = (image: SavedImage) => [image.fileName, image.fileName.replace(/\.png$/, '.json')];
+/** 저장 순서대로: PNG·JSON, 고른 요청이 있으면 합성 PNG·요청 JSON */
+export const attachmentNames = (image: { fileName: string }, marked = false) =>
+  ['.png', '.json', ...(marked ? ['.requests.png', '.requests.json'] : [])].map((end) =>
+    image.fileName.replace(/\.png$/, end)
+  );
+/** 고른 요청 글을 순서대로 담은 구현 목표 */
+export const goalFrom = (requests: Annotation[]) =>
+  requests.map((a, i) => `${i + 1}. ${a.note!.text!.content}`).join('\n');
+const round = (v: number) => Math.round(v * 10) / 10;
+function area({ name, bbox: b, drawing: d }: Leaf, strokes: boolean) {
+  const points = strokes && d && 'points' in d
+    ? ` · 점 ${JSON.stringify(d.points.map(([x, y]) => [round(b.x + x * b.w), round(b.y + y * b.h)]))}`
+    : '';
+  return `${name} x ${round(b.x)}, y ${round(b.y)}, 폭 ${round(b.w)}, 높이 ${round(b.h)}${points}`;
+}
 const PENDING = '(파일을 저장할 때 정해져요)';
 
-export function buildHandoff(command: Command, frame: HandoffFrame, delivery: Delivery) {
+export function buildHandoff(command: Command, frame: HandoffFrame, delivery: Delivery, requests: Annotation[] = []) {
   // 파일 이름·후보·상태 이름은 가져온 HTML에서 온 글자다. 따옴표로 묶어 데이터로만 전달한다.
   const q = (v: string) => JSON.stringify(v);
   const s = frame.state;
@@ -53,11 +68,13 @@ export function buildHandoff(command: Command, frame: HandoffFrame, delivery: De
 
   if (delivery.method === 'file') {
     const image = delivery.image;
-    const [png, json] = image ? attachmentNames(image) : [PENDING, PENDING];
+    const names = image && attachmentNames(image, requests.length > 0).map(q);
+    const [png, json, marked, data] = names ?? Array<string>(4).fill(PENDING);
     lines.push(
       '[첨부 — 함께 붙여 넣어 주세요]',
-      `- PNG: ${image ? q(png) : png}`,
-      `- JSON(scene/v1): ${image ? q(json) : json}`,
+      `- PNG: ${png}`,
+      `- JSON(scene/v1): ${json}`,
+      ...(requests.length ? [`- 요청 표시를 합친 PNG: ${marked}`, `- 요청 JSON: ${data}`] : []),
       ...(image ? [`- pixelRatio ${image.pixelRatio} · 내보낸 시각 ${image.exportedAt}`] : []),
       '',
       '[읽는 방법]',
@@ -78,6 +95,24 @@ export function buildHandoff(command: Command, frame: HandoffFrame, delivery: De
       '- 시안은 읽기만 해 주세요. update_frame·publish_design은 쓰지 않아요.',
       '',
       '[읽는 방법]'
+    );
+  }
+  if (requests.length) {
+    const at = lines.lastIndexOf('[읽는 방법]');
+    const file = delivery.method === 'file';
+    lines.splice(at, 0,
+      '[화면 요청 표시]',
+      ...requests.flatMap((a, i) => [
+        `- 요청 ${i + 1} (id ${a.id})`,
+        ...a.marks.map((n) => `  - 대상 영역: ${area(n, !file)}`),
+        `  - 글 위치: ${area(a.note!, false)}`,
+        `  - 요청 원문: ${q(a.note!.text!.content)}`,
+      ]),
+      file
+        ? '- 요청 JSON에 같은 내용이 원형 그대로 있어요. 좌표에 pixelRatio를 곱하면 합친 PNG의 위치예요.'
+        : '- MCP 응답에는 이 표시가 없어요. 위 좌표와 원문만 보고 진행해 주세요.',
+      '- 화면에 표시한 위치가 요청의 대상이에요. 요청 표시의 테두리·펜·설명 글은 구현할 UI에서 제외하세요.',
+      ''
     );
   }
   lines.push(

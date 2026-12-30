@@ -303,3 +303,48 @@ test('EDIT-2 V5 그리기 왕복 및 잘못된 점 거부', async () => {
   data.nodes[0].drawing.points = [[2, 0]];
   await assert.rejects(read(), /drawing/);
 });
+
+// Kotlin `EditAnnotationTest`와 같은 예제·같은 위반 목록을 쓴다.
+const annotationCases = require('../backend/src/test/resources/edit-annotation-cases.json');
+/** `path`(점 표기) 자리에 값을 넣은 사본. `value`가 없으면 키를 지운다 */
+function patched(data, { path, value }) {
+  const out = structuredClone(data);
+  const keys = path.split('.');
+  const last = keys.pop();
+  const at = keys.reduce((o, k) => o[k], out);
+  if (value === undefined) delete at[last];
+  else at[last] = value;
+  return out;
+}
+
+test('EDIT-3 V5 AI 표시 왕복·지원 여부·명시적 삭제', async () => {
+  const { fromServerContent, toServerContent } = await load();
+  const data = structuredClone(require('../backend/src/test/resources/edit-annotations.json'));
+  const read = (content) => fromServerContent(content, async () => BG, new AbortController().signal);
+  const ref = () => data.board.backgroundAsset;
+  const local = await read(data);
+  assert.deepEqual(local.annotations, data.annotations, '글 원문은 평문 그대로 둔다');
+  assert.deepEqual(toServerContent(local, ref, true, true), data);
+  // 지원하지 않는 서버에는 조용히 빼지 않고 막는다
+  assert.throws(() => toServerContent(local, ref, true, false), /content\.annotations/);
+  // 지원 서버로 보내는 저장은 표시가 없어도 빈 배열로 삭제를 구분한다
+  const { annotations, ...plain } = local;
+  assert.deepEqual(toServerContent(plain, ref, true, true).annotations, []);
+  // 옛 문서에는 키를 만들지 않는다
+  const old = structuredClone(data);
+  delete old.annotations;
+  assert.equal('annotations' in (await read(old)), false);
+  assert.equal('annotations' in toServerContent(await read(old), ref, true, false), false);
+});
+
+test('EDIT-3 V5 잘못된 AI 표시는 경로와 함께 거부한다', async () => {
+  const { fromServerContent } = await load();
+  const data = require('../backend/src/test/resources/edit-annotations.json');
+  for (const c of annotationCases) {
+    await assert.rejects(
+      fromServerContent(patched(data, c), async () => BG, new AbortController().signal),
+      (err) => err.path?.startsWith('content.annotations'),
+      c.name
+    );
+  }
+});
